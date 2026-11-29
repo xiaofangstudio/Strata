@@ -507,6 +507,8 @@ export const zhCN = {
       previewHint: "预览用的是与画布完全相同的落笔内核，改哪一项都会立刻反映在这里",
       sizeJitter: "大小抖动",
       sizeJitterHint: "每个笔尖随机缩小，最细缩到「最小直径」；毛笔的枯笔锋、喷点的粗细变化都靠它",
+      fadeSteps: "渐隐",
+      fadeStepsHint: "形状动态「控制：渐隐」——一笔之内沿落笔数从满大小收细到「最小直径」，0 = 不渐隐；画毛发、装饰线的收细尾巴用它",
       sizeMin: "最小直径",
       sizeMinHint: "大小抖动最多缩到基础直径的这个比例（%），0 表示允许缩到消失",
       angleJitter: "角度抖动",

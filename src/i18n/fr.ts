@@ -500,6 +500,8 @@ export const fr: Dict = {
       preview: "Aperçu du trait",
       previewHint: "L'aperçu utilise le même cœur d'estampage que la toile ; modifier un élément se reflète ici instantanément",
       sizeJitter: "Dispersion de taille",
+      fadeSteps: "\"Fondu\"",
+      fadeStepsHint: "Contrôle de dynamique de forme \"Fondu\" — le trait s amincit de la taille pleine au minimum sur le nombre de touches indiqué ; 0 = désactivé",
       sizeJitterHint: "Chaque pointe rétrécit aléatoirement ; la plus petite rétrécit jusqu'au « Diamètre minimum » ; les variations d'épaisseur du pinceau sec et de la pulvérisation s'appuient là-dessus",
       sizeMin: "Diamètre minimum",
       sizeMinHint: "La dispersion de taille peut rétrécir jusqu'à cette fraction du diamètre de base (%) ; 0 permet de rétrécir jusqu'à rien",

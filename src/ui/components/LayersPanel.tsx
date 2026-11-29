@@ -108,6 +108,7 @@ import {
 } from "../../core/videoLayer";
 import ColorChip from "./ColorChip";
 import RangeInput from "./RangeInput";
+import NumericField from "./NumericField";
 import MiniHistogram from "./MiniHistogram";
 import LevelsEditor, { type CanvasPickRequest } from "./LevelsEditor";
 import BlendIfBar from "./BlendIfBar";
@@ -150,6 +151,8 @@ interface Props {
   onLayerContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   /** 蒙版缩略图右键 */
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
+  /** 双击图层行 → 打开图层样式（PS 习惯） */
+  onOpenLayerStyle?: () => void;
 }
 
 type TabId = "layers" | "channels" | "paths";
@@ -184,6 +187,7 @@ export default function LayersPanel({
   onViewAlpha,
   onLayerContextMenu,
   onMaskContextMenu,
+  onOpenLayerStyle,
 }: Props) {
   const [tab, setTab] = useState<TabId>("layers");
   const cur = activeLayer(doc);
@@ -220,6 +224,7 @@ export default function LayersPanel({
           onMaskEdit={onMaskEdit}
           onLayerContextMenu={onLayerContextMenu}
           onMaskContextMenu={onMaskContextMenu}
+          onOpenLayerStyle={onOpenLayerStyle}
         />
       )}
 
@@ -678,6 +683,8 @@ interface LayerTabProps {
   onMaskEdit: (on: boolean) => void;
   onLayerContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
+  /** 双击图层行 → 打开图层样式对话框（PS 习惯） */
+  onOpenLayerStyle?: () => void;
 }
 
 /**
@@ -745,16 +752,23 @@ function LayerTab({
   onMaskEdit,
   onLayerContextMenu,
   onMaskContextMenu,
+  onOpenLayerStyle,
 }: LayerTabProps) {
-  const [dragOpacity, setDragOpacity] = useState<number | null>(null);
-  /** PS 图层样式的「填充」：拖动期间只走预览，松手才写历史 */
-  const [dragFill, setDragFill] = useState<number | null>(null);
+  /**
+   * 不透明度 / 填充：PS 同款是数字输入框（能直接键入），不是滑杆。
+   * 输入 / 擦洗过程走 onPreview 即时预览，手势结束（blur / 松手）才写历史。
+   * 用 ref 记住手势里的最新值，避免 setState 时序把落库值弄旧。
+   */
+  const opLive = useRef(cur.opacity);
+  const fillLive = useRef(cur.fillOpacity ?? 100);
+  const opOrigin = useRef(cur.opacity);
+  const fillOrigin = useRef(cur.fillOpacity ?? 100);
+  opLive.current = cur.opacity;
+  fillLive.current = cur.fillOpacity ?? 100;
   /** 被折叠起来的组 id（只影响面板显示，不动文档） */
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set(initiallyCollapsedGroupIds(doc.layers)),
   );
-  const shown = dragOpacity ?? cur.opacity;
-  const shownFill = dragFill ?? (cur.fillOpacity ?? 100);
   const rows = buildRows(doc, collapsed);
 
   const toggleCollapse = (id: string) => {
@@ -766,16 +780,19 @@ function LayerTab({
     });
   };
 
+  /** 手势结束才落库：值没动过就不写历史。 */
   const commitOpacity = () => {
-    if (dragOpacity === null) return;
-    onChange(setOpacity(doc, cur.id, dragOpacity), zh.layers.opacity);
-    setDragOpacity(null);
+    if (opLive.current !== opOrigin.current) {
+      onChange(setOpacity(doc, cur.id, opLive.current), zh.layers.opacity);
+      opOrigin.current = opLive.current;
+    }
   };
 
   const commitFill = () => {
-    if (dragFill === null) return;
-    onChange(setFillOpacity(doc, cur.id, dragFill), zh.layers.fillOpacity);
-    setDragFill(null);
+    if (fillLive.current !== fillOrigin.current) {
+      onChange(setFillOpacity(doc, cur.id, fillLive.current), zh.layers.fillOpacity);
+      fillOrigin.current = fillLive.current;
+    }
   };
 
   return (
@@ -795,38 +812,38 @@ function LayerTab({
             ))}
           </select>
           <div className="ly-op" title={zh.layers.opacity}>
-            <span className="ly-op-label">{zh.layers.opacity}</span>
-            <RangeInput
-              className="ly-range"
+            <NumericField
+              label={zh.layers.opacity}
+              value={cur.opacity}
               min={0}
               max={100}
               step={1}
-              value={shown}
-              aria-label={zh.layers.opacity}
+              onGestureStart={() => {
+                opOrigin.current = opLive.current;
+              }}
               onChange={(v) => {
-                setDragOpacity(v);
+                opLive.current = v;
                 onPreview(setOpacity(doc, cur.id, v));
               }}
-              onDragEnd={commitOpacity}
+              onGestureEnd={commitOpacity}
             />
-            <span className="ly-opacity">{shown}</span>
           </div>
           <div className="ly-op" title={zh.layers.fillOpacity}>
-            <span className="ly-op-label">{zh.layers.fillOpacity}</span>
-            <RangeInput
-              className="ly-range"
+            <NumericField
+              label={zh.layers.fillOpacity}
+              value={cur.fillOpacity ?? 100}
               min={0}
               max={100}
               step={1}
-              value={shownFill}
-              aria-label={zh.layers.fillOpacity}
+              onGestureStart={() => {
+                fillOrigin.current = fillLive.current;
+              }}
               onChange={(v) => {
-                setDragFill(v);
+                fillLive.current = v;
                 onPreview(setFillOpacity(doc, cur.id, v));
               }}
-              onDragEnd={commitFill}
+              onGestureEnd={commitFill}
             />
-            <span className="ly-opacity">{shownFill}</span>
           </div>
         </div>
 
@@ -887,6 +904,7 @@ function LayerTab({
             onSelectLayer={onSelectLayer}
             onContextMenu={onLayerContextMenu}
             onMaskContextMenu={onMaskContextMenu}
+            onDoubleClick={onOpenLayerStyle}
           />
         ))}
       </div>
@@ -2115,6 +2133,8 @@ interface RowProps {
   /** 行右键 / 蒙版缩略图右键（菜单浮层统一在 EditorShell） */
   onContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
+  /** 双击行 → 打开图层样式对话框（PS 习惯） */
+  onDoubleClick?: () => void;
 }
 
 function LayerRow({
@@ -2128,6 +2148,7 @@ function LayerRow({
   onSelectLayer,
   onContextMenu,
   onMaskContextMenu,
+  onDoubleClick,
 }: RowProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(layer.name);
@@ -2181,6 +2202,7 @@ function LayerRow({
       aria-selected={on}
       aria-level={depth + 1}
       onClick={() => onSelectLayer(layer.id)}
+      onDoubleClick={() => onDoubleClick?.()}
       onContextMenu={(e) => onContextMenu?.(e, layer.id)}
     >
       {/* 缩进靠一段可伸缩的空白，子层往右让一格，一眼看出归属 */}

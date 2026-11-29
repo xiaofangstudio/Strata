@@ -1196,6 +1196,16 @@ export interface StyleDef {
   offset: boolean;
   /** 是否可调描边位置（外 / 内 / 居中） */
   position: boolean;
+  /** 是否支持等高线（投影 / 内阴影 / 发光 / 缎纹 / 斜面浮雕） */
+  contour: boolean;
+  /** 是否有纹理子项（斜面和浮雕） */
+  texture: boolean;
+  /** 是否可调软化（斜面和浮雕） */
+  softness: boolean;
+  /** 是否有方向上/下（斜面和浮雕） */
+  bevelDir: boolean;
+  /** 是否可调杂色（阴影 / 发光） */
+  noise: boolean;
   color: string;
   size0: number;
   opacity0: number;
@@ -1214,6 +1224,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 120,
     offset: true,
     position: false,
+    contour: true,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: true,
     color: "#000000",
     size0: 12,
     opacity0: 65,
@@ -1229,6 +1244,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 120,
     offset: true,
     position: false,
+    contour: true,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: true,
     color: "#000000",
     size0: 10,
     opacity0: 60,
@@ -1244,6 +1264,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 160,
     offset: false,
     position: false,
+    contour: true,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: true,
     color: "#ffd479",
     size0: 16,
     opacity0: 70,
@@ -1259,6 +1284,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 160,
     offset: false,
     position: false,
+    contour: true,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: true,
     color: "#ffffff",
     size0: 12,
     opacity0: 70,
@@ -1274,6 +1304,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 80,
     offset: false,
     position: true,
+    contour: false,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: false,
     color: "#0f76d6",
     size0: 3,
     opacity0: 100,
@@ -1289,6 +1324,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 0,
     offset: false,
     position: false,
+    contour: false,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: false,
     color: "#6fc0ff",
     size0: 0,
     opacity0: 100,
@@ -1304,6 +1344,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 60,
     offset: true,
     position: false,
+    contour: false,
+    texture: true,
+    softness: true,
+    bevelDir: true,
+    noise: false,
     color: "#000000",
     size0: 8,
     opacity0: 60,
@@ -1313,12 +1358,17 @@ export const STYLE_DEFS: readonly StyleDef[] = [
   },
   {
     id: "satin",
-    label: "缎纹",
+    label: "光泽",
     size: true,
     sizeLabel: "大小",
     sizeMax: 120,
     offset: true,
     position: false,
+    contour: true,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: true,
     color: "#000000",
     size0: 12,
     opacity0: 35,
@@ -1334,6 +1384,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 0,
     offset: false,
     position: false,
+    contour: false,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: false,
     color: "#ffffff",
     size0: 0,
     opacity0: 70,
@@ -1349,6 +1404,11 @@ export const STYLE_DEFS: readonly StyleDef[] = [
     sizeMax: 64,
     offset: false,
     position: false,
+    contour: false,
+    texture: false,
+    softness: false,
+    bevelDir: false,
+    noise: false,
     color: "#000000",
     size0: 12,
     opacity0: 60,
@@ -1407,6 +1467,16 @@ export interface LayerStyle {
   position: number;
   /** 图案叠加使用的预设 id（builtin:xxx）或用户图案 id */
   patternId?: string;
+  /** 等高线预设 id（CONTOUR_PRESETS）；缺省 = 线性。子项勾选与否直接由它是不是线性决定 */
+  contour?: string;
+  /** 斜面和浮雕 → 纹理子项：图案预设 id（builtin:xxx）；缺省 = 纹理关闭 */
+  textureId?: string;
+  /** 斜面和浮雕 → 软化：在大小模糊之上再加一次模糊（px，0–100） */
+  softness?: number;
+  /** 斜面和浮雕 → 方向：0 = 上（凸），1 = 下（凹） */
+  bevelDir?: 0 | 1;
+  /** 投影 / 内阴影 / 发光的杂色 0–100：把效果透明度抖成颗粒 */
+  noise?: number;
 }
 
 export function styleDef(id: StyleId): StyleDef {
@@ -1427,6 +1497,9 @@ export function newLayerStyle(id: StyleId): LayerStyle {
     spread: 0,
     blend: d.blend0,
     position: 0,
+    softness: 0,
+    bevelDir: 0,
+    noise: 0,
     ...(id === "patternoverlay" ? { patternId: "builtin:checker" } : {}),
   };
 }

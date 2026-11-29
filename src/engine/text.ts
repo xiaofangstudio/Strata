@@ -10,6 +10,7 @@
  * 这一层仍然只负责「文本状态 → 像素」，与图层/历史/合成解耦。
  */
 import { createSurface, mustCtx } from "./surface";
+import { layoutOnPath, type PathPoint } from "./textOnPath";
 
 /** 字体族：只列系统里必定有的中文字体，保证零依赖、零下载。 */
 export type TextFamilyId = "sans" | "song" | "kai" | "mono";
@@ -325,6 +326,12 @@ export interface TextLayerState {
   antiAlias: TextAntiAlias;
   openType: Partial<Record<OpenTypeFeature, boolean>>;
   language: TextLanguage;
+  /** 有值即「沿路径排版」：逐字按路径切线旋转落位（文档坐标） */
+  pathPoints?: PathPoint[];
+  /** 路径上的起点比例 0–1 */
+  pathStart?: number;
+  /** 字形翻到路径另一侧 */
+  pathUpsideDown?: boolean;
 }
 
 /** 默认的文本层状态（字号等在 UI 层按偏好覆盖）。 */
@@ -493,7 +500,33 @@ export function rasterizeTextState(
   if (content.trim().length === 0) return surface;
   const ctx = mustCtx(surface);
 
-  if (state.orientation === "vertical") {
+  if (state.pathPoints && state.pathPoints.length >= 2) {
+    // 沿路径排版：逐字按弧长推进，按切线角旋转。和 PS「文字工具点路径」
+    // 的行为一致；弯曲 / 竖排此时让位给路径（PS 里这两者也是互斥的）。
+    const source = substituteOpenType(state.content, state.openType).replace(/\s*\n\s*/g, " ");
+    const chars = Array.from(source);
+    ctx.font = fontString(s);
+    applyLetterSpacing(ctx, s.letterSpacing);
+    ctx.fillStyle = state.color;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    const widths = chars.map((ch) => ctx.measureText(ch).width);
+    const glyphs = layoutOnPath(
+      chars,
+      widths,
+      state.pathPoints,
+      state.pathStart ?? 0,
+      s.letterSpacing,
+      state.pathUpsideDown ?? false,
+    );
+    for (const g of glyphs) {
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.rotate(g.angle);
+      ctx.fillText(g.ch, 0, 0);
+      ctx.restore();
+    }
+  } else if (state.orientation === "vertical") {
     // 竖排：每行变成一列，字符自上而下堆叠，列从右往左推进
     const lines = layoutLines({ ...state, content });
     const step = Math.max(1, Math.round(s.size * s.lineHeight));

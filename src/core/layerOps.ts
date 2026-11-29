@@ -749,35 +749,66 @@ export function addLayerStyle(doc: StrataDoc, id: StyleId): StrataDoc {
   const cur = activeLayer(doc);
   if (!cur || cur.kind === "adjust") return doc;
   const list = cur.styles ?? [];
-  if (list.some((s) => s.id === id)) return doc;
+  // PS 的图层样式允许同一效果多实例（教程里就有「两个投影」），
+  // 所以这里不做 id 查重，直接追加一个新实例。
   return updateLayer(doc, cur.id, { styles: [...list.map(cloneStyle), newLayerStyle(id)] });
 }
 
-/** 改某个样式的参数。 */
+/** 按实例下标改样式参数（同一样式可能有多个实例，PS 同款）。 */
+export function updateLayerStyleAt(
+  doc: StrataDoc,
+  index: number,
+  patch: Partial<LayerStyle>,
+): StrataDoc {
+  const cur = activeLayer(doc);
+  const list = cur?.styles ?? [];
+  if (!cur || index < 0 || index >= list.length) return doc;
+  return updateLayer(doc, cur.id, {
+    styles: list.map((s, i) => (i === index ? { ...s, ...patch } : cloneStyle(s))),
+  });
+}
+
+/** 按实例下标开 / 关样式。 */
+export function toggleLayerStyleAt(doc: StrataDoc, index: number): StrataDoc {
+  const cur = activeLayer(doc);
+  const list = cur?.styles ?? [];
+  if (!cur || index < 0 || index >= list.length) return doc;
+  return updateLayerStyleAt(doc, index, { enabled: !list[index].enabled });
+}
+
+/** 按实例下标删样式。 */
+export function removeLayerStyleAt(doc: StrataDoc, index: number): StrataDoc {
+  const cur = activeLayer(doc);
+  const list = cur?.styles ?? [];
+  if (!cur || index < 0 || index >= list.length) return doc;
+  return updateLayer(doc, cur.id, {
+    styles: list.filter((_, i) => i !== index).map(cloneStyle),
+  });
+}
+
+/** 改某个样式的参数（改第一个匹配实例；新 UI 请用 updateLayerStyleAt）。 */
 export function updateLayerStyle(
   doc: StrataDoc,
   id: StyleId,
   patch: Partial<LayerStyle>,
 ): StrataDoc {
   const cur = activeLayer(doc);
+  const list = cur?.styles ?? [];
   if (!cur) return doc;
-  const list = cur.styles ?? [];
-  if (!list.some((s) => s.id === id)) return doc;
-  return updateLayer(doc, cur.id, {
-    // id 不允许被 patch 改掉，其余字段就地覆盖。
-    styles: list.map((s) => (s.id === id ? { ...s, ...patch, id } : cloneStyle(s))),
-  });
+  const at = list.findIndex((s) => s.id === id);
+  if (at < 0) return doc;
+  return updateLayerStyleAt(doc, at, patch);
 }
 
-/** 开 / 关某样式（不删除，方便反复对比）。 */
+/** 开 / 关某样式（第一个匹配实例；新 UI 请用 toggleLayerStyleAt）。 */
 export function toggleLayerStyle(doc: StrataDoc, id: StyleId): StrataDoc {
   const cur = activeLayer(doc);
-  const hit = cur?.styles?.find((s) => s.id === id);
-  if (!cur || !hit) return doc;
-  return updateLayerStyle(doc, id, { enabled: !hit.enabled });
+  const at = cur?.styles?.findIndex((s) => s.id === id) ?? -1;
+  if (!cur || at < 0) return doc;
+  return toggleLayerStyleAt(doc, at);
 }
 
-/** 删掉某个样式。 */
+/** 删掉某个样式（全部同名实例；新 UI 请用 removeLayerStyleAt）。 */
 export function removeLayerStyle(doc: StrataDoc, id: StyleId): StrataDoc {
   const cur = activeLayer(doc);
   const list = cur?.styles ?? [];

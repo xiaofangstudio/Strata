@@ -18,6 +18,11 @@ import { zh } from "../i18n";
 import { useTuningState } from "./hooks/useTuningState";
 import { currentPrefs } from "../stores/prefs";
 import {
+  alphaBounds,
+  encodeTipMask,
+  pixelsToTipMask,
+} from "../core/brushImport";
+import {
   IMAGE_EXTENSIONS,
   encodePng,
   loadImage,
@@ -77,12 +82,15 @@ import {
   addFillLayer,
   addLayer,
   addLayerStyle,
+  updateLayerStyleAt,
+  toggleLayerStyleAt,
+  removeLayerStyleAt,
   addMask,
   addMaskFromSelection,
   addMaskFromTransparency,
-  removeLayerStyle,
   setBlend,
   setOpacity,
+  setFillOpacity,
   applyAdjustToLayer,
   applyMask,
   canShiftLayer,
@@ -286,8 +294,10 @@ import { definePattern, latestPattern, loadPatterns } from "../core/patterns";
 import {
   BLEND_MODES,
   STYLE_DEFS,
+  STROKE_POSITIONS,
   adjustDef,
   newAdjustState,
+  styleDef,
   type AdjustId,
   type AdjustState,
   type StrataLayer,
@@ -295,6 +305,8 @@ import {
   createLayer,
   createMask,
 } from "../core/layer";
+import { CONTOUR_PRESETS, contourMap, isContourActive } from "../engine/contour";
+import { PATTERN_PRESETS } from "../core/patternPresets";
 import { moveReadoutText } from "../core/moveReadout";
 import {
   DEFAULT_ADJUST_BRUSH,
@@ -441,6 +453,8 @@ import ExportDialog from "./components/ExportDialog";
 import { encodeCanvas, formatSpec, suggestFileName, type ExportFormat } from "../engine/exportImage";
 import { sendImageToGroma } from "../engine/handoff";
 import Modal from "./components/Modal";
+import DraggableModal from "./components/DraggableModal";
+import NumericField from "./components/NumericField";
 import ColorChip from "./components/ColorChip";
 import { Check } from "./components/controls";
 import ColorPanel from "./components/ColorPanel";
@@ -975,6 +989,16 @@ export default function EditorShell({
   const [showOptionsBar, setShowOptionsBar] = useState(true);
   /** 图层样式：混合选项 / 全局光 / 缩放效果 */
   const [styleDialog, setStyleDialog] = useState<"blend" | "light" | "scale" | null>(null);
+  /** 图层样式浮窗当前选中的左列表项：混合选项 / 样式参数 / 等高线子项 / 纹理子项 */
+  const [styleSel, setStyleSel] = useState<{
+    kind: "blend" | "style" | "contour" | "texture";
+    id: string;
+  }>({
+    kind: "blend",
+    id: "",
+  });
+  /** 左列表里展开的样式（显示等高线 / 纹理子项） */
+  const [styleExpanded, setStyleExpanded] = useState<Set<string>>(() => new Set());
   const [styleAngle, setStyleAngle] = useState("120");
   const [styleScale, setStyleScale] = useState("100");
   /** 文字面板停在哪一页 */
@@ -7205,8 +7229,41 @@ export default function EditorShell({
         case "edit.defineBrushPreset":
           return {
             run: () => {
-              addCustomBrush(`画笔 ${prefs.customBrushes.length + 1}`, brush);
-              setToast("已把当前画笔存成预设");
+              // PS 的「定义画笔预设」是把当前选区里的像素当笔尖形状，不是存参数快照。
+              // 选区存在时只取选区内的像素；没有选区就取活动图层全部非透明像素。
+              const layer = activeLayer(doc);
+              if (!layer || layer.kind === "adjust") {
+                setToast("先选中一个有像素的图层");
+                return;
+              }
+              const src = readPixels(layer.surface);
+              let data: Uint8ClampedArray = src.data;
+              if (doc.selection) {
+                const sel = readPixels(doc.selection);
+                const merged = new Uint8ClampedArray(src.data.length);
+                merged.set(src.data);
+                for (let i = 3; i < merged.length; i += 4) {
+                  merged[i] = Math.round((merged[i] * sel.data[i]) / 255);
+                }
+                data = merged;
+              }
+              const bounds = alphaBounds(data, layer.surface.width, layer.surface.height);
+              if (!bounds) {
+                setToast("选区里没有可定义的像素");
+                return;
+              }
+              const mask = pixelsToTipMask(
+                data,
+                layer.surface.width,
+                layer.surface.height,
+                bounds,
+              );
+              const entry = addCustomBrush(`画笔 ${prefs.customBrushes.length + 1}`, {
+                ...brushRef.current,
+                tipMask: encodeTipMask(mask),
+              });
+              setBrush({ tipMask: entry.tipMask });
+              setToast(`已把选区定义成笔尖「${entry.name}」，当前画笔已切换`);
             },
           };
         case "edit.presets.exportImportPresets":
@@ -9030,6 +9087,66 @@ export default function EditorShell({
             checked: Boolean(activeTextLayer(doc)?.text.openType.frac),
           };
 
+        case "type.typeOnPath":
+          return { run: withText((t) => {
+            // 优先用当前钢笔路径；没有路径时按 PS 教程里的 Shift 正圆生成一条真实圆路径。
+            const drawn = penPathRef.current;
+            const pts =
+              drawn.length >= 2
+                ? samplePenPath(drawn, 12)
+                : Array.from({ length: 73 }, (_, i) => {
+                    const a = (i / 72) * Math.PI * 2;
+                    const r = Math.max(40, t.text.settings.size * 3);
+                    return {
+                      x: t.text.x + r + Math.cos(a) * r,
+                      y: t.text.y + r + Math.sin(a) * r,
+                    };
+                  });
+            // 把路径栅格成「目标路径」叠加层，打开 视图 > 显示 > 目标路径 就能看到。
+            const overlay = createSurface(doc.width, doc.height);
+            const g = mustCtx(overlay);
+            g.strokeStyle = "#4a9eff";
+            g.lineWidth = 1;
+            g.beginPath();
+            g.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i += 1) g.lineTo(pts[i].x, pts[i].y);
+            g.stroke();
+            onCommit(
+              {
+                ...updateText(doc, t.id, {
+                  pathPoints: pts,
+                  pathStart: 0,
+                  pathUpsideDown: false,
+                }),
+                workPath: overlay,
+              },
+              "沿路径排版文字",
+            );
+            setToast("文字已沿路径逐字旋转排版；用「翻转路径文字」换到另一侧");
+          }) };
+        case "type.flipPathText":
+          return { run: withText((t) => {
+            if (!t.text.pathPoints?.length) {
+              setToast("先执行「文字 > 沿路径排版文字」");
+              return;
+            }
+            onCommit(
+              updateText(doc, t.id, { pathUpsideDown: !t.text.pathUpsideDown }),
+              "翻转路径文字",
+            );
+          }) };
+        case "type.clearPathType":
+          return { run: withText((t) => {
+            if (!t.text.pathPoints?.length) {
+              setToast("当前文字没有使用路径排版");
+              return;
+            }
+            const next = updateText(doc, t.id, {
+              pathPoints: undefined,
+              pathUpsideDown: false,
+            });
+            onCommit({ ...next, workPath: undefined }, "清除路径排版");
+          }) };
         case "type.createWorkPath":
           return {
             run: withText((t) => {
@@ -11687,6 +11804,8 @@ export default function EditorShell({
               onSelectLayer={(id) => {
                 if (doc.activeLayerId !== id) onPreview(selectLayer(doc, id));
               }}
+              // 双击图层行 → 图层样式（PS 的习惯：双击进入混合选项）
+              onOpenLayerStyle={() => setStyleDialog("blend")}
               maskEdit={maskEdit}
               onMaskEdit={setMaskEdit}
               channelVis={channelVis}
@@ -12317,10 +12436,10 @@ export default function EditorShell({
         </Modal>
       )}
       {/* 图层样式：混合选项 / 全局光 / 缩放效果 */}
-      {styleDialog && (
+      {styleDialog && styleDialog !== "blend" && (
         <Modal
           title={
-            styleDialog === "blend" ? "混合选项" : styleDialog === "light" ? "全局光" : "缩放效果"
+            styleDialog === "light" ? "全局光" : "缩放效果"
           }
           onClose={() => setStyleDialog(null)}
           width={480}
@@ -12329,112 +12448,39 @@ export default function EditorShell({
               <button type="button" className="btn-ghost btn-sm" onClick={() => setStyleDialog(null)}>
                 {zh.dialog.cancel}
               </button>
-              {styleDialog !== "blend" && (
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => {
-                    const layers = doc.layers.map((l) => {
-                      if (!l.styles?.length) return l;
-                      const styles = l.styles.map((st) => {
-                        if (styleDialog === "light") {
-                          // 全局光：所有带角度的样式统一到同一个光源方向
-                          const angle = Number.parseFloat(styleAngle) || 0;
-                          return "angle" in st ? { ...st, angle } : st;
-                        }
-                        const k = Math.max(1, Number.parseFloat(styleScale) || 100) / 100;
-                        return {
-                          ...st,
-                          size: Math.round(st.size * k),
-                          distance: Math.round(st.distance * k),
-                        };
-                      });
-                      return { ...l, styles };
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                onClick={() => {
+                  const layers = doc.layers.map((l) => {
+                    if (!l.styles?.length) return l;
+                    const styles = l.styles.map((st) => {
+                      if (styleDialog === "light") {
+                        // 全局光：所有带角度的样式统一到同一个光源方向
+                        const angle = Number.parseFloat(styleAngle) || 0;
+                        return "angle" in st ? { ...st, angle } : st;
+                      }
+                      const k = Math.max(1, Number.parseFloat(styleScale) || 100) / 100;
+                      return {
+                        ...st,
+                        size: Math.round(st.size * k),
+                        distance: Math.round(st.distance * k),
+                      };
                     });
-                    onCommit(
-                      { ...doc, layers, dirty: true },
-                      styleDialog === "light" ? "全局光" : "缩放图层效果",
-                    );
-                    setStyleDialog(null);
-                  }}
-                >
-                  {zh.dialog.confirm}
-                </button>
-              )}
-              {styleDialog === "blend" && (
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => setStyleDialog(null)}
-                >
-                  {zh.preferences.done}
-                </button>
-              )}
+                    return { ...l, styles };
+                  });
+                  onCommit(
+                    { ...doc, layers, dirty: true },
+                    styleDialog === "light" ? "全局光" : "缩放图层效果",
+                  );
+                  setStyleDialog(null);
+                }}
+              >
+                {zh.dialog.confirm}
+              </button>
             </>
           }
         >
-          {styleDialog === "blend" && (() => {
-            const cur = activeLayer(doc);
-            if (!cur) return <p className="isz-hint">没有活动图层。</p>;
-            return (
-              <>
-                <p className="isz-hint">混合模式与不透明度对所有像素层生效；勾选即添加该样式。</p>
-                <div className="isz-row">
-                  <label className="field">
-                    <span className="field-label">混合模式</span>
-                    <span className="field-input">
-                      <select
-                        value={cur.blend}
-                        onChange={(e) => onCommit(setBlend(doc, cur.id, e.target.value as never), "混合模式")}
-                      >
-                        {BLEND_MODES.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.label}
-                          </option>
-                        ))}
-                      </select>
-                    </span>
-                  </label>
-                  <label className="field">
-                    <span className="field-label">不透明度</span>
-                    <span className="field-input">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={cur.opacity}
-                        onChange={(e) =>
-                          onCommit(
-                            setOpacity(doc, cur.id, Math.max(0, Math.min(100, Number(e.target.value) || 0))),
-                            "不透明度",
-                          )
-                        }
-                      />
-                      <span className="field-unit">%</span>
-                    </span>
-                  </label>
-                </div>
-                {STYLE_DEFS.map((def) => {
-                  const has = cur.styles?.some((x) => x.id === def.id);
-                  return (
-                    <label className="isz-check" key={def.id}>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(has)}
-                        onChange={(e) =>
-                          onCommit(
-                            e.target.checked ? addLayerStyle(doc, def.id) : removeLayerStyle(doc, def.id),
-                            e.target.checked ? `添加样式：${def.label}` : `移除样式：${def.label}`,
-                          )
-                        }
-                      />
-                      {def.label}
-                    </label>
-                  );
-                })}
-              </>
-            );
-          })()}
 
           {styleDialog === "light" && (
             <>
@@ -12479,6 +12525,499 @@ export default function EditorShell({
           )}
         </Modal>
       )}
+      {/* 图层样式（PS 双击图层打开的独立浮窗：左列表 + 右参数，可拖可缩不压画布） */}
+      {styleDialog === "blend" && (() => {
+        const cur = activeLayer(doc);
+        if (!cur) return null;
+        const instancesOf = (id: StyleId) =>
+          (cur.styles ?? [])
+            .map((s, i) => ({ s, i }))
+            .filter((x) => x.s.id === id);
+        const selId = styleSel.kind === "style" || styleSel.kind === "contour" || styleSel.kind === "texture"
+          ? (styleSel.id as StyleId)
+          : null;
+        const selDef = selId ? styleDef(selId) : null;
+        const selInstances = selId ? instancesOf(selId) : [];
+        const toggleExpand = (id: string) => {
+          setStyleExpanded((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          });
+        };
+        return (
+          <DraggableModal
+            id="layer-style"
+            title="图层样式"
+            width={620}
+            height={430}
+            minWidth={520}
+            minHeight={320}
+            onClose={() => setStyleDialog(null)}
+            footer={
+              <button type="button" className="btn-primary btn-sm" onClick={() => setStyleDialog(null)}>
+                {zh.preferences.done}
+              </button>
+            }
+          >
+            <div className="lsw-wrap">
+              {/* 左栏：样式列表（PS 同款顺序） */}
+              <div className="lsw-list">
+                <button
+                  type="button"
+                  className={styleSel.kind === "blend" ? "lsw-item is-sel" : "lsw-item"}
+                  onClick={() => setStyleSel({ kind: "blend", id: "" })}
+                >
+                  混合选项
+                </button>
+                {STYLE_DEFS.map((def) => {
+                  const insts = instancesOf(def.id);
+                  const n = insts.length;
+                  const hasKids = def.contour || def.texture;
+                  const expanded = styleExpanded.has(def.id);
+                  const contourInst = def.contour ? insts.find((x) => isContourActive(x.s.contour)) : undefined;
+                  const textureInst = def.texture ? insts.find((x) => Boolean(x.s.textureId)) : undefined;
+                  return (
+                    <div key={def.id} className="lsw-group">
+                      <div
+                        className={
+                          styleSel.kind === "style" && styleSel.id === def.id ? "lsw-item is-sel" : "lsw-item"
+                        }
+                      >
+                        {hasKids ? (
+                          <button
+                            type="button"
+                            className="lsw-caret"
+                            title={expanded ? "收起" : "展开子项"}
+                            onClick={() => toggleExpand(def.id)}
+                          >
+                            {expanded ? "▾" : "▸"}
+                          </button>
+                        ) : (
+                          <span className="lsw-caret-spacer" />
+                        )}
+                        <button
+                          type="button"
+                          className="lsw-name"
+                          onClick={() => setStyleSel({ kind: "style", id: def.id })}
+                        >
+                          {def.label}
+                          {n > 1 && <span className="lsw-count">×{n}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          className="lsw-add"
+                          title={`再加一个 ${def.label}`}
+                          onClick={() => {
+                            const next = addLayerStyle(doc, def.id);
+                            onCommit(next, `添加样式：${def.label}`);
+                            setStyleSel({ kind: "style", id: def.id });
+                          }}
+                        >
+                          +
+                        </button>
+                      </div>
+                      {/* 展开面板：等高线 / 纹理子项（PS 同款，可独立勾选） */}
+                      {expanded && hasKids && (
+                        <div className="lsw-kids">
+                          {def.contour && (
+                            <label
+                              className={
+                                styleSel.kind === "contour" && styleSel.id === def.id
+                                  ? "lsw-kid is-sel"
+                                  : "lsw-kid"
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(contourInst)}
+                                onChange={(e) => {
+                                  const target = contourInst ?? insts[0];
+                                  if (!target) {
+                                    onCommit(addLayerStyle(doc, def.id), `添加样式：${def.label}`);
+                                    return;
+                                  }
+                                  onCommit(
+                                    updateLayerStyleAt(doc, target.i, {
+                                      contour: e.target.checked ? "cone" : "linear",
+                                    }),
+                                    `${def.label}等高线`,
+                                  );
+                                }}
+                              />
+                              等高线
+                            </label>
+                          )}
+                          {def.texture && (
+                            <label
+                              className={
+                                styleSel.kind === "texture" && styleSel.id === def.id
+                                  ? "lsw-kid is-sel"
+                                  : "lsw-kid"
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(textureInst)}
+                                onChange={(e) => {
+                                  const target = textureInst ?? insts[0];
+                                  if (!target) {
+                                    onCommit(addLayerStyle(doc, def.id), `添加样式：${def.label}`);
+                                    return;
+                                  }
+                                  onCommit(
+                                    updateLayerStyleAt(doc, target.i, {
+                                      textureId: e.target.checked ? "builtin:checker" : undefined,
+                                    }),
+                                    `${def.label}纹理`,
+                                  );
+                                }}
+                              />
+                              纹理
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {/* 右栏：所选条目的参数区 */}
+              <div className="lsw-params">
+                {styleSel.kind === "blend" && (
+                  <>
+                    <label className="field">
+                      <span className="field-label">混合模式</span>
+                      <span className="field-input">
+                        <select
+                          value={cur.blend}
+                          onChange={(e) =>
+                            onCommit(setBlend(doc, cur.id, e.target.value as never), "混合模式")
+                          }
+                        >
+                          {BLEND_MODES.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.label}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                    </label>
+                    <NumericField
+                      label="不透明度"
+                      value={cur.opacity}
+                      min={0}
+                      max={100}
+                      step={1}
+                      onChange={(v) => onCommit(setOpacity(doc, cur.id, v), "不透明度")}
+                    />
+                    <NumericField
+                      label="填充"
+                      value={cur.fillOpacity ?? 100}
+                      min={0}
+                      max={100}
+                      step={1}
+                      onChange={(v) => onCommit(setFillOpacity(doc, cur.id, v), "填充")}
+                    />
+                    <p className="isz-hint">左侧点样式名进入参数；+ 再加一个同类效果（PS 支持两个投影）。</p>
+                  </>
+                )}
+                {styleSel.kind === "style" && selDef && (
+                  <>
+                    {selInstances.length === 0 && (
+                      <p className="isz-hint">
+                        还没有 {selDef.label}。点左边的 + 添加一个。
+                      </p>
+                    )}
+                    {selInstances.map(({ s, i }) => (
+                      <div key={i} className="lsw-inst">
+                        <div className="lsw-inst-head">
+                          <label className="isz-check">
+                            <input
+                              type="checkbox"
+                              checked={s.enabled}
+                              onChange={() => onCommit(toggleLayerStyleAt(doc, i), `${selDef.label}开关`)}
+                            />
+                            {selDef.label} {selInstances.length > 1 ? `#${i + 1}` : ""}
+                          </label>
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            onClick={() => onCommit(removeLayerStyleAt(doc, i), `删除样式：${selDef.label}`)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                        <div className="ly-style-params">
+                          <label className="ly-style-field">
+                            <span>颜色</span>
+                            <input
+                              type="color"
+                              value={s.color}
+                              onChange={(e) =>
+                                onCommit(updateLayerStyleAt(doc, i, { color: e.target.value }), `${selDef.label}颜色`)
+                              }
+                            />
+                          </label>
+                          <label className="ly-style-field">
+                            <span>混合模式</span>
+                            <select
+                              value={s.blend}
+                              onChange={(e) =>
+                                onCommit(
+                                  updateLayerStyleAt(doc, i, { blend: e.target.value as never }),
+                                  `${selDef.label}混合模式`,
+                                )
+                              }
+                            >
+                              {BLEND_MODES.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <NumericField
+                            label="不透明度"
+                            value={s.opacity}
+                            min={0}
+                            max={100}
+                            step={1}
+                            onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { opacity: v }), `${selDef.label}不透明度`)}
+                          />
+                          {selDef.size && (
+                            <NumericField
+                              label={selDef.sizeLabel ?? "大小"}
+                              value={s.size}
+                              min={0}
+                              max={selDef.sizeMax ?? 120}
+                              step={1}
+                              onChange={(v) =>
+                                onCommit(updateLayerStyleAt(doc, i, { size: v }), `${selDef.label}${selDef.sizeLabel ?? "大小"}`)
+                              }
+                            />
+                          )}
+                          {selDef.offset && (
+                            <>
+                              <NumericField
+                                label="距离"
+                                value={s.distance}
+                                min={0}
+                                max={200}
+                                step={1}
+                                onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { distance: v }), `${selDef.label}距离`)}
+                              />
+                              <NumericField
+                                label="角度"
+                                value={s.angle}
+                                min={-360}
+                                max={360}
+                                step={1}
+                                onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { angle: v }), `${selDef.label}角度`)}
+                              />
+                              <NumericField
+                                label="扩展"
+                                value={s.spread}
+                                min={0}
+                                max={100}
+                                step={1}
+                                onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { spread: v }), `${selDef.label}扩展`)}
+                              />
+                            </>
+                          )}
+                          {selDef.position && (
+                            <label className="ly-style-field">
+                              <span>位置</span>
+                              <select
+                                value={s.position}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { position: Number(e.target.value) }),
+                                    `${selDef.label}位置`,
+                                  )
+                                }
+                              >
+                                {STROKE_POSITIONS.map((p, pi) => (
+                                  <option key={p} value={pi}>
+                                    {p}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {selDef.softness && (
+                            <NumericField
+                              label="软化"
+                              value={s.softness ?? 0}
+                              min={0}
+                              max={100}
+                              step={1}
+                              onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { softness: v }), `${selDef.label}软化`)}
+                            />
+                          )}
+                          {selDef.bevelDir && (
+                            <label className="ly-style-field">
+                              <span>方向</span>
+                              <select
+                                value={s.bevelDir ?? 0}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { bevelDir: Number(e.target.value) as 0 | 1 }),
+                                    `${selDef.label}方向`,
+                                  )
+                                }
+                              >
+                                <option value={0}>上</option>
+                                <option value={1}>下</option>
+                              </select>
+                            </label>
+                          )}
+                          {selDef.noise && (
+                            <NumericField
+                              label="杂色"
+                              value={s.noise ?? 0}
+                              min={0}
+                              max={100}
+                              step={1}
+                              onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { noise: v }), `${selDef.label}杂色`)}
+                            />
+                          )}
+                          {selDef.contour && (
+                            <label className="ly-style-field">
+                              <span>等高线</span>
+                              <select
+                                value={s.contour ?? "linear"}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { contour: e.target.value }),
+                                    `${selDef.label}等高线`,
+                                  )
+                                }
+                              >
+                                {CONTOUR_PRESETS.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {s.id === "patternoverlay" && (
+                            <label className="ly-style-field">
+                              <span>图案</span>
+                              <select
+                                value={s.patternId ?? "builtin:checker"}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { patternId: e.target.value }),
+                                    "图案叠加图案",
+                                  )
+                                }
+                              >
+                                {PATTERN_PRESETS.map((p) => (
+                                  <option key={p.id} value={`builtin:${p.id}`}>
+                                    {p.id}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+                {/* 等高线子项面板：真实曲线预览 + 预设，应用到该样式的全部实例 */}
+                {styleSel.kind === "contour" && selDef && (
+                  <div className="lsw-inst">
+                    <div className="lsw-inst-head">
+                      <span className="lsw-sub-title">{selDef.label} → 等高线</span>
+                      {selInstances.length === 0 && <span className="isz-hint">先点 + 添加一个 {selDef.label}</span>}
+                    </div>
+                    {selInstances.length > 0 && (
+                      <>
+                        <svg className="lsw-curve" viewBox="0 0 100 64" aria-label="等高线曲线">
+                          <line x1="0" y1="32" x2="100" y2="32" className="lsw-curve-mid" />
+                          <polyline
+                            className="lsw-curve-path"
+                            points={Array.from({ length: 41 }, (_, k) => {
+                              const t = k / 40;
+                              return `${(t * 100).toFixed(1)},${(63 - contourMap(t, selInstances[0].s.contour) * 63).toFixed(1)}`;
+                            }).join(" ")}
+                          />
+                        </svg>
+                        <label className="ly-style-field">
+                          <span>曲线</span>
+                          <select
+                            value={selInstances[0].s.contour ?? "linear"}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              const layers = doc.layers.map((l) => {
+                                if (l.id !== cur.id) return l;
+                                return {
+                                  ...l,
+                                  styles: (l.styles ?? []).map((st) =>
+                                    st.id === selDef.id ? { ...st, contour: v } : { ...st },
+                                  ),
+                                };
+                              });
+                              onCommit({ ...doc, layers, dirty: true }, `${selDef.label}等高线`);
+                            }}
+                          >
+                            {CONTOUR_PRESETS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
+                {/* 纹理子项面板：图案选择（调制浮雕剖面） */}
+                {styleSel.kind === "texture" && selDef && (
+                  <div className="lsw-inst">
+                    <div className="lsw-inst-head">
+                      <span className="lsw-sub-title">{selDef.label} → 纹理</span>
+                      {selInstances.length === 0 && <span className="isz-hint">先点 + 添加一个 {selDef.label}</span>}
+                    </div>
+                    {selInstances.length > 0 && (
+                      <label className="ly-style-field">
+                        <span>图案</span>
+                        <select
+                          value={selInstances[0].s.textureId ?? "builtin:checker"}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            const layers = doc.layers.map((l) => {
+                              if (l.id !== cur.id) return l;
+                              return {
+                                ...l,
+                                styles: (l.styles ?? []).map((st) =>
+                                  st.id === selDef.id ? { ...st, textureId: v } : { ...st },
+                                ),
+                              };
+                            });
+                            onCommit({ ...doc, layers, dirty: true }, `${selDef.label}纹理图案`);
+                          }}
+                        >
+                          {PATTERN_PRESETS.map((p) => (
+                            <option key={p.id} value={`builtin:${p.id}`}>
+                              {p.id}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </DraggableModal>
+        );
+      })()}
+
       {/* 编辑 > 菜单：选择显示哪些顶级菜单 */}
       {menusDialog && (
         <Modal

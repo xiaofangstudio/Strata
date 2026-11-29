@@ -12,11 +12,36 @@
  * 颜色叠加、描边在上。
  */
 import { blendOp, isSoftBlend, type LayerStyle, type StrataLayer } from "../core/layer";
+import { applyContour, applyNoise } from "./contour";
 import { blendIfActive, blendIfWeight, luma01 } from "./blendIf";
 import { createSurface, mustCtx } from "./surface";
 import { svgFilter } from "./filters";
 import { blendInto } from "./blend";
 import { patternTileFor } from "./patternTiles";
+
+/**
+ * 图案亮度 → alpha 蒙版：图案越亮 alpha 越高。
+ * 浮雕纹理子项用它调制高光/阴影剖面，得到随图案起伏的浮雕感。
+ */
+function textureLumaMask(tile: HTMLCanvasElement, w: number, h: number): HTMLCanvasElement {
+  const mask = createSurface(Math.max(1, w), Math.max(1, h));
+  const mc = mustCtx(mask);
+  const pat = mc.createPattern(tile, "repeat");
+  mc.fillStyle = pat ?? "#808080";
+  mc.fillRect(0, 0, w, h);
+  const img = mc.getImageData(0, 0, w, h);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    // Rec.601 亮度，只留灰度当 alpha
+    const l = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+    d[i] = 255;
+    d[i + 1] = 255;
+    d[i + 2] = 255;
+    d[i + 3] = Math.round(l * 255);
+  }
+  mc.putImageData(img, 0, 0);
+  return mask;
+}
 
 /* ---------------------------------------------------------------- 暂存画布 */
 
@@ -188,6 +213,8 @@ function drawStyle(
     case "dropshadow": {
       const buf = slot(1, w, h);
       tint(buf, eff, s.color);
+      applyContour(buf, s.contour);
+      applyNoise(buf, s.noise);
       const [dx, dy] = offsetOf(s.angle, s.distance);
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -200,6 +227,8 @@ function drawStyle(
     case "outerglow": {
       const buf = slot(1, w, h);
       tint(buf, eff, s.color);
+      applyContour(buf, s.contour);
+      applyNoise(buf, s.noise);
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.globalCompositeOperation = blend;
@@ -233,6 +262,8 @@ function drawStyle(
       ouc.filter = s.size > 0 ? `blur(${s.size}px)` : "none";
       ouc.drawImage(outside, dx, dy);
       ouc.filter = "none";
+      applyContour(out, s.contour);
+      applyNoise(out, s.noise);
       ouc.globalCompositeOperation = "destination-in";
       ouc.drawImage(eff, 0, 0);
       ouc.globalCompositeOperation = "source-over";
@@ -302,22 +333,43 @@ function drawStyle(
     case "bevelemboss": {
       // 高光朝光源、暗部背光，两侧都裁在轮廓内 → 浮雕感
       const [dx, dy] = offsetOf(s.angle, Math.max(1, s.distance));
+      // 方向子项：下（凹）时高光/阴影对调偏移方向
+      const dir = s.bevelDir === 1 ? -1 : 1;
       const hi = slot(1, w, h);
       tint(hi, eff, "#ffffff");
       const sh = slot(2, w, h);
       tint(sh, eff, s.color);
-      const blur = s.size > 0 ? `blur(${s.size}px)` : "none";
+      // 等高线子项：重映射浮雕明暗剖面（与投影等高线同一套曲线）
+      applyContour(hi, s.contour);
+      applyContour(sh, s.contour);
+      // 纹理子项：用图案亮度调制浮雕剖面 —— 亮处浮雕强、暗处浮雕弱
+      if (s.textureId) {
+        const tile = patternTileFor(s.textureId, 48);
+        const mask = textureLumaMask(tile, w, h);
+        for (const buf of [hi, sh]) {
+          const bc = mustCtx(buf);
+          bc.save();
+          bc.globalCompositeOperation = "destination-in";
+          bc.drawImage(mask, 0, 0);
+          bc.restore();
+        }
+      }
+      // 软化子项：在大小模糊之上再叠一次高斯
+      const blurParts: string[] = [];
+      if (s.size > 0) blurParts.push(`blur(${s.size}px)`);
+      if ((s.softness ?? 0) > 0) blurParts.push(`blur(${s.softness}px)`);
+      const blur = blurParts.length > 0 ? blurParts.join(" ") : "none";
       ctx.save();
       ctx.globalAlpha = alpha * 0.8;
       ctx.globalCompositeOperation = "screen";
       ctx.filter = blur;
-      ctx.drawImage(hi, dx, dy);
+      ctx.drawImage(hi, dx * dir, dy * dir);
       ctx.restore();
       ctx.save();
       ctx.globalAlpha = alpha * 0.8;
       ctx.globalCompositeOperation = "multiply";
       ctx.filter = blur;
-      ctx.drawImage(sh, -dx, -dy);
+      ctx.drawImage(sh, -dx * dir, -dy * dir);
       ctx.restore();
       break;
     }
@@ -337,6 +389,8 @@ function drawStyle(
       ouc.filter = s.size > 0 ? `blur(${s.size}px)` : "none";
       ouc.drawImage(outside, dx, dy);
       ouc.filter = "none";
+      applyContour(out, s.contour);
+      applyNoise(out, s.noise);
       ouc.globalCompositeOperation = "destination-in";
       ouc.drawImage(eff, 0, 0);
       ouc.globalCompositeOperation = "source-over";

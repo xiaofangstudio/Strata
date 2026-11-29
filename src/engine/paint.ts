@@ -76,6 +76,8 @@ export interface BrushSettings {
   flow: number;
   /** 间距 1–50（%）：相邻笔尖中心的距离占直径的百分比，越小越顺滑 */
   spacing: number;
+  /** 渐隐步数：>0 时一笔内沿落笔数从满大小衰减到 sizeMin；0 = 关 */
+  fadeSteps?: number;
   /** 颜色，`#rrggbb` */
   color: string;
   /**
@@ -890,6 +892,10 @@ export class Stroke {
   /* --- 形状动态 --- */
   private readonly sizeJitterAmp: number;
   private readonly sizeMinAmp: number;
+  /** 渐隐步数；0 = 关 */
+  private readonly fadeSteps: number;
+  /** 一笔内已落的笔尖数（渐隐的进度计） */
+  private dabsDone = 0;
   private readonly angleJitterAmp: number;
   private readonly roundnessJitterAmp: number;
   private readonly roundnessMinAmp: number;
@@ -983,6 +989,7 @@ export class Stroke {
     // 动态参数：全部归一到 0–1，抖动量为 0 时下面每条路径都不会被走到。
     this.sizeJitterAmp = clamp(settings.sizeJitter, 0, 100) / 100;
     this.sizeMinAmp = clamp(settings.sizeMin, 0, 100) / 100;
+    this.fadeSteps = Math.max(0, Math.round(settings.fadeSteps ?? 0));
     this.angleJitterAmp = clamp(settings.angleJitter, 0, 100) / 100;
     this.roundnessJitterAmp = clamp(settings.roundnessJitter, 0, 100) / 100;
     this.roundnessMinAmp = clamp(settings.roundnessMin, 10, 100) / 100;
@@ -1227,6 +1234,14 @@ export class Stroke {
         r = clamp(r * keep, ACTUAL_RADIUS_MIN, ACTUAL_RADIUS_MAX);
       }
 
+      // 渐隐（PS 形状动态「控制：渐隐 N 步」）：一笔内沿落笔数从满大小
+      // 衰减到 sizeMin —— 画毛发 / 装饰线的收细尾巴全靠它。
+      if (this.fadeSteps > 0) {
+        const t = Math.min(1, this.dabsDone / this.fadeSteps);
+        const keep = 1 - t * (1 - this.sizeMinAmp);
+        r = clamp(r * keep, ACTUAL_RADIUS_MIN, ACTUAL_RADIUS_MAX);
+      }
+
       // 抖动 / 散布：只在「画出去」这一步偏移笔尖，不动虚拟光标与落笔点，
       // 所以轨迹仍是一条平滑曲线，只是沿路撒得更松散。
       let px = this.actualX;
@@ -1276,6 +1291,8 @@ export class Stroke {
       for (const [sx, sy] of pts) {
         this.stampDab(sx, sy, r, filter);
       }
+      // 渐隐进度按「逻辑落笔」计，镜像补落的点不算
+      this.dabsDone += 1;
     }
   }
 

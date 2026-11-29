@@ -56,6 +56,7 @@ const TIP_FIELDS: NumField[] = [
 const SHAPE_FIELDS: NumField[] = [
   { key: "sizeJitter", label: bp.sizeJitter, hint: bp.sizeJitterHint, min: 0, max: 100, suffix: "%" },
   { key: "sizeMin", label: bp.sizeMin, hint: bp.sizeMinHint, min: 0, max: 100, suffix: "%" },
+  { key: "fadeSteps", label: bp.fadeSteps, hint: bp.fadeStepsHint, min: 0, max: 2000 },
   { key: "angleJitter", label: bp.angleJitter, hint: bp.angleJitterHint, min: 0, max: 100, suffix: "%" },
   { key: "roundnessJitter", label: bp.roundnessJitter, hint: bp.roundnessJitterHint, min: 0, max: 100, suffix: "%" },
   { key: "roundnessMin", label: bp.roundnessMin, hint: bp.roundnessMinHint, min: 10, max: 100, suffix: "%" },

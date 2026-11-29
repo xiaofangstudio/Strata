@@ -500,6 +500,8 @@ export const de: Dict = {
       preview: "Strich-Vorschau",
       previewHint: "Die Vorschau nutzt denselben Stempelkern wie die Leinwand; jede Änderung zeigt sich hier sofort",
       sizeJitter: "Größen-Rauschen",
+      fadeSteps: "\"Verblassen\"",
+      fadeStepsHint: "Shape-dynamics-Steuerung \"Verblassen\": der Strich wird innerhalb der angegebenen Anzahl Tropfer von voller Grösse auf das Minimum verjüngt; 0 = aus",
       sizeJitterHint: "Jede Spitze schrumpft zufällig; kleinste schrumpft auf „Mindestdurchmesser“; die Trockenpinsel- und Spritz-Variationen stützen sich darauf",
       sizeMin: "Mindestdurchmesser",
       sizeMinHint: "Größen-Rauschen kann auf diesen Bruch des Basisdurchmessers schrumpfen (%); 0 erlaubt Schrumpfen auf nichts",

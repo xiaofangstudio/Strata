@@ -509,3 +509,186 @@ body.is-tuning .menu-pop {
   transition: none !important;
   animation: none !important;
 }
+
+/* ---- 图层样式参数区（混合选项对话框：双击图层行打开） ---- */
+.ly-style-block {
+  border-top: 1px solid var(--line-weak, rgba(128, 128, 128, 0.18));
+  padding: 2px 0;
+}
+.ly-style-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 4px 0 6px 22px;
+  white-space: nowrap;
+}
+.ly-style-params > .ly-style-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ly-style-params label span {
+  color: var(--text-dim, #8a8f98);
+  white-space: nowrap;
+}
+.ly-style-params .ly-style-field input[type="number"] {
+  width: 56px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.ly-style-params .ly-style-field input[type="color"] {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-weak, rgba(128, 128, 128, 0.3));
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+.ly-style-params .ly-style-field em {
+  font-style: normal;
+  color: var(--text-dim, #8a8f98);
+  font-size: 11px;
+}
+
+/* ---- 图层样式浮窗（PS 双栏：左样式列表 / 右参数区） ---- */
+.lsw-wrap {
+  display: flex;
+  gap: 10px;
+  min-height: 0;
+  height: 100%;
+}
+.lsw-list {
+  flex: 0 0 148px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line-weak, rgba(128, 128, 128, 0.2));
+  padding-right: 6px;
+}
+.lsw-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+}
+.lsw-item .lsw-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lsw-item.is-sel .lsw-name {
+  background: var(--accent-weak, rgba(96, 152, 255, 0.18));
+  border-radius: 4px;
+}
+.lsw-item .lsw-add {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+  padding: 0;
+  font-size: 12px;
+  border: 1px solid var(--line-weak, rgba(128, 128, 128, 0.3));
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.lsw-item .lsw-add:hover {
+  background: var(--accent-weak, rgba(96, 152, 255, 0.18));
+}
+.lsw-count {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--text-dim, #8a8f98);
+}
+.lsw-params {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lsw-inst {
+  border: 1px solid var(--line-weak, rgba(128, 128, 128, 0.2));
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.lsw-inst-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+/* ---- 图层样式浮窗：展开子项（等高线 / 纹理） ---- */
+.lsw-caret,
+.lsw-caret-spacer {
+  flex: none;
+  width: 14px;
+  border: 0;
+  background: none;
+  color: var(--text-dim, #8a8f98);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0;
+}
+.lsw-caret-spacer {
+  cursor: default;
+}
+.lsw-kids {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 14px;
+}
+.lsw-kid {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 3px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lsw-kid.is-sel {
+  background: var(--accent-weak, rgba(96, 152, 255, 0.18));
+  border-radius: 4px;
+}
+.lsw-sub-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.lsw-curve {
+  width: 140px;
+  height: 90px;
+  border: 1px solid var(--line-weak, rgba(128, 128, 128, 0.3));
+  border-radius: 4px;
+  background: var(--surface-weak, rgba(128, 128, 128, 0.06));
+}
+.lsw-curve-mid {
+  stroke: var(--line-weak, rgba(128, 128, 128, 0.4));
+  stroke-width: 0.5;
+}
+.lsw-curve-path {
+  fill: none;
+  stroke: var(--accent, #6098ff);
+  stroke-width: 1.5;
+}

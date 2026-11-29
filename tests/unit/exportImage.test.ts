@@ -16,14 +16,53 @@ describe("导出格式表", () => {
     }
   });
 
-  it("无损格式是 PNG 与 TIFF16，有损的是 JPEG/WebP", () => {
-    expect(EXPORT_FORMATS.filter((f) => !f.lossy).map((f) => f.id)).toEqual(["png", "tiff16"]);
+  it("无损格式是 PNG / TIFF16 / PSD，有损的是 JPEG/WebP", () => {
+    expect(EXPORT_FORMATS.filter((f) => !f.lossy).map((f) => f.id)).toEqual(["png", "tiff16", "psd"]);
     expect(EXPORT_FORMATS.filter((f) => f.lossy).map((f) => f.id)).toEqual(["jpeg", "webp"]);
   });
 
   it("TIFF16 的扩展名是 tif，mime 是 image/tiff", () => {
     expect(formatSpec("tiff16").ext).toBe("tif");
     expect(formatSpec("tiff16").mime).toBe("image/tiff");
+  });
+
+  it("PSD 在导出格式表里，扩展名 psd、mime 是 Photoshop", () => {
+    const psd = formatSpec("psd");
+    expect(psd.ext).toBe("psd");
+    expect(psd.mime).toBe("image/vnd.adobe.photoshop");
+    expect(psd.lossy).toBe(false);
+  });
+
+  it("packBits（PSD RLE）：重复段压缩、字面量段直存，解码可还原", async () => {
+    const { packBits } = await import("../../src/engine/exportImage");
+    // 全重复：3 字节以上压成 (1-run) + 值
+    const runs = packBits(new Uint8Array([7, 7, 7, 7, 7]));
+    expect(runs[0]).toBe(257 - 5);
+    expect(runs[1]).toBe(7);
+    // 解码验证
+    const decode = (enc: Uint8Array): Uint8Array => {
+      const out: number[] = [];
+      let i = 0;
+      while (i < enc.length) {
+        const head = enc[i] as number;
+        i += 1;
+        if (head >= 128) {
+          const v = enc[i];
+          i += 1;
+          for (let k = 0; k < 257 - head; k += 1) out.push(v);
+        } else {
+          for (let k = 0; k < head + 1; k += 1) out.push(enc[i + k]);
+          i += head + 1;
+        }
+      }
+      return new Uint8Array(out);
+    };
+    expect(decode(runs)).toEqual(new Uint8Array([7, 7, 7, 7, 7]));
+    // 混合行：字面量 + 重复 + 字面量
+    const mixed = new Uint8Array([1, 2, 3, 3, 3, 4]);
+    expect(decode(packBits(mixed))).toEqual(mixed);
+    // 空行不炸
+    expect(packBits(new Uint8Array(0)).length).toBe(0);
   });
 
   it("JPEG 的扩展名是 jpg，不是 jpeg", () => {
