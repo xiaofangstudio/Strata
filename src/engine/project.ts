@@ -23,6 +23,7 @@ import {
 } from "../core/layer";
 import { nextDocId, type StrataDoc } from "../core/document";
 import { isSelectionEmpty } from "../core/selection";
+import { normalizeChannelMask } from "../core/channelMask";
 import type { AlphaChannel } from "../core/channels";
 import { nextAlphaChannelId } from "../core/channelOps";
 import { decodeImage } from "./image";
@@ -53,6 +54,8 @@ interface FileLayer {
   styles?: LayerStyle[];
   /** Blend If 双半三角；没开时省略 */
   blendIf?: BlendIfState;
+  /** 混合选项里勾选的 RGB 通道；三通道全开时省略 */
+  channelMask?: string;
   /**
    * 所属图层组在 layers 数组里的**下标**（顶层省略）。
    *
@@ -68,6 +71,8 @@ interface FileLayer {
   smart?: string;
   /** 智能对象原始嵌入文件（PSD lnk2 字节的 data URL，v6 起）；普通图层省略 */
   smartRaw?: string;
+  /** 智能对象实例 id：同 id 的多个图层编辑源内容时一起同步 */
+  smartInstanceId?: string;
   /**
    * 调色范围几何（v6 起）：椭圆/矩形/多边形的参数 + 羽化半径。
    * 蒙版本身也存了，几何只是为了让"手柄还能拖"这件事跨存档保留；
@@ -234,6 +239,8 @@ export async function encodeProject(doc: StrataDoc): Promise<Uint8Array> {
     if (l.clip) fl.clip = true;
     if (l.styles && l.styles.length) fl.styles = l.styles;
     if (l.blendIf?.enabled) fl.blendIf = { ...l.blendIf };
+    const cm = normalizeChannelMask(l.channelMask);
+    if (cm) fl.channelMask = cm;
     // 组也想记下自己属于哪个上层组：存下标，读回时再换成新 id
     if (l.parent) {
       const pi = doc.layers.findIndex((x) => x.id === l.parent);
@@ -245,6 +252,7 @@ export async function encodeProject(doc: StrataDoc): Promise<Uint8Array> {
     if (l.window) fl.window = l.window;
     if (l.smart) fl.smart = l.smart;
     if (l.smartRaw) fl.smartRaw = l.smartRaw;
+    if (l.smartInstanceId) fl.smartInstanceId = l.smartInstanceId;
     layers.push(fl);
   });
   const active = Math.max(
@@ -312,8 +320,10 @@ export async function decodeProject(bytes: Uint8Array): Promise<StrataDoc> {
       clip: !!fl.clip,
       styles: fl.styles ? fl.styles.map(cloneStyle) : [],
       blendIf: sanitizeBlendIf(fl.blendIf),
+      channelMask: normalizeChannelMask(fl.channelMask),
       smart: fl.smart,
       smartRaw: fl.smartRaw,
+      smartInstanceId: fl.smartInstanceId,
       window: sanitizeWindow(fl.window),
     };
     if (fl.kind === "adjust" && fl.adjust) {

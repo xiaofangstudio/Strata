@@ -10,12 +10,16 @@
  */
 import { useMemo, useState } from "react";
 import {
+  NEW_DOC_BITS,
   parseList,
   pickPreset,
   pickRecent,
   pushRecent,
+  removePreset,
   upsertPreset,
   type NamedDocPreset,
+  type NewDocBits,
+  type NewDocColorMode,
   type NewDocSettings,
   type RecentDocEntry,
 } from "../../core/newDocSettings";
@@ -40,6 +44,18 @@ const BG_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "black", label: "黑色" },
 ];
 
+/** 颜色模式行（对齐 PS 新建对话框：RGB 颜色 [8位] 那一组） */
+const COLOR_MODE_OPTIONS: Array<{ id: NewDocColorMode; label: string }> = [
+  { id: "rgb", label: zh.dialog.newDocModeRgb },
+  { id: "grayscale", label: zh.dialog.newDocModeGrayscale },
+  { id: "cmyk", label: zh.dialog.newDocModeCmyk },
+  { id: "lab", label: zh.dialog.newDocModeLab },
+  { id: "bitmap", label: zh.dialog.newDocModeBitmap },
+  { id: "duotone", label: zh.dialog.newDocModeDuotone },
+  { id: "indexed", label: zh.dialog.newDocModeIndexed },
+  { id: "multichannel", label: zh.dialog.newDocModeMultichannel },
+];
+
 function loadRecent(): RecentDocEntry[] {
   try {
     return parseList(localStorage.getItem(RECENT_KEY), pickRecent).sort((a, b) => b.at - a.at);
@@ -62,11 +78,16 @@ export default function NewDocumentDialog({ onCreate, onClose }: Props) {
   const [h, setH] = useState(first.h);
   const [dpi, setDpi] = useState(Number(DEFAULT_DPI));
   const [bg, setBg] = useState("white");
+  const [colorMode, setColorMode] = useState<NewDocColorMode>("rgb");
+  const [bits, setBits] = useState<NewDocBits>(8);
   const [presetName, setPresetName] = useState("");
   const [recent] = useState<RecentDocEntry[]>(loadRecent);
   const [presets, setPresets] = useState<NamedDocPreset[]>(loadPresets);
 
-  const current: NewDocSettings = useMemo(() => ({ w, h, dpi, bg }), [w, h, dpi, bg]);
+  const current: NewDocSettings = useMemo(
+    () => ({ w, h, dpi, bg, colorMode, bits }),
+    [w, h, dpi, bg, colorMode, bits],
+  );
   const valid = w >= MIN_SIDE && w <= MAX_SIDE && h >= MIN_SIDE && h <= MAX_SIDE && dpi >= MIN_DPI && dpi <= MAX_DPI;
 
   const bgLabel = (id: string) =>
@@ -94,6 +115,17 @@ export default function NewDocumentDialog({ onCreate, onClose }: Props) {
       /* 同上：存不了不影响本次创建 */
     }
     setPresetName("");
+  };
+
+  const deletePreset = (name: string) => {
+    const next = removePreset(presets, name);
+    if (next === presets) return;
+    setPresets(next);
+    try {
+      localStorage.setItem(PRESET_KEY, JSON.stringify(next));
+    } catch {
+      /* 存不了只影响下次启动，本次界面已经同步 */
+    }
   };
 
   return (
@@ -133,6 +165,8 @@ export default function NewDocumentDialog({ onCreate, onClose }: Props) {
                     setH(r.h);
                     setDpi(r.dpi);
                     setBg(r.bg);
+                    setColorMode(r.colorMode ?? "rgb");
+                    setBits(r.bits ?? 8);
                   }}
                 >
                   <span className="ndd-chip-size">
@@ -216,6 +250,34 @@ export default function NewDocumentDialog({ onCreate, onClose }: Props) {
                 />
               </div>
             </label>
+            <label className="ndd-field">
+              <span>{zh.dialog.newDocColorMode}</span>
+              <select
+                className="ndd-select"
+                value={colorMode}
+                onChange={(e) => setColorMode(e.target.value as NewDocColorMode)}
+              >
+                {COLOR_MODE_OPTIONS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ndd-field">
+              <span>{zh.dialog.newDocBits}</span>
+              <select
+                className="ndd-select"
+                value={bits}
+                onChange={(e) => setBits(Number(e.target.value) as NewDocBits)}
+              >
+                {NEW_DOC_BITS.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </section>
 
@@ -224,23 +286,33 @@ export default function NewDocumentDialog({ onCreate, onClose }: Props) {
             <div className="ndd-section-title">{zh.dialog.newDocPresets}</div>
             <div className="ndd-chipgrid">
               {presets.map((p) => (
-                <button
-                  key={p.name}
-                  type="button"
-                  className={`ndd-chip${p.w === w && p.h === h && p.dpi === dpi && p.bg === bg ? " is-active" : ""}`}
-                  title={`${p.w} × ${p.h} · ${p.dpi} DPI · ${bgLabel(p.bg)}`}
-                  onClick={() => {
-                    setW(p.w);
-                    setH(p.h);
-                    setDpi(p.dpi);
-                    setBg(p.bg);
-                  }}
-                >
-                  <span className="ndd-chip-size">{p.name}</span>
-                  <span className="ndd-chip-sub">
-                    {p.w} × {p.h}
-                  </span>
-                </button>
+                <div className="ndd-chip-wrap" key={p.name}>
+                  <button
+                    type="button"
+                    className={`ndd-chip${p.w === w && p.h === h && p.dpi === dpi && p.bg === bg ? " is-active" : ""}`}
+                    title={`${p.w} × ${p.h} · ${p.dpi} DPI · ${bgLabel(p.bg)}`}
+                    onClick={() => {
+                      setW(p.w);
+                      setH(p.h);
+                      setDpi(p.dpi);
+                      setBg(p.bg);
+                    }}
+                  >
+                    <span className="ndd-chip-size">{p.name}</span>
+                    <span className="ndd-chip-sub">
+                      {p.w} × {p.h}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ndd-chip-del"
+                    title={zh.dialog.newDocDeletePreset}
+                    aria-label={zh.dialog.newDocDeletePreset}
+                    onClick={() => deletePreset(p.name)}
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
             </div>
           </section>

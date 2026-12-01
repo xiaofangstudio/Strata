@@ -25,7 +25,9 @@ export type RetouchMode =
   | "sharpen"
   | "dodge"
   | "burn"
-  | "sponge";
+  | "sponge"
+  /** 历史记录画笔：同坐标取历史快照的像素刷回当前层（双曲线磨皮刷回细节用） */
+  | "historyBrush";
 
 /** 海绵：降饱和 / 提饱和。 */
 export type SpongeMode = "desaturate" | "saturate";
@@ -59,6 +61,29 @@ export const DEFAULT_RETOUCH: RetouchSettings = {
   sponge: "desaturate",
   range: "midtones",
 };
+
+/**
+ * 历史记录画笔的单像素混色核心（纯函数，供单测钉死语义）。
+ *
+ * 同坐标从历史快照取像素，按覆盖率 weight 混回当前像素：
+ * 与仿制图章不同——不带取样偏移；与修复画笔不同——不按低频对齐，纯还原。
+ * @param cur 当前像素 RGBA
+ * @param hist 历史快照同坐标像素 RGBA
+ * @param weight 本笔在这一点的覆盖率 0–1
+ */
+export function historyBrushMix(
+  cur: readonly number[],
+  hist: readonly number[],
+  weight: number,
+): [number, number, number, number] {
+  const w = clamp(weight, 0, 1);
+  return [
+    mixv(cur[0], hist[0], w),
+    mixv(cur[1], hist[1], w),
+    mixv(cur[2], hist[2], w),
+    mixv(cur[3], hist[3], w),
+  ];
+}
 
 /** 需要先「取样」才能用的修饰方式（仿制图章 / 修复画笔，PS 里是 Alt + 单击）。 */
 export function needsSample(mode: RetouchMode): boolean {
@@ -248,6 +273,7 @@ const CODE: Record<RetouchMode, number> = {
   dodge: 4,
   burn: 5,
   sponge: 6,
+  historyBrush: 7,
 };
 
 function now(): number {
@@ -284,6 +310,8 @@ export class RetouchStroke {
   private readonly coverCtx: CanvasRenderingContext2D;
   private readonly mask: HTMLCanvasElement | null;
   private readonly anchor: Pt | null;
+  /** 历史记录画笔的取样源（历史快照里同名层的像素），同坐标取样、无偏移。 */
+  private readonly historyData: Uint8ClampedArray | null;
 
   /* --- 由参数推导，一笔之内不变 --- */
   private readonly baseRadius: number;
@@ -322,7 +350,12 @@ export class RetouchStroke {
   constructor(
     layer: HTMLCanvasElement,
     settings: RetouchSettings,
-    options: { anchor?: Pt | null; mask?: HTMLCanvasElement | null } = {},
+    options: {
+      anchor?: Pt | null;
+      mask?: HTMLCanvasElement | null;
+      /** 历史记录画笔的同尺寸取样快照；只在这一种模式下需要 */
+      historySource?: HTMLCanvasElement | null;
+    } = {},
   ) {
     this.w = layer.width;
     this.h = layer.height;
@@ -333,6 +366,12 @@ export class RetouchStroke {
     const img = mustCtx(layer).getImageData(0, 0, this.w, this.h);
     this.orig = new Uint8ClampedArray(img.data);
     this.out = new Uint8ClampedArray(img.data);
+    // 历史记录画笔：快照必须同尺寸，否则宁可不给源（画笔退化成 no-op，绝不拉伸错位）
+    const hs = options.historySource;
+    this.historyData =
+      hs && hs.width === this.w && hs.height === this.h
+        ? new Uint8ClampedArray(mustCtx(hs).getImageData(0, 0, this.w, this.h).data)
+        : null;
 
     this.outCanvas = cloneSurface(layer);
     this.outCtx = mustCtx(this.outCanvas);
@@ -577,6 +616,8 @@ export class RetouchStroke {
     const code = CODE[this.settings.mode];
     // 仿制 / 修复没取样就什么也不做，绝不猜一个源
     if ((code === 0 || code === 1) && !this.sampled) return;
+    // 历史记录画笔没拿到同尺寸快照就 no-op —— 绝不拿当前层自己当源（等于没刷）
+    if (code === 7 && !this.historyData) return;
 
     const cov = this.coverCtx.getImageData(r.x, r.y, r.width, r.height).data;
     const msk = this.mask
@@ -658,6 +699,21 @@ export class RetouchStroke {
             out[ai + 1] = mixv(bg, gray, weight);
             out[ai + 2] = mixv(bb, gray, weight);
           }
+        } else if (code === 7 && this.historyData) {
+          // 历史记录画笔：同一坐标取历史快照的像素刷回。
+          // 这是「表面模糊后用历史笔把眼睛/眉毛/发丝刷回来」的真语义 ——
+          // 不搬别的位置的像素（仿制图章），也不做低频对齐（修复画笔）。
+          const hi = ai;
+          const hd = this.historyData;
+          const mixed = historyBrushMix(
+            [orig[ai], orig[ai + 1], orig[ai + 2], orig[ai + 3]],
+            [hd[hi], hd[hi + 1], hd[hi + 2], hd[hi + 3]],
+            weight,
+          );
+          out[ai] = mixed[0];
+          out[ai + 1] = mixed[1];
+          out[ai + 2] = mixed[2];
+          out[ai + 3] = mixed[3];
         } else {
           continue;
         }

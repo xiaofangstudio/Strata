@@ -410,6 +410,15 @@ Tauri 本身跨平台，但 Strata 目前只针对 **Windows 10 / 11 64 位** �
 
 ## 🗓️ 更新日志（近期）
 
+### v2.6.3 增补（2026-12-01）
+
+- **混合器画笔 / 历史记录画笔**：`engine/mixerBrush.ts` 实现吸色 + 混色落笔，湿润 / 载入 / 混合 / 干燥四个量都真的作用在笔上（Alt 吸色、拖动混前台色）；`engine` 补历史记录画笔，把快照像素按坐标刷回当前层，配合表面模糊只还原眼睛眉毛头发等细节。
+- **通道与选区**：`core/channelMask.ts` 支持在 Alpha 通道上直接绘制（画笔加选、橡皮减选），画完即载入选区；精修边缘新增加刷 / 减刷与输出到选区 / 图层蒙版 / 新建带蒙版图层（`core/refineOutput.ts`）。
+- **颜色与调色大补**：新增色彩平衡（`colorBalance.ts`）、匹配颜色（`matchColor.ts`）、照片滤镜预设（`photoFilterPresets.ts`）、黑白预设（`bwPresets.ts`）、通道混合器预设（`channelMixerPresets.ts`）、渐变映射（`gradientMap.ts`）、分离色调（`splitToning.ts`）、变化（`variations.ts`）、可选颜色、频率分离（`frequencySeparation.ts`），以及独立的 Levels 预设与曲线工具（`levelsPresets.ts` / `curveTools.ts`）。
+- **动作面板强化**：`core/actions.ts` 支持录制、逐步 / 加速播放、暂停、按钮模式、保存 / 载入 `.atn`、复制 / 导入 JSON 与批处理，录制的每一步都真执行；智能对象新增编辑源内容并同步全部实例、旋转 90° / 翻转 / 还原（`smartObjects.ts`）。
+- **填充与工程细节**：新增填充对话框（前景 / 背景 / 颜色 / 图案，可保留透明区域）；补重复变换、盖印可见、蒙版与图层链接、新建文档颜色模式（RGB / 灰度 / CMYK / Lab / 位图 / 双色调 / 索引 / 多通道）与位深入口。
+- **MCP 与测试同步**：`mcp/lib/capabilities.mjs` 按新工具对账，六语文案补齐；新增 24 组单测（混合器画笔、历史记录画笔、通道蒙版、颜色平衡、匹配颜色、渐变映射、频率分离、动作、智能对象、重复变换等）。
+
 ### v2.6.3 增补（2026-11-28）
 
 - **面板重绘节流**：新增 `ui/panelTick.ts` 全局帧号，直方图、图层、示波器改为订阅帧号刷新，不再各画各的 `requestAnimationFrame`；拖动画笔时面板不再和画布抢帧。

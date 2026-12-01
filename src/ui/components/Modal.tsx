@@ -11,6 +11,8 @@ interface ModalProps {
   width?: number;
   /** 固定高度（px）。给了就不再按内容撑高 —— 偏好设置这类多页弹窗用它，切页时窗口纹丝不动。 */
   height?: number;
+  /** 对话框里再开对话框时压过外层（DraggableModal 的 120）。 */
+  zIndex?: number;
 }
 
 /** 退场时长与 motion.css 的三档保持一致；off 档立即卸载，不留空窗。 */
@@ -38,6 +40,7 @@ export default function Modal({
   footer,
   width = 460,
   height,
+  zIndex,
 }: ModalProps) {
   const [closing, setClosing] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -69,7 +72,11 @@ export default function Modal({
   );
 
   return createPortal(
-    <div className={`modal-mask${closing ? " is-closing" : ""}`} onMouseDown={close}>
+    <div
+      className={`modal-mask${closing ? " is-closing" : ""}`}
+      style={zIndex ? { zIndex } : undefined}
+      onMouseDown={close}
+    >
       <div
         className={`${height ? "modal is-fixed" : "modal"}${closing ? " is-closing" : ""}`}
         style={{ width, height: height ? `${height}px` : undefined }}

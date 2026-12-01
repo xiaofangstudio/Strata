@@ -66,6 +66,17 @@ function clampTo(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
+/** 与前端 core/channelMask.ts 同口径：非法/全开一律 undefined。 */
+function normalizeChannelMask(value) {
+  if (typeof value !== "string") return undefined;
+  const set = new Set();
+  for (const ch of value.toLowerCase()) {
+    if (ch === "r" || ch === "g" || ch === "b") set.add(ch);
+  }
+  if (set.size === 0 || set.size === 3) return undefined;
+  return ["r", "g", "b"].filter((ch) => set.has(ch)).join("");
+}
+
 /* ------------------------------------------------ 调整状态规范化 */
 
 /** 规范化一份 AdjustState：校验 id，补默认参数并把越界值夹到范围内。 */
@@ -290,6 +301,8 @@ export function normalizeLayer(input, i) {
     kind,
   };
   if (kind === "adjust") layer.adjust = adjust;
+  const channelMask = normalizeChannelMask(input.channelMask);
+  if (channelMask) layer.channelMask = channelMask;
   layer.maskActive = input.maskActive === undefined ? false : !!input.maskActive;
   if (input.clip === true) layer.clip = true;
   if (styles && styles.length > 0) layer.styles = styles;

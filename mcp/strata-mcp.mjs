@@ -566,6 +566,7 @@ import {
   renderRadialGlow,
   renderRect,
   renderText,
+  renderPathText,
   smudgeAlongPath,
 } from "./lib/draw.mjs";
 import { writeFileSync, readFileSync, existsSync, statSync, readdirSync } from "node:fs";
@@ -1637,6 +1638,53 @@ server.registerTool(
       name: args.name ?? `文字:${String(args.text).slice(0, 12)}`,
     });
     return ok({ ok: true, docId: args.docId, textSize: `${img.width}×${img.height}`, ...summarizeDoc(entry.doc) });
+  }),
+);
+
+server.registerTool(
+  "strata_doc_type_on_path",
+  {
+    title: "沿路径排版文字（逐字沿曲线旋转）",
+    description:
+      "把文字沿给定路径点列逐字排开，每个字按该点切线旋转 —— 对应 PS「文字工具点在路径上」。" +
+      "points 至少两点（文档坐标），可用圆路径做环形字。start 是 0–1 的起点比例，" +
+      "upsideDown 把字翻到路径另一侧。渲染结果与编辑器「文字 > 沿路径排版文字」同一语义。",
+    inputSchema: {
+      docId: z.string(),
+      text: z.string().describe("要沿路径排的文字"),
+      points: z
+        .array(z.object({ x: z.number(), y: z.number() }))
+        .min(2)
+        .describe("路径点列，文档坐标"),
+      size: z.number().min(6).max(600).optional().describe("字号，默认 48"),
+      weight: z.number().min(100).max(900).optional().describe("字重，默认 700"),
+      color: z.string().optional().describe("颜色，默认 #ffffff"),
+      font: z.string().optional(),
+      letterSpacing: z.number().optional().describe("字距像素，默认 0"),
+      start: z.number().min(0).max(1).optional().describe("起点比例 0–1"),
+      upsideDown: z.boolean().optional(),
+      width: z.number().int().optional().describe("输出画布宽，默认按路径包围盒推算"),
+      height: z.number().int().optional().describe("输出画布高，默认按路径包围盒推算"),
+      blend: z.string().optional(),
+      opacity: z.number().min(0).max(1).optional(),
+      name: z.string().optional(),
+    },
+  },
+  guard(async (args) => {
+    const entry = sessionDoc(args.docId);
+    const img = renderPathText(args);
+    entry.doc = addLayer(entry.doc, img, {
+      blend: args.blend,
+      opacity: args.opacity,
+      name: args.name ?? `路径文字:${String(args.text).slice(0, 12)}`,
+    });
+    return ok({
+      ok: true,
+      docId: args.docId,
+      glyphs: Array.from(String(args.text)).length,
+      textSize: `${img.width}×${img.height}`,
+      ...summarizeDoc(entry.doc),
+    });
   }),
 );
 

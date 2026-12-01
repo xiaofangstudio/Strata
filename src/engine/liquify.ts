@@ -29,7 +29,14 @@ import {
 
 /* ------------------------------------------------------------------ 参数 */
 
-export type LiquifyMode = "push" | "bloat" | "pinch" | "twirl" | "restore";
+export type LiquifyMode =
+  | "push"
+  | "bloat"
+  | "pinch"
+  | "twirl"
+  | "restore"
+  | "freeze"
+  | "thaw";
 
 /** 液化工具参数。 */
 export interface LiquifySettings {
@@ -60,6 +67,8 @@ export const LIQUIFY_MODES: readonly LiquifyMode[] = [
   "pinch",
   "twirl",
   "restore",
+  "freeze",
+  "thaw",
 ];
 
 /* -------------------------------------------------------------- 位移场 */
@@ -70,13 +79,21 @@ export interface LiquifyField {
   height: number;
   dx: Float32Array;
   dy: Float32Array;
+  /** 冻结遮色片：255 = 完全冻结，液化笔不再改这一像素；0 = 可编辑。 */
+  frozen: Uint8Array;
 }
 
 /** 建一张恒等（全零）位移场。 */
 export function createField(width: number, height: number): LiquifyField {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
-  return { width: w, height: h, dx: new Float32Array(w * h), dy: new Float32Array(w * h) };
+  return {
+    width: w,
+    height: h,
+    dx: new Float32Array(w * h),
+    dy: new Float32Array(w * h),
+    frozen: new Uint8Array(w * h),
+  };
 }
 
 /** 深拷贝位移场。 */
@@ -86,7 +103,20 @@ export function cloneField(f: LiquifyField): LiquifyField {
     height: f.height,
     dx: new Float32Array(f.dx),
     dy: new Float32Array(f.dy),
+    frozen: new Uint8Array(f.frozen ?? new Uint8Array(f.width * f.height)),
   };
+}
+
+/** 冻结整张位移场 / 全部解冻。PS「冻结遮色片」面板按钮的纯内核。 */
+export function setAllFrozen(field: LiquifyField, frozen: boolean): void {
+  field.frozen.fill(frozen ? 255 : 0);
+}
+
+/** 冻结区里的位移也一并清掉，避免解冻后突然跳回一笔旧的形变。 */
+export function thawAllAndReset(field: LiquifyField): void {
+  field.frozen.fill(0);
+  field.dx.fill(0);
+  field.dy.fill(0);
 }
 
 /** 位移场是否等于恒等（用来判断「这一笔到底动没动像素」）。 */
@@ -425,7 +455,7 @@ export class LiquifyStroke {
     const y1 = Math.min(this.src.height - 1, Math.ceil(cy + r));
     if (x1 < x0 || y1 < y0) return;
 
-    const { dx, dy } = this.fieldRef;
+    const { dx, dy, frozen } = this.fieldRef;
     const w = this.src.width;
     let changed = false;
 
@@ -437,6 +467,18 @@ export class LiquifyStroke {
         const inf = influence(dist, r, hardness);
         if (inf <= 0) continue;
         const i = y * w + x;
+
+        if (mode === "freeze" || mode === "thaw") {
+          // 遮色片自身不受遮色片限制；羽化边缘按影响力连续过渡。
+          const want = mode === "freeze" ? Math.round(255 * inf * strength) : 0;
+          if (mode === "freeze" ? want > frozen[i] : frozen[i] > 0) {
+            frozen[i] = want;
+            changed = true;
+          }
+          continue;
+        }
+        // 冻结区不参与任何形变，也不参与重建的位移写入。
+        if (frozen[i] > 127) continue;
 
         if (mode === "push") {
           dx[i] -= mvx * inf * strength;
@@ -547,7 +589,7 @@ export interface LiquifyOp {
 }
 
 export function applyLiquifyOps(src: Raster, field: LiquifyField, ops: readonly LiquifyOp[]): void {
-  const { dx, dy } = field;
+  const { dx, dy, frozen } = field;
   const w = src.width;
   const h = src.height;
   for (const op of ops) {
@@ -565,6 +607,12 @@ export function applyLiquifyOps(src: Raster, field: LiquifyField, ops: readonly 
         const inf = influence(dist, r, hardness) * op.power;
         if (inf <= 0) continue;
         const i = y * w + x;
+        if (op.mode === "freeze" || op.mode === "thaw") {
+          const want = op.mode === "freeze" ? Math.round(255 * Math.min(1, inf)) : 0;
+          if (op.mode === "freeze" ? want > frozen[i] : frozen[i] > 0) frozen[i] = want;
+          continue;
+        }
+        if (frozen[i] > 127) continue;
         if (op.mode === "push") {
           dx[i] -= (op.dx ?? 0) * inf;
           dy[i] -= (op.dy ?? 0) * inf;

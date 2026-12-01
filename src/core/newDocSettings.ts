@@ -7,12 +7,40 @@
  * 便于单测钉死语义。localStorage 的读写由对话框层自己做。
  */
 
+export type NewDocColorMode =
+  | "rgb"
+  | "grayscale"
+  | "bitmap"
+  | "duotone"
+  | "indexed"
+  | "cmyk"
+  | "lab"
+  | "multichannel";
+
+export const NEW_DOC_COLOR_MODES: readonly NewDocColorMode[] = [
+  "rgb",
+  "grayscale",
+  "bitmap",
+  "duotone",
+  "indexed",
+  "cmyk",
+  "lab",
+  "multichannel",
+];
+
+export const NEW_DOC_BITS = [8, 16, 32] as const;
+export type NewDocBits = (typeof NEW_DOC_BITS)[number];
+
 export interface NewDocSettings {
   w: number;
   h: number;
   dpi: number;
   /** "white" | "transparent" | "black" | 任意 #rrggbb */
   bg: string;
+  /** 颜色模式，默认 rgb（对齐 PS 新建对话框的颜色模式行） */
+  colorMode?: NewDocColorMode;
+  /** 每通道位深，默认 8 */
+  bits?: NewDocBits;
 }
 
 export interface NamedDocPreset extends NewDocSettings {
@@ -42,16 +70,28 @@ export function normalizeSettings(raw: unknown): NewDocSettings | null {
   }
   if (!Number.isFinite(dpi) || dpi < 1 || dpi > 2400) return null;
   const bg = r.bg;
-  if (typeof bg === "string" && (BG_ENUM.has(bg) || HEX_RE.test(bg))) {
-    return { w, h, dpi, bg };
-  }
-  return null;
+  if (!(typeof bg === "string" && (BG_ENUM.has(bg) || HEX_RE.test(bg)))) return null;
+  // 可选字段：缺省 = rgb / 8；给了但非法整条拒绝，不猜。
+  const colorMode =
+    r.colorMode === undefined ? "rgb" : NEW_DOC_COLOR_MODES.includes(r.colorMode as NewDocColorMode) ? (r.colorMode as NewDocColorMode) : null;
+  if (colorMode === null) return null;
+  const bits = r.bits === undefined ? 8 : NEW_DOC_BITS.includes(r.bits as NewDocBits) ? (r.bits as NewDocBits) : null;
+  if (bits === null) return null;
+  return { w, h, dpi, bg, colorMode, bits };
 }
 
 /** 推入 recent：与已有设置完全相同的条目先移除，新条目置顶，封顶 RECENT_LIMIT。 */
 export function pushRecent(list: RecentDocEntry[], settings: NewDocSettings, at: number): RecentDocEntry[] {
   const rest = list.filter(
-    (e) => !(e.w === settings.w && e.h === settings.h && e.dpi === settings.dpi && e.bg === settings.bg),
+    (e) =>
+      !(
+        e.w === settings.w &&
+        e.h === settings.h &&
+        e.dpi === settings.dpi &&
+        e.bg === settings.bg &&
+        (e.colorMode ?? "rgb") === (settings.colorMode ?? "rgb") &&
+        (e.bits ?? 8) === (settings.bits ?? 8)
+      ),
   );
   return [{ ...settings, at }, ...rest].slice(0, RECENT_LIMIT);
 }
@@ -64,6 +104,14 @@ export function upsertPreset(list: NamedDocPreset[], preset: NamedDocPreset): Na
   if (!normalized) return list;
   const rest = list.filter((p) => p.name !== name);
   return [...rest.slice(0, PRESET_LIMIT - 1), { ...normalized, name }];
+}
+
+/** 删除一条命名预设；名字没命中时原样返回同一引用。 */
+export function removePreset(list: NamedDocPreset[], name: string): NamedDocPreset[] {
+  const key = name.trim();
+  if (!key) return list;
+  const next = list.filter((p) => p.name !== key);
+  return next.length === list.length ? list : next;
 }
 
 /** 解析 localStorage 里的 JSON 数组，逐条过 normalize，坏数据整条丢弃而不是整体作废。 */

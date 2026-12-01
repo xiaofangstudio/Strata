@@ -532,6 +532,7 @@ async function main() {
   }
   if (!cdp) {
     skip(`所有启动组合都拿不到 WebGPU 适配器（最后状态：${lastProbe || lastError?.message || "unknown"}）`);
+    return;
   }
 
   try {
@@ -559,7 +560,7 @@ async function main() {
     console.log(JSON.stringify({ status: "PASS", profile: profileName, ...report }));
     done(0);
   } finally {
-    cdp.close();
+    try { cdp?.close(); } catch { /* 已关闭 */ }
   }
 }
 

@@ -13,6 +13,7 @@ import { contentBounds } from "../engine/warp";
 import { applyMask, bakeStyledLayer } from "./layerOps";
 import type { StrataDoc } from "./document";
 import { createLayer, type StrataLayer } from "./layer";
+import { newSmartInstanceId } from "./smartObjects";
 
 /** 内容全透明的图层视为空。 */
 export function isEmptyLayer(layer: StrataLayer): boolean {
@@ -125,6 +126,7 @@ export function placeAsSmart(
     mask: null,
     maskActive: true,
     smart: surface.toDataURL("image/png"),
+    smartInstanceId: newSmartInstanceId(),
     ...(linkedPath ? { smartPath: linkedPath } : {}),
   } as StrataLayer;
 }

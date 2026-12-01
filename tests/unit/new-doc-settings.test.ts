@@ -3,6 +3,7 @@ import {
   normalizeSettings,
   parseList,
   pickPreset,
+  removePreset,
   pickRecent,
   pushRecent,
   upsertPreset,
@@ -15,7 +16,20 @@ describe("新建文档设置库", () => {
       h: 1080,
       dpi: 72,
       bg: "white",
+      colorMode: "rgb",
+      bits: 8,
     });
+    // 颜色模式 / 位深：合法值直接带出，非法值整条拒绝。
+    expect(normalizeSettings({ w: 100, h: 100, dpi: 300, bg: "transparent", colorMode: "cmyk", bits: 16 })).toEqual({
+      w: 100,
+      h: 100,
+      dpi: 300,
+      bg: "transparent",
+      colorMode: "cmyk",
+      bits: 16,
+    });
+    expect(normalizeSettings({ w: 100, h: 100, dpi: 72, bg: "white", colorMode: "neon" })).toBeNull();
+    expect(normalizeSettings({ w: 100, h: 100, dpi: 72, bg: "white", bits: 12 })).toBeNull();
     // 任意颜色走十六进制。
     expect(normalizeSettings({ w: 100, h: 100, dpi: 300, bg: "#123abc" })).toBeTruthy();
     // 越界 / 非法背景整条拒绝，不猜。
@@ -53,26 +67,34 @@ describe("新建文档设置库", () => {
     ).toBe(list);
   });
 
+  it("删除预设：只删命中项，空名和未命中保持原引用", () => {
+    const list = upsertPreset([], { name: "缩略图", w: 300, h: 300, dpi: 72, bg: "white" });
+    const withTwo = upsertPreset(list, { name: "长图", w: 800, h: 3000, dpi: 72, bg: "white" });
+    expect(removePreset(withTwo, "缩略图").map((p) => p.name)).toEqual(["长图"]);
+    expect(removePreset(withTwo, "  ")).toBe(withTwo);
+    expect(removePreset(withTwo, "不存在")).toBe(withTwo);
+  });
+
   it("localStorage 解析：坏 JSON 与坏条目丢弃，好条目保留", () => {
     const raw = JSON.stringify([
-      { w: 800, h: 600, dpi: 72, bg: "white", at: 123 },
+      { w: 800, h: 600, dpi: 72, bg: "white", colorMode: "rgb", bits: 8, at: 123 },
       "垃圾",
       { w: -1, h: 2, dpi: 2, bg: "white" },
-      { w: 300, h: 300, dpi: 72, bg: "black", name: "方图" },
+      { w: 300, h: 300, dpi: 72, bg: "black", colorMode: "rgb", bits: 8, name: "方图" },
     ]);
     // recent 视角不看 name：800×600 与 300×300 两条都是合法设置。
     expect(parseList(raw, pickRecent)).toEqual([
-      { w: 800, h: 600, dpi: 72, bg: "white", at: 123 },
-      { w: 300, h: 300, dpi: 72, bg: "black", at: 0 },
+      { w: 800, h: 600, dpi: 72, bg: "white", colorMode: "rgb", bits: 8, at: 123 },
+      { w: 300, h: 300, dpi: 72, bg: "black", colorMode: "rgb", bits: 8, at: 0 },
     ]);
     expect(parseList(raw, pickPreset)).toEqual([
-      { w: 300, h: 300, dpi: 72, bg: "black", name: "方图" },
+      { w: 300, h: 300, dpi: 72, bg: "black", colorMode: "rgb", bits: 8, name: "方图" },
     ]);
     expect(parseList("不是 JSON", pickRecent)).toEqual([]);
     expect(parseList(null, pickRecent)).toEqual([]);
     // 缺 at 的 recent 给 0 而不是整条丢。
     expect(parseList(JSON.stringify([{ w: 1, h: 1, dpi: 1, bg: "black" }]), pickRecent)).toEqual([
-      { w: 1, h: 1, dpi: 1, bg: "black", at: 0 },
+      { w: 1, h: 1, dpi: 1, bg: "black", colorMode: "rgb", bits: 8, at: 0 },
     ]);
   });
 });

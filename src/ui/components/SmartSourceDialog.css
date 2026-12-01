@@ -1,0 +1,5 @@
+.so-editor { display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 8px; }
+.so-ops { display: flex; gap: 6px; flex-wrap: wrap; }
+.so-canvas-wrap { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; background: var(--surface-2, #14141a); border: 1px solid var(--border, #3a3a44); border-radius: 6px; }
+.so-canvas { max-width: 100%; max-height: 100%; image-rendering: auto; }
+.so-hint { margin: 0; font-size: 11px; color: var(--text-muted, #a8a8b0); }

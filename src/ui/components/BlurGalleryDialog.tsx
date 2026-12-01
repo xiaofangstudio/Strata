@@ -56,7 +56,7 @@ function extraParamIds(id: string): string[] {
     case "filter.blurGallery.spinBlur":
       return ["angle"];
     case "filter.blurGallery.pathBlur":
-      return ["angle", "curvature", "taper"];
+      return ["angle", "curvature", "taper", "flash"];
     default:
       return [];
   }

@@ -9,9 +9,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import DraggableModal from "./DraggableModal";
 import { Slider } from "./controls";
 import { composeDoc } from "../../engine/compositor";
-import { createSurface, mustCtx, readPixels } from "../../engine/surface";
+import { createSurface, mustCtx, readPixels, writePixels } from "../../engine/surface";
 import { zh } from "../../i18n";
 import { activeLayer, type StrataDoc } from "../../core/document";
+import { applyRefineOutput, type RefineOutputMode } from "../../core/refineOutput";
 import {
   contractSelection,
   expandSelection,
@@ -126,6 +127,44 @@ export function refineSelection(
   return m;
 }
 
+/** 单像素的画笔混合（纯函数）：paint=0 保留原值，paint=1 完全用目标值。 */
+export function mixAlphaByBrush(
+  baseAlpha: number,
+  refinedAlpha: number,
+  paintAlpha: number,
+  subtract: boolean,
+): number {
+  const paint = Math.max(0, Math.min(1, paintAlpha / 255));
+  const from = subtract ? 0 : refinedAlpha;
+  return Math.round(baseAlpha * (1 - paint) + from * paint);
+}
+
+/**
+ * 调整边缘画笔：只在刷过的地方用导引精修结果替换原选区（加刷），
+ * 或从原选区里扣掉刷过的地方（减刷）。刷子之外一个像素都不动。
+ */
+export function applyEdgeBrush(
+  baseMask: SelectionMask,
+  refinedMask: SelectionMask,
+  paintMask: HTMLCanvasElement,
+  subtract: boolean,
+): SelectionMask {
+  const { width, height } = baseMask;
+  const out = createSurface(width, height);
+  const a = readPixels(baseMask).data;
+  const b = readPixels(refinedMask).data;
+  const p = readPixels(paintMask).data;
+  const dst = new Uint8ClampedArray(a.length);
+  for (let i = 0; i < width * height; i += 1) {
+    const o = i * 4;
+    dst[o + 3] = mixAlphaByBrush(a[o + 3], b[o + 3], p[o + 3], subtract);
+  }
+  const img = mustCtx(out).createImageData(width, height);
+  img.data.set(dst);
+  writePixels(out, img);
+  return out;
+}
+
 export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: Props) {
   const base = useRef(doc).current;
   const hasSel = !!base.selection && !isSelectionEmpty(base.selection);
@@ -138,6 +177,40 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
   const [grow, setGrow] = useState(0);
   const [invert, setInvert] = useState(false);
   const [viewMode, setViewMode] = useState<EdgePreviewMode>("red");
+  const [outputMode, setOutputMode] = useState<RefineOutputMode>("selection");
+  // 调整边缘画笔：只在刷过的地方替换 / 扣掉选区，未刷区域保持原样
+  const [brushMode, setBrushMode] = useState<"off" | "add" | "subtract">("off");
+  const [brushSize, setBrushSize] = useState(28);
+  const [paintVersion, setPaintVersion] = useState(0);
+  const paintRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
+  const paintingRef = useRef(false);
+
+  if (!paintRef.current) paintRef.current = createSurface(base.width, base.height);
+
+  const paintAt = (clientX: number, clientY: number) => {
+    const el = overlayRef.current;
+    const paint = paintRef.current;
+    if (!el || !paint) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = ((clientX - rect.left) / rect.width) * base.width;
+    const y = ((clientY - rect.top) / rect.height) * base.height;
+    const r = Math.max(2, brushSize);
+    for (const [cv, color] of [
+      [paint, "rgba(255,255,255,0.65)"],
+      [el, brushMode === "subtract" ? "rgba(255,80,80,0.45)" : "rgba(80,170,255,0.45)"],
+    ] as const) {
+      const ctx = mustCtx(cv);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, color);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
 
   const preview = useMemo(() => {
     if (!base.selection) return null;
@@ -160,8 +233,17 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
     if (grow > 0) m = expandSelection(m, Math.round(grow));
     else if (grow < 0) m = contractSelection(m, Math.round(-grow));
     if (invert) m = invertSelection(m);
+    // 边缘画笔最后叠加：刷过的地方才替换成导引精修结果，没刷的地方保持原选区。
+    if (base.selection && paintRef.current) {
+      const p = readPixels(paintRef.current).data;
+      let touched = false;
+      for (let i = 3; i < p.length; i += 4) {
+        if (p[i] > 0) { touched = true; break; }
+      }
+      if (touched) m = applyEdgeBrush(base.selection, m, paintRef.current, brushMode === "subtract");
+    }
     return m;
-  }, [base, radius, smooth, feather, contrast, shiftEdge, grow, invert]);
+  }, [base, radius, smooth, feather, contrast, shiftEdge, grow, invert, paintVersion]);
 
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
@@ -180,7 +262,7 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
   const apply = () => {
     if (closedRef.current) return;
     closedRef.current = true;
-    onApply({ ...base, selection: preview, dirty: true });
+    onApply(applyRefineOutput(base, outputMode, preview));
   };
 
   return (
@@ -225,7 +307,74 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
           </div>
           <div className="re-view-stage">
             <EdgePreview doc={base} mask={preview} mode={viewMode} />
+            <canvas
+              ref={overlayRef}
+              className={brushMode === "off" ? "re-brush-overlay is-off" : "re-brush-overlay"}
+              width={base.width}
+              height={base.height}
+              onPointerDown={(e) => {
+                if (brushMode === "off") return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                paintingRef.current = true;
+                paintAt(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (!paintingRef.current || brushMode === "off") return;
+                paintAt(e.clientX, e.clientY);
+              }}
+              onPointerUp={() => {
+                if (!paintingRef.current) return;
+                paintingRef.current = false;
+                setPaintVersion((v) => v + 1);
+              }}
+              onPointerCancel={() => {
+                paintingRef.current = false;
+                setPaintVersion((v) => v + 1);
+              }}
+            />
           </div>
+          <div className="re-brush-row">
+            <button
+              type="button"
+              className={brushMode === "off" ? "re-view-mode is-active" : "re-view-mode"}
+              onClick={() => setBrushMode("off")}
+            >
+              {zh.dialog.edgeBrushOff}
+            </button>
+            <button
+              type="button"
+              className={brushMode === "add" ? "re-view-mode is-active" : "re-view-mode"}
+              onClick={() => setBrushMode("add")}
+            >
+              {zh.dialog.edgeBrushAdd}
+            </button>
+            <button
+              type="button"
+              className={brushMode === "subtract" ? "re-view-mode is-active" : "re-view-mode"}
+              onClick={() => setBrushMode("subtract")}
+            >
+              {zh.dialog.edgeBrushSubtract}
+            </button>
+            <button
+              type="button"
+              className="re-view-mode"
+              onClick={() => {
+                if (paintRef.current) mustCtx(paintRef.current).clearRect(0, 0, base.width, base.height);
+                if (overlayRef.current) mustCtx(overlayRef.current).clearRect(0, 0, base.width, base.height);
+                setPaintVersion((v) => v + 1);
+              }}
+            >
+              {zh.dialog.edgeBrushClear}
+            </button>
+          </div>
+          <Slider
+            label={zh.dialog.edgeBrushSize}
+            min={4}
+            max={200}
+            value={brushSize}
+            onChange={setBrushSize}
+            suffix=" px"
+          />
         </div>
         <Slider label={zh.dialog.refineRadius} min={0} max={64} value={radius} onChange={setRadius} suffix=" px" />
         <Slider label={zh.dialog.refineShiftEdge} min={-100} max={100} value={shiftEdge} onChange={setShiftEdge} suffix="%" />
@@ -237,6 +386,23 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
           <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} />
           <span>{zh.dialog.refineInvert}</span>
         </label>
+        <div className="re-brush-row">
+          <span className="cd-field-label">{zh.dialog.refineOutput}</span>
+          {([
+            ["selection", zh.dialog.refineOutputSelection],
+            ["layerMask", zh.dialog.refineOutputMask],
+            ["newLayerWithMask", zh.dialog.refineOutputNewLayer],
+          ] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={outputMode === mode ? "re-view-mode is-active" : "re-view-mode"}
+              onClick={() => setOutputMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
     </DraggableModal>
   );

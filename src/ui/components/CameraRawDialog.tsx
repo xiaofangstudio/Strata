@@ -64,7 +64,9 @@ const TABS: { id: TabId; params: string[] }[] = [
   ] },
   { id: "curve", params: ["curve"] },
   { id: "mixer", params: ["mixerPreset"] },
-  { id: "grading", params: [] },
+  { id: "grading", params: [
+    "shadowHue", "shadowAmount", "highlightHue", "highlightAmount", "toneBalance",
+  ] },
   { id: "detail", params: ["texture", "clarity", "dehaze"] },
 ];
 

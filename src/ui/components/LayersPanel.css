@@ -794,6 +794,29 @@
   color: var(--text-3);
 }
 
+.ly-channel-blend .ly-blendif-head {
+  margin-bottom: 4px;
+}
+
+.ly-channel-hint {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.ly-channel-row {
+  display: flex;
+  gap: var(--sp-1);
+}
+
+.ly-channel-row .ly-check {
+  min-width: 28px;
+  justify-content: center;
+}
+
 .ly-style-item {
   display: flex;
   flex-direction: column;
@@ -1121,6 +1144,11 @@
 }
 
 /* 单独查看时的说明条：用品牌蓝轻提示，不抢画面 */
+.ch-note.ch-note-edit {
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+
 .ch-note {
   margin: var(--sp-2) 0 0;
   padding: var(--sp-2);
@@ -1515,4 +1543,96 @@
   background: var(--surface);
   cursor: ew-resize;
   touch-action: none;
+}
+
+/* 色阶对话框右侧四件套：载入 / 存储 / 自动 / 选项 */
+.lv-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+}
+
+.lv-actions button {
+  min-width: 0;
+  padding: 4px 2px;
+  font-size: var(--fs-xs);
+}
+
+.lv-notice {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.lv-select {
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--sp-2);
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.lv-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.lv-targets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.lv-target {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  align-items: flex-start;
+}
+
+/* 图层 / 蒙版之间的链接开关：PS 里点这个图标决定移动图层时蒙版跟不跟 */
+.ly-mask-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3, #888);
+  cursor: pointer;
+  flex: none;
+}
+
+.ly-mask-link:hover {
+  color: var(--accent, #4a9eff);
+}
+
+.ly-mask-link.is-off {
+  color: var(--warn, #d9822b);
+}
+
+/* 曲线：点 / 铅笔工具、显示网格、输入/输出数值（PS 曲线面板同款控件） */
+.ly-curve-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ly-curve-tool {
+  padding: 4px 10px; font-size: 11px; border: 1px solid var(--border, #3a3a44);
+  border-radius: 5px; background: var(--surface, #26262e); color: var(--text, #e8e8ee); cursor: pointer;
+}
+.ly-curve-tool:hover { border-color: var(--accent, #6c8cff); }
+.ly-curve-tool.is-on { background: var(--accent, #6c8cff); color: #fff; border-color: var(--accent, #6c8cff); }
+.ly-curve-grid { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 11px; color: var(--text-muted, #a8a8b0); }
+.ly-curve-grid .ly-select { padding: 3px 6px; font-size: 11px; }
+.ly-curve-values { display: flex; gap: 8px; padding: 4px 0; }
+.ly-curve-value { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-muted, #a8a8b0); }
+.ly-curve-value input {
+  width: 58px; padding: 3px 5px; border: 1px solid var(--border, #3a3a44);
+  border-radius: 4px; background: var(--surface, #26262e); color: var(--text, #e8e8ee); font-size: 11px;
 }

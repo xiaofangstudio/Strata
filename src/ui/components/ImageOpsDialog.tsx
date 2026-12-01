@@ -20,6 +20,7 @@ import {
   type ColorModeOptions,
 } from "../../core/imageOps";
 import { zh } from "../../i18n";
+import { splitFrequency } from "../../core/frequencySeparation";
 import type { DitherKind, PaletteKind } from "../../engine/algos/quantize";
 import Modal from "./Modal";
 
@@ -31,6 +32,7 @@ export type ImageOpsKind =
   | "lab"
   | "colorTable"
   | "applyImage"
+  | "frequencySeparation"
   | "trap"
   | "placeScaleMarker"
   | "measureScale"
@@ -56,6 +58,7 @@ const TITLES: Record<ImageOpsKind, string> = {
   lab: "Lab 颜色",
   colorTable: "颜色表",
   applyImage: "应用图像",
+  frequencySeparation: "高低频分离",
   trap: "陷印",
   placeScaleMarker: "放置比例标记",
   measureScale: "设置测量比例",
@@ -124,6 +127,8 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
   const [blend, setBlend] = useState<BlendId>("normal");
   const [opacity, setOpacity] = useState("100");
   const [invert, setInvert] = useState(false);
+  const [fsRadius, setFsRadius] = useState("12");
+  const [fsThreshold, setFsThreshold] = useState("4");
   const [varLayer, setVarLayer] = useState(doc.layers[0]?.id ?? "");
   const [varName, setVarName] = useState("可见");
   const [setName, setSetName] = useState("数据组 1");
@@ -190,6 +195,21 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
           "应用图像",
         );
         break;
+      case "frequencySeparation": {
+        const r = Number(fsRadius) || 12;
+        const t = Number(fsThreshold) || 0;
+        if (r < 1 || r > 200) {
+          onToast("分离半径要在 1–200 像素之间");
+          return;
+        }
+        const next = splitFrequency(doc, { radius: r, threshold: t });
+        if (next === doc) {
+          onToast("当前图层不是未锁定的像素层，无法分离");
+          return;
+        }
+        onApply(next, `高低频分离（半径 ${r}）`);
+        break;
+      }
       case "trap": {
         const w = Math.round(Number(trapWidth) || 0);
         if (w <= 0) {
@@ -445,6 +465,42 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
               </label>
             </>
           )}
+        </>
+      )}
+
+      {kind === "frequencySeparation" && (
+        <>
+          <p className="isz-hint">
+            在当前层上方生成「低频 + 高频（线性光）」两层并隐藏原层。低频只留色块光影，高频只留纹理，
+            两层叠加还原原图；之后分别在对应层修色 / 修纹理即可。
+          </p>
+          <div className="isz-row">
+            <label className="field">
+              <span className="field-label">模糊半径</span>
+              <span className="field-input">
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={fsRadius}
+                  onChange={(e) => setFsRadius(e.target.value)}
+                />
+              </span>
+            </label>
+            <label className="field">
+              <span className="field-label">阈值（保边）</span>
+              <span className="field-input">
+                <input
+                  type="number"
+                  min={0}
+                  max={255}
+                  value={fsThreshold}
+                  onChange={(e) => setFsThreshold(e.target.value)}
+                />
+              </span>
+            </label>
+          </div>
+          <p className="isz-hint">教程常用：半径 8–20，阈值约为半径的 1/3。</p>
         </>
       )}
 

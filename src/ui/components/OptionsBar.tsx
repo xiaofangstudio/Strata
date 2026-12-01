@@ -8,6 +8,7 @@
  * 不做假控件：当前工具没有任何参数时，明确写「此工具暂无可调参数」。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type MixerSettings } from "../../engine/mixerBrush";
 import { zh } from "../../i18n";
 import {
   isAdjustmentBrushTool,
@@ -71,6 +72,9 @@ interface Props {
   tool: ToolId;
   brush: BrushSettings;
   onBrush: (patch: Partial<BrushSettings>) => void;
+  /** 混合器画笔：湿润 / 载入 / 混合 / 干燥 */
+  mixer: MixerSettings;
+  onMixer: (patch: Partial<MixerSettings>) => void;
   /** 修饰工具参数（仿制 / 修复 / 模糊 / 锐化 / 减淡 / 加深 / 海绵共用一套） */
   retouch: RetouchSettings;
   onRetouch: (patch: Partial<RetouchSettings>) => void;
@@ -133,6 +137,8 @@ export default function OptionsBar({
   tool,
   brush,
   onBrush,
+  mixer,
+  onMixer,
   retouch,
   onRetouch,
   smudgeStrength,
@@ -176,6 +182,8 @@ export default function OptionsBar({
   const ctx: Ctx = {
     brush,
     onBrush,
+    mixer,
+    onMixer,
     retouch,
     onRetouch,
     smudgeStrength,
@@ -259,6 +267,8 @@ export default function OptionsBar({
 interface Ctx {
   brush: BrushSettings;
   onBrush: (patch: Partial<BrushSettings>) => void;
+  mixer: MixerSettings;
+  onMixer: (patch: Partial<MixerSettings>) => void;
   retouch: RetouchSettings;
   onRetouch: (patch: Partial<RetouchSettings>) => void;
   smudgeStrength: number;
@@ -594,6 +604,77 @@ function buildControls(tool: ToolId, c: Ctx): Built {
             onChange={(v) => c.onBrush({ flow: v })}
             suffix="%"
           />
+        </>
+      ),
+    };
+  }
+
+  // 混合器画笔：四项混合参数 + 画笔基本形状，Alt 吸材质后逐笔混合沉积
+  if (tool === "mixerBrush") {
+    const m = [
+      ["wetness", zh.options.mixerWetness, zh.options.mixerWetnessHint],
+      ["load", zh.options.mixerLoad, zh.options.mixerLoadHint],
+      ["mix", zh.options.mixerMix, zh.options.mixerMixHint],
+      ["dry", zh.options.mixerDry, zh.options.mixerDryHint],
+    ] as const;
+    return {
+      main: [
+        <BrushTipPreview key="tip" brush={c.brush} isEraser={false} />,
+        <Slider
+          key="size"
+          label={zh.options.size}
+          min={1}
+          max={500}
+          value={c.brush.size}
+          onChange={(v) => c.onBrush({ size: v })}
+        />,
+        <Slider
+          key="mixer-wetness"
+          label={m[0][1]}
+          min={0}
+          max={100}
+          value={c.mixer.wetness}
+          onChange={(v) => c.onMixer({ wetness: v })}
+          suffix="%"
+        />,
+      ],
+      extra: (
+        <>
+          <p className="opt-note">{zh.options.mixerHint}</p>
+          <div className="opt-extra-row">
+            {m.slice(1).map(([key, label, hint]) => (
+              <Slider
+                key={key}
+                label={label}
+                min={0}
+                max={100}
+                value={c.mixer[key]}
+                onChange={(v) => c.onMixer({ [key]: v })}
+                suffix="%"
+                hint={hint}
+              />
+            ))}
+          </div>
+          <div className="opt-extra-row">
+            <Slider
+              key="hardness"
+              label={zh.options.hardness}
+              min={0}
+              max={100}
+              value={c.brush.hardness}
+              onChange={(v) => c.onBrush({ hardness: v })}
+              suffix="%"
+            />
+            <Slider
+              key="flow"
+              label={zh.options.flow}
+              min={1}
+              max={100}
+              value={c.brush.flow}
+              onChange={(v) => c.onBrush({ flow: v })}
+              suffix="%"
+            />
+          </div>
         </>
       ),
     };
@@ -1509,6 +1590,7 @@ function buildControls(tool: ToolId, c: Ctx): Built {
 const RETOUCH_NOTE: Record<RetouchMode, { hint: string; extra?: string }> = {
   clone: { hint: zh.options.cloneHint, extra: zh.options.cloneHintExtra },
   heal: { hint: zh.options.healHint, extra: zh.options.healHintExtra },
+  historyBrush: { hint: zh.options.historyBrushHint, extra: zh.options.historyBrushHintExtra },
   blur: { hint: zh.options.blurHint, extra: zh.options.blurHintExtra },
   sharpen: { hint: zh.options.sharpenHint, extra: zh.options.sharpenHintExtra },
   dodge: { hint: zh.options.dodgeHint, extra: zh.options.dodgeBurnHintExtra },

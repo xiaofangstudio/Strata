@@ -7,11 +7,12 @@
  * 原则不变：**能做真的就做真的**。
  * - 信息 / 测量记录 / 注释 / 色板 / 样式 / 图案 / 调整 / 渐变 / 形状 /
  *   图层复合 / 时间轴 / 修饰键 / 工具预设：都是真数据、真作用。
- * - 路径 / 动作：Strata 没有矢量路径与动作录制器，界面里如实说明，
- *   不摆一排点了没反应的假按钮。
+ * - 路径：Strata 没有独立矢量路径对象，界面里如实说明；
+ *   动作面板是真录制器：录制的是 layerOps 里真实存在的文档操作。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StrataDoc } from "../../core/document";
+import ActionPanelAdvanced from "./ActionPanelAdvanced";
 import { ADJUST_DEFS, STYLE_DEFS } from "../../core/layer";
 import {
   addAdjustLayer,
@@ -66,6 +67,10 @@ interface Props {
   fg: string;
   onFg: (hex: string) => void;
   onApply: (next: StrataDoc, label: string) => void;
+  /** 所有打开的文档（批处理源） */
+  docs?: StrataDoc[];
+  /** 批处理结果作为新文档打开 */
+  onOpenDoc?: (doc: StrataDoc) => void;
   onClose: () => void;
   /** 洋葱皮是视图状态，不写进文档历史 */
   onion: OnionSettings;
@@ -173,6 +178,12 @@ function FrameThumb({ frame }: { frame: HTMLCanvasElement }) {
   return <canvas ref={ref} width={56} height={40} className="util-frame-thumb" />;
 }
 
+
+/* ---------------------------------------------------------------- 动作面板 */
+
+/* ---------------------------------------------------------------- 动作面板 */
+/* 高级动作面板（组/按钮模式/对话框/回放/.atn/批处理）独立在 ActionPanelAdvanced。 */
+
 export default function UtilityPanel({
   kind,
   doc,
@@ -182,6 +193,8 @@ export default function UtilityPanel({
   fg,
   onFg,
   onApply,
+  docs,
+  onOpenDoc,
   onClose,
   onion,
   onOnion,
@@ -737,10 +750,12 @@ export default function UtilityPanel({
         );
       case "actions":
         return (
-          <p className="isz-hint">
-            Strata 不自带动作录制器；批量与自动化走仓库里的 MCP 服务器（strata_build_recipe 可以按
-            配方一步生成整份工程）。这里不放假的动作列表。
-          </p>
+          <ActionPanelAdvanced
+            doc={doc}
+            docs={docs}
+            onApply={onApply}
+            onOpenDoc={onOpenDoc}
+          />
         );
       default:
         return null;

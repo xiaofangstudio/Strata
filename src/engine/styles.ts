@@ -12,6 +12,7 @@
  * 颜色叠加、描边在上。
  */
 import { blendOp, isSoftBlend, type LayerStyle, type StrataLayer } from "../core/layer";
+import { filterChannelData, normalizeChannelMask } from "../core/channelMask";
 import { applyContour, applyNoise } from "./contour";
 import { blendIfActive, blendIfWeight, luma01 } from "./blendIf";
 import { createSurface, mustCtx } from "./surface";
@@ -72,8 +73,33 @@ function slot(index: number, w: number, h: number): HTMLCanvasElement {
 
 /** 剪贴基底：需要跨多层存活，因此单独留一张，不进池。 */
 let clipBuf: HTMLCanvasElement | null = null;
+/** RGB 通道开关的临时画布：与池里的槽互不重叠，避免样式绘制时把源图覆盖掉。 */
+let channelBuf: HTMLCanvasElement | null = null;
 
 /* ---------------------------------------------------------------- 轮廓 */
+
+/** 按混合选项的通道开关过滤本层像素；未勾选的 R/G/B 直接清零。 */
+function channelSurface(layer: StrataLayer): HTMLCanvasElement {
+  if (!normalizeChannelMask(layer.channelMask)) return layer.surface;
+  let c = channelBuf;
+  if (!c) {
+    c = document.createElement("canvas");
+    channelBuf = c;
+  }
+  if (c.width !== layer.surface.width) c.width = layer.surface.width;
+  if (c.height !== layer.surface.height) c.height = layer.surface.height;
+  const ctx = mustCtx(c);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.filter = "none";
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.drawImage(layer.surface, 0, 0);
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  filterChannelData(img.data, layer.channelMask);
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
 
 /**
  * 把蒙版按 alpha 扣到图层像素上，得到「这一层实际要画的东西」。
@@ -81,7 +107,7 @@ let clipBuf: HTMLCanvasElement | null = null;
  * 蒙版按 alpha 存储，因此一次 destination-in 即可，不必逐像素换算。
  */
 export function maskedSurface(layer: StrataLayer): HTMLCanvasElement {
-  const src = layer.surface;
+  const src = channelSurface(layer);
   const buf = slot(3, src.width, src.height);
   const ctx = mustCtx(buf);
   ctx.drawImage(src, 0, 0);
@@ -91,9 +117,9 @@ export function maskedSurface(layer: StrataLayer): HTMLCanvasElement {
   return buf;
 }
 
-/** 图层自身的轮廓（含蒙版，不含样式）。 */
+/** 图层自身的轮廓（含通道开关与蒙版，不含样式）。 */
 export function layerShape(layer: StrataLayer): HTMLCanvasElement {
-  return layer.maskActive && layer.mask ? maskedSurface(layer) : layer.surface;
+  return layer.maskActive && layer.mask ? maskedSurface(layer) : channelSurface(layer);
 }
 
 /**
@@ -113,7 +139,7 @@ function baseShape(layer: StrataLayer, w: number, h: number): HTMLCanvasElement 
   ctx.globalCompositeOperation = "source-over";
   ctx.filter = "none";
   ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(layer.surface, 0, 0);
+  ctx.drawImage(channelSurface(layer), 0, 0);
   if (layer.maskActive && layer.mask) {
     ctx.globalCompositeOperation = "destination-in";
     ctx.drawImage(layer.mask, 0, 0);
@@ -446,7 +472,7 @@ export function paintStyledLayer(
   /* 生效像素：图层表面 + 蒙版 + 剪贴基底。放进 0 号槽供各样式的轮廓使用。 */
   const eff = slot(0, w, h);
   const ec = mustCtx(eff);
-  ec.drawImage(layer.surface, 0, 0);
+  ec.drawImage(channelSurface(layer), 0, 0);
   if (layer.maskActive && layer.mask) {
     ec.globalCompositeOperation = "destination-in";
     ec.drawImage(layer.mask, 0, 0);

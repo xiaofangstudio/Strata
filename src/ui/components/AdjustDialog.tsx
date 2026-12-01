@@ -41,6 +41,8 @@ import "./AdjustDialog.css";
 
 interface Props {
   doc: StrataDoc;
+  /** 所有打开的文档，匹配颜色选源图用 */
+  docs?: StrataDoc[];
   /** 从菜单进来时点名的调整类型 */
   adjustId: AdjustId;
   /**
@@ -90,6 +92,7 @@ function withTempLayer(base: StrataDoc, id: AdjustId, targetLayerId?: string): {
 
 export default function AdjustDialog({
   doc,
+  docs,
   adjustId,
   targetLayerId,
   compSource,
@@ -228,6 +231,7 @@ export default function AdjustDialog({
           <div className="ad-params-scroll">
             <AdjustProps
               doc={work}
+              docs={docs}
               layer={layer}
               compSource={compSource ?? null}
               compVersion={compVersion}

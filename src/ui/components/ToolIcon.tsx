@@ -123,6 +123,14 @@ const PATHS: Record<IconId, ReactNode> = {
       <path d="M12 10.2v9.9" />
     </g>
   ),
+  // 混合器画笔：笔刷 + 两滴正在混合的颜料
+  mixerBrush: (
+    <g {...stroke}>
+      <path d="M4 19.2 15.4 7.8l2.8 2.8L6.8 22H4Z" />
+      <circle cx="18.4" cy="6.2" r="2.4" />
+      <circle cx="15.1" cy="4.4" r="1.5" />
+    </g>
+  ),
   // 涂抹：指尖 + 三道推开的色痕，和排笔 / 橡皮一眼分得开
   smudge: (
     <g {...stroke}>
@@ -191,6 +199,15 @@ const PATHS: Record<IconId, ReactNode> = {
     <g {...stroke} transform="rotate(-45 12 12)">
       <rect x="3.2" y="8.5" width="17.6" height="7" rx="3.5" />
       <circle cx="12" cy="12" r="1.9" />
+    </g>
+  ),
+  // 历史记录画笔：画笔 + 回转箭头（从历史取回像素）
+  historyBrush: (
+    <g {...stroke}>
+      <path d="M4 17.5c1.6-.3 2.6-1.1 3.2-2.6l5.6-10" />
+      <path d="M10.4 3.6a1.7 1.7 0 0 1 2.6.6l.7 1.4a1.7 1.7 0 0 1-.7 2.2L10.3 9" />
+      <path d="M4.2 7.2a8 8 0 1 1-.6 5.4" />
+      <path d="M3.4 4.6v2.9h2.9" />
     </g>
   ),
   // 模糊：水滴

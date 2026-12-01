@@ -24,6 +24,8 @@ function layerEligible(l: StrataLayer, w: number, h: number): boolean {
   if (l.clip) return false;
   if (l.styles?.some((s) => s.enabled)) return false;
   if (blendIfActive(l.blendIf)) return false;
+  // 通道开关会逐像素清零 R/G/B，GPU 合成器尚未接这一路，宁可回退 CPU。
+  if (l.channelMask) return false;
   if (l.blend !== "normal" && !SUPPORTED_GPU_BLENDS.includes(l.blend)) return false;
   return l.surface.width === w && l.surface.height === h && l.surface.width > 0 && l.surface.height > 0;
 }

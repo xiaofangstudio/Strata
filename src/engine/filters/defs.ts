@@ -834,8 +834,29 @@ const BLUR_GALLERY_DEFS: FilterDef[] = [
       { id: "angle", label: "起始角度", min: -180, max: 180, step: 1, def: 0, unit: "°" },
       { id: "curvature", label: "弯曲", min: -180, max: 180, step: 1, def: 30, unit: "°" },
       { id: "taper", label: "两端渐隐", min: 0, max: 100, step: 1, def: 40, unit: "%" },
+      {
+        id: "flash",
+        label: "闪光同步",
+        min: 0,
+        max: 2,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "标准", value: 0 },
+          { label: "前帘同步闪光", value: 1 },
+          { label: "后帘同步闪光", value: 2 },
+        ],
+      },
     ],
-    apply: (b, p) => pathBlur(b, p.distance, p.angle, p.curvature, p.taper),
+    apply: (b, p) =>
+      pathBlur(
+        b,
+        p.distance,
+        p.angle,
+        p.curvature,
+        p.taper,
+        p.flash === 1 ? "front" : p.flash === 2 ? "rear" : "none",
+      ),
   },
   {
     id: "filter.blurGallery.spinBlur",

@@ -240,6 +240,22 @@ export function renameChannel(doc: StrataDoc, channelId: string, name: string): 
 }
 
 /**
+ * 把画好的 mask 写回某个 Alpha 通道（通道绘画的落库口）。
+ * 通道抠图的「用画笔在通道上涂黑白」最终走这里；mask 语义与选区一致
+ * （alpha 255 = 全选中白，0 = 未选中黑）。
+ */
+export function updateAlphaChannelMask(
+  doc: StrataDoc,
+  channelId: string,
+  mask: HTMLCanvasElement,
+): StrataDoc {
+  const channels = alphaChannelsOf(doc).map((c) =>
+    c.id === channelId ? { ...c, mask } : c,
+  );
+  return withChannels(doc, channels);
+}
+
+/**
  * 通道运算（PS：图像 > 计算）。
  *
  * 两个源通道按 op 逐像素运算，可选各自反相与结果反相，产物是一个**新通道**；

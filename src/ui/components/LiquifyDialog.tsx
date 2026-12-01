@@ -6,6 +6,8 @@ import {
   LiquifyStroke,
   LIQUIFY_MODES,
   createField,
+  setAllFrozen,
+  thawAllAndReset,
   warpInto,
   type LiquifyField,
   type LiquifyMode,
@@ -34,6 +36,8 @@ const MODE_LABEL: Record<LiquifyMode, string> = {
   pinch: zh.liquify.modePinch,
   twirl: zh.liquify.modeTwirl,
   restore: zh.liquify.modeRestore,
+  freeze: zh.liquify.modeFreeze,
+  thaw: zh.liquify.modeThaw,
 };
 
 type SliderKey = "size" | "hardness" | "strength" | "spacing";
@@ -358,8 +362,7 @@ export default function LiquifyDialog({ doc, themeMode, onApply, onClose }: Prop
     const view = viewRef.current;
     const layer = layerRef.current;
     if (!field || !src || !view || !layer) return;
-    field.dx.fill(0);
-    field.dy.fill(0);
+    thawAllAndReset(field);
     view.data.set(src.data);
     blitRect(layer, view, { x: 0, y: 0, width: src.width, height: src.height });
     setTouched(false);
@@ -463,6 +466,37 @@ export default function LiquifyDialog({ doc, themeMode, onApply, onClose }: Prop
             <span>{zh.liquify.backdrop}</span>
           </label>
           <p className="lq-sub">{zh.liquify.backdropHint}</p>
+
+          <div className="lq-freeze-row">
+            <button
+              className="btn-ghost lq-reset"
+              type="button"
+              onClick={() => {
+                const f = fieldRef.current;
+                if (!f) return;
+                setAllFrozen(f, true);
+                setTouched(true);
+                scheduleDraw();
+              }}
+              disabled={!fieldRef.current}
+            >
+              {zh.liquify.freezeAll}
+            </button>
+            <button
+              className="btn-ghost lq-reset"
+              type="button"
+              onClick={() => {
+                const f = fieldRef.current;
+                if (!f) return;
+                setAllFrozen(f, false);
+                setTouched(true);
+                scheduleDraw();
+              }}
+              disabled={!fieldRef.current}
+            >
+              {zh.liquify.thawAll}
+            </button>
+          </div>
 
           <button className="btn-ghost lq-reset" type="button" onClick={resetAll} disabled={!touched}>
             {zh.liquify.resetAll}

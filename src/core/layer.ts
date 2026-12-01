@@ -188,6 +188,7 @@ export type AdjustId =
   | "sharpen"
   | "grain"
   | "noise"
+  | "variations"
   | "grade";
 
 /** 调整类型的族别，只用于菜单与面板分组。 */
@@ -305,6 +306,16 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
     label: "色彩平衡",
     family: "color",
     params: [
+      {
+        id: "tone", label: "色调范围", min: -1, max: 2, step: 1, def: -1, group: "色调平衡",
+        choices: [
+          { label: "全部", value: -1 },
+          { label: "阴影", value: 0 },
+          { label: "中间调", value: 1 },
+          { label: "高光", value: 2 },
+        ],
+      },
+      { id: "preserveLum", label: "保持亮度", min: 0, max: 1, step: 1, def: 0, group: "色调平衡" },
       { id: "shcr", label: "青色 — 红色", min: -100, max: 100, step: 1, def: 0, group: "阴影" },
       { id: "shmg", label: "洋红 — 绿色", min: -100, max: 100, step: 1, def: 0, group: "阴影" },
       { id: "shyb", label: "黄色 — 蓝色", min: -100, max: 100, step: 1, def: 0, group: "阴影" },
@@ -317,17 +328,62 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
     ],
   },
   {
+    id: "variations",
+    label: "变化",
+    family: "color",
+    params: [
+      {
+        id: "target", label: "调整对象", min: 0, max: 3, step: 1, def: 1, group: "调整方式",
+        choices: [
+          { label: "阴影", value: 0 },
+          { label: "中间调", value: 1 },
+          { label: "高光", value: 2 },
+          { label: "饱和度", value: 3 },
+        ],
+      },
+      { id: "coarse", label: "精细 ←→ 粗糙", min: 0, max: 8, step: 1, def: 2, group: "调整方式" },
+      { id: "moreRed", label: "加深红色", min: -12, max: 12, step: 1, def: 0, group: "颜色" },
+      { id: "moreYellow", label: "加深黄色", min: -12, max: 12, step: 1, def: 0, group: "颜色" },
+      { id: "moreGreen", label: "加深绿色", min: -12, max: 12, step: 1, def: 0, group: "颜色" },
+      { id: "moreCyan", label: "加深青色", min: -12, max: 12, step: 1, def: 0, group: "颜色" },
+      { id: "moreBlue", label: "加深蓝色", min: -12, max: 12, step: 1, def: 0, group: "颜色" },
+      { id: "moreMagenta", label: "加深洋红", min: -12, max: 12, step: 1, def: 0, group: "颜色" },
+      { id: "brighter", label: "较亮", min: -12, max: 12, step: 1, def: 0, group: "明暗 / 饱和度" },
+      { id: "darker", label: "渐暗", min: -12, max: 12, step: 1, def: 0, group: "明暗 / 饱和度" },
+      { id: "satUp", label: "高饱和度", min: -12, max: 12, step: 1, def: 0, group: "明暗 / 饱和度" },
+      { id: "satDown", label: "低饱和度", min: -12, max: 12, step: 1, def: 0, group: "明暗 / 饱和度" },
+      { id: "showClipping", label: "显示剪贴板", min: 0, max: 1, step: 1, def: 0, group: "调整方式" },
+    ],
+  },
+  {
     id: "bw",
     label: "黑白",
     family: "color",
     params: [{ id: "amount", label: "强度", min: 0, max: 100, step: 1, def: 100, unit: "%" }],
   },
-  { id: "gradientmap", label: "渐变映射", family: "color", params: [] },
+  {
+    id: "gradientmap", label: "渐变映射", family: "color",
+    params: [
+      { id: "preset", label: "预设", min: 0, max: 7, step: 1, def: 0, group: "渐变" },
+      { id: "dither", label: "仿色", min: 0, max: 1, step: 1, def: 0, group: "渐变" },
+      {
+        id: "method", label: "方法", min: 0, max: 2, step: 1, def: 0, group: "渐变",
+        choices: [
+          { label: "感知", value: 0 },
+          { label: "线性光", value: 1 },
+          { label: "最强色彩", value: 2 },
+        ],
+      },
+    ],
+  },
   {
     id: "channelmixer",
     label: "通道混合器",
     family: "color",
     params: [
+      { id: "preset", label: "预设", min: 0, max: 6, step: 1, def: 0, group: "输出通道" },
+      { id: "output", label: "输出通道", min: 0, max: 2, step: 1, def: 0, group: "输出通道" },
+      { id: "mono", label: "单色", min: 0, max: 1, step: 1, def: 0, group: "输出通道" },
       { id: "rr", label: "红色", min: -200, max: 200, step: 1, def: 100, unit: "%", group: "输出 · 红" },
       { id: "rg", label: "绿色", min: -200, max: 200, step: 1, def: 0, unit: "%", group: "输出 · 红" },
       { id: "rb", label: "蓝色", min: -200, max: 200, step: 1, def: 0, unit: "%", group: "输出 · 红" },
@@ -362,7 +418,10 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
     label: "照片滤镜",
     family: "color",
     params: [
-      { id: "hue", label: "滤镜色相", min: 0, max: 360, step: 1, def: 40, unit: "°" },
+      { id: "preset", label: "预设", min: 0, max: 9, step: 1, def: 0, group: "滤镜" },
+      // 滤镜颜色 0xRRGGBB；0 表示回退到 hue 色相滑块
+      { id: "filterColor", label: "滤镜颜色", min: 0, max: 16777215, step: 1, def: 0, group: "滤镜" },
+      { id: "hue", label: "滤镜色相", min: 0, max: 360, step: 1, def: 40, unit: "°", group: "滤镜" },
       { id: "strength", label: "浓度", min: 0, max: 100, step: 1, def: 0, unit: "%" },
       { id: "preserve", label: "保留明度", min: 0, max: 100, step: 1, def: 100, unit: "%" },
     ],
@@ -401,6 +460,10 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
     label: "黑白（通道权重）",
     family: "color",
     params: [
+      { id: "preset", label: "预设", min: 0, max: 13, step: 1, def: 0, group: "预设与色调" },
+      { id: "tint", label: "色调", min: 0, max: 1, step: 1, def: 0, group: "预设与色调" },
+      // 色调颜色是 0xRRGGBB 打包整数，拾色器读写出同一个键
+      { id: "tintColor", label: "色调颜色", min: 0, max: 16777215, step: 1, def: 15260432, group: "预设与色调" },
       { id: "red", label: "红色", min: 0, max: 100, step: 1, def: 40, unit: "%", group: "通道权重" },
       { id: "yellow", label: "黄色", min: 0, max: 100, step: 1, def: 60, unit: "%", group: "通道权重" },
       { id: "green", label: "绿色", min: 0, max: 100, step: 1, def: 40, unit: "%", group: "通道权重" },
@@ -423,7 +486,18 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
     label: "可选颜色",
     family: "color",
     params: [
-      { id: "mode", label: "方法", min: 0, max: 1, step: 1, def: 0, group: "模式" },
+      {
+        id: "color", label: "颜色", min: 0, max: 8, step: 1, def: 0, group: "模式",
+        choices: [
+          { label: "红色", value: 0 }, { label: "黄色", value: 1 }, { label: "绿色", value: 2 },
+          { label: "青色", value: 3 }, { label: "蓝色", value: 4 }, { label: "洋红", value: 5 },
+          { label: "白色", value: 6 }, { label: "中性色", value: 7 }, { label: "黑色", value: 8 },
+        ],
+      },
+      {
+        id: "mode", label: "方法", min: 0, max: 1, step: 1, def: 0, group: "模式",
+        choices: [{ label: "相对", value: 0 }, { label: "绝对", value: 1 }],
+      },
       { id: "redsC", label: "青色", min: -100, max: 100, step: 1, def: 0, unit: "%", group: "红色" },
       { id: "redsM", label: "洋红", min: -100, max: 100, step: 1, def: 0, unit: "%", group: "红色" },
       { id: "redsY", label: "黄色", min: -100, max: 100, step: 1, def: 0, unit: "%", group: "红色" },
@@ -554,6 +628,11 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
       { id: "vignette", label: "后期暗角", min: -100, max: 100, step: 1, def: 0, group: "效果" },
       { id: "vignetteMidpoint", label: "暗角中点", min: 5, max: 95, step: 1, def: 50, group: "效果" },
       { id: "vignetteHighlights", label: "暗角高光保护", min: 0, max: 100, step: 1, def: 0, group: "效果" },
+      { id: "shadowHue", label: "阴影色相", min: 0, max: 360, step: 1, def: 210, unit: "°", group: "分级" },
+      { id: "shadowAmount", label: "阴影饱和度", min: -100, max: 100, step: 1, def: 0, group: "分级" },
+      { id: "highlightHue", label: "高光色相", min: 0, max: 360, step: 1, def: 45, unit: "°", group: "分级" },
+      { id: "highlightAmount", label: "高光饱和度", min: -100, max: 100, step: 1, def: 0, group: "分级" },
+      { id: "toneBalance", label: "色调平衡", min: -100, max: 100, step: 1, def: 0, group: "分级" },
     ],
   },
 
@@ -654,6 +733,14 @@ export interface AdjustState {
   curveB?: CurvePoint[];
   /** 渐变映射色标（id === "gradientmap" 时用），按 at 升序 */
   stops?: GradientStop[];
+  /**
+   * 匹配颜色的源图统计（id === "matchcolor" 时用）。存纯数字而非 ImageData，
+   * 才能安全地随 .strata 落盘、被 cloneAdjust 深拷贝。undefined 表示没有源，
+   * 退化为「自图匹配」。
+   */
+  matchSource?: import("./matchColor").MatchStats;
+  /** 源图的可读标签（"文档 / 图层"），仅用于 UI 回显与中性判定 */
+  matchSourceLabel?: string;
 }
 
 /** 正被编辑的那个通道，CurveEditor 用；存在这里而非组件内，方便右侧属性延续。 */
@@ -723,6 +810,8 @@ export function cloneAdjust(state: AdjustState): AdjustState {
   if (state.curveG) out.curveG = state.curveG.map((c) => ({ ...c }));
   if (state.curveB) out.curveB = state.curveB.map((c) => ({ ...c }));
   if (state.stops) out.stops = state.stops.map((s) => ({ ...s }));
+  if (state.matchSource) out.matchSource = { ...state.matchSource };
+  if (state.matchSourceLabel !== undefined) out.matchSourceLabel = state.matchSourceLabel;
   return out;
 }
 
@@ -1007,12 +1096,12 @@ export function adjustFilter(state: AdjustState, layerId: string): string {
     }
     case "channelmixer": {
       const k = (id: string, d: number) => (p[id] ?? d) / 100;
-      const rows = [
-        k("rr", 100), k("rg", 0), k("rb", 0), 0, k("rc", 0),
-        k("gr", 0), k("gg", 100), k("gb", 0), 0, k("gc", 0),
-        k("br", 0), k("bg", 0), k("bb", 100), 0, k("bc", 0),
-        0, 0, 0, 1, 0,
-      ];
+      const mono = (p.mono ?? 0) > 0.5;
+      // 单色：三行输出全部用「红」那一行的源权重与常数，得到真正的灰度混合。
+      const red = [k("rr", 100), k("rg", 0), k("rb", 0), 0, k("rc", 0)];
+      const green = mono ? [...red] : [k("gr", 0), k("gg", 100), k("gb", 0), 0, k("gc", 0)];
+      const blue = mono ? [...red] : [k("br", 0), k("bg", 0), k("bb", 100), 0, k("bc", 0)];
+      const rows = [...red, ...green, ...blue, 0, 0, 0, 1, 0];
       if (rows.some((v, i) => Math.abs(v - MIXER_IDENTITY[i]) > 1e-6)) {
         parts.push(register(layerId, colorMatrixMarkup(rows)));
       }
@@ -1047,7 +1136,14 @@ export function adjustFilter(state: AdjustState, layerId: string): string {
     case "photofilter": {
       const a = (p.strength ?? 0) / 100;
       if (a > 0) {
-        const [fr, fg, fb] = hueRgb01((p.hue ?? 40) / 360);
+        const packed = typeof p.filterColor === "number" && Number.isFinite(p.filterColor) ? p.filterColor : 0;
+        const [fr, fg, fb] = packed > 0
+          ? [
+              ((packed >> 16) & 255) / 255,
+              ((packed >> 8) & 255) / 255,
+              (packed & 255) / 255,
+            ]
+          : hueRgb01((p.hue ?? 40) / 360);
         // 以 0.5 为不动点求各通道增益：滤镜色越浓，增益偏得越多。
         let gr = 1 + a * (2 * fr - 1);
         let gg = 1 + a * (2 * fg - 1);
@@ -1599,6 +1695,11 @@ export interface StrataLayer {
   /** 图层级 Blend If（混合颜色带），未设置时不参与合成 */
   blendIf?: BlendIfState;
   /**
+   * 混合选项里的 RGB 通道开关：如 "r" / "gb" / "rb"。
+   * 缺省或 "rgb" 表示三通道全开；这是故障艺术里通道分离的真实像素口径。
+   */
+  channelMask?: string;
+  /**
    * 智能对象：原始像素的 data URL（PNG）。
    *
    * 用字符串而不是画布，是为了能直接随工程 JSON 落盘（见 engine/project.ts），
@@ -1616,6 +1717,11 @@ export interface StrataLayer {
    * 有值 = 链接（内容随文件更新），无值 = 内嵌。
    */
   smartPath?: string;
+  /**
+   * 智能对象实例 id：多个图层共用同一个 id 就是同一个智能对象的实例，
+   * 编辑源内容后所有实例一起更新。复制智能对象 / 置入多份时保持同一 id。
+   */
+  smartInstanceId?: string;
   /**
    * 智能滤镜栈（Layer > Smart Filter）。
    * 有它的图层，surface 由「smartBase 原始像素 + 依次施加的滤镜」现算出来，

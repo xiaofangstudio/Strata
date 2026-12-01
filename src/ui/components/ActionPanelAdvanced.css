@@ -1,0 +1,31 @@
+.ap-advanced { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.ap-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ap-check { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; cursor: pointer; }
+.ap-select {
+  padding: 3px 6px; border: 1px solid var(--border, #3a3a44); border-radius: 5px;
+  background: var(--surface, #26262e); color: var(--text, #e8e8ee); font-size: 11px;
+}
+.ap-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.ap-groups { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; }
+.ap-group-head { font-size: 11px; font-weight: 600; padding: 3px 4px; color: var(--text-muted, #a8a8b0); }
+.ap-action {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px;
+  border: 1px solid transparent; border-radius: 5px; background: none;
+  color: var(--text, #e8e8ee); font-size: 12px; cursor: pointer; text-align: left;
+}
+.ap-action:hover { background: var(--surface, #26262e); }
+.ap-action.is-on { border-color: var(--accent, #6c8cff); background: var(--surface, #26262e); }
+.ap-action em { margin-left: auto; font-size: 10px; font-style: normal; color: var(--accent, #6c8cff); }
+.ap-action small { font-size: 10px; color: var(--text-muted, #a8a8b0); }
+.ap-color-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--border, #3a3a44); flex: none; }
+.ap-steps { display: flex; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid var(--border, #3a3a44); border-radius: 5px; max-height: 110px; overflow: auto; }
+.ap-step { display: flex; gap: 8px; font-size: 11px; color: var(--text-muted, #a8a8b0); }
+.ap-num { min-width: 16px; color: var(--accent, #6c8cff); }
+.ap-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.ap-dialog { display: flex; flex-direction: column; gap: 10px; padding: 8px; min-width: 320px; }
+.ap-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.ap-field input, .ap-field select {
+  padding: 5px 8px; border: 1px solid var(--border, #3a3a44); border-radius: 5px;
+  background: var(--surface, #26262e); color: var(--text, #e8e8ee); font-size: 12px;
+}
+.ap-dialog-foot { justify-content: flex-end; margin-top: 6px; }

@@ -30,6 +30,35 @@
   gap: 6px;
 }
 
+.ndd-chip-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.ndd-chip-wrap .ndd-chip {
+  width: 100%;
+  padding-right: 26px;
+}
+
+.ndd-chip-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  font-size: 14px;
+  color: var(--text-3);
+  border-radius: var(--r-xs);
+}
+
+.ndd-chip-del:hover {
+  color: var(--danger, var(--text));
+  background: var(--hover);
+}
+
 .ndd-chip {
   display: flex;
   flex-direction: column;
@@ -78,6 +107,23 @@
 }
 
 .ndd-field > span { white-space: nowrap; }
+
+/* 颜色模式 / 位深下拉（对齐 PS 新建对话框那一行） */
+.ndd-select {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+
+.ndd-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
 
 .ndd-bgrow {
   display: flex;

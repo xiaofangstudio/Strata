@@ -30,12 +30,14 @@ export type ToolId =
   | "crop"
   | "eyedropper"
   | "brush"
+  | "mixerBrush"
   | "smudge"
   | "eraser"
   | "bucket"
   | "gradient"
   | "clone"
   | "heal"
+  | "historyBrush"
   | "blur"
   | "sharpen"
   | "dodge"
@@ -105,6 +107,8 @@ export const TOOLS: ToolDef[] = [
   { id: "text", shortcut: "T", group: "text", ready: true },
 
   { id: "brush", shortcut: "B", group: "paint", ready: true },
+  // 混合器画笔：Alt 吸材质，湿润/载入/混合/干燥逐笔混合颜料（PS 金属字效用它写字）
+  { id: "mixerBrush", shortcut: "N", group: "paint", ready: true },
   { id: "pencil", shortcut: "B", group: "paint", ready: true },
   // 涂抹：推颜色做过渡，与画笔 / 橡皮并列（画世界把它们叫「加 / 减 / 推」）
   { id: "smudge", shortcut: "D", group: "paint", ready: true },
@@ -115,6 +119,7 @@ export const TOOLS: ToolDef[] = [
 
   { id: "clone", shortcut: "S", group: "retouch", ready: true },
   { id: "heal", shortcut: "J", group: "retouch", ready: true },
+  { id: "historyBrush", shortcut: "Y", group: "retouch", ready: true },
   { id: "blur", shortcut: "R", group: "retouch", ready: true },
   { id: "sharpen", shortcut: "R", group: "retouch", ready: true },
   { id: "dodge", shortcut: "O", group: "retouch", ready: true },
@@ -174,7 +179,7 @@ export function toolsInGroup(group: string): ToolDef[] {
 
 /** 需要画笔参数的工具有哪些（选项条据此切换内容）。 */
 export function usesBrush(id: ToolId): boolean {
-  return id === "brush" || id === "pencil" || id === "eraser";
+  return id === "brush" || id === "mixerBrush" || id === "pencil" || id === "eraser";
 }
 
 /** 涂抹工具：取样当前画布颜色沿轨迹推移，不是画笔也不是修饰工具。 */
@@ -218,6 +223,7 @@ export function isRetouchTool(id: ToolId): boolean {
   return (
     id === "clone" ||
     id === "heal" ||
+    id === "historyBrush" ||
     id === "blur" ||
     id === "sharpen" ||
     id === "dodge" ||

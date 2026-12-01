@@ -18,6 +18,8 @@ import {
   createField,
   DEFAULT_LIQUIFY,
   fieldIsIdentity,
+  setAllFrozen,
+  thawAllAndReset,
   LiquifyStroke,
   LIQUIFY_MODES,
   warp,
@@ -215,8 +217,8 @@ describe("LiquifyStroke 笔迹", () => {
     s.finish();
   }
 
-  it("默认参数可用，五种模式都在", () => {
-    expect(LIQUIFY_MODES.length).toBe(5);
+  it("默认参数可用，五种形变加冻结/解冻都在", () => {
+    expect(LIQUIFY_MODES.length).toBe(7);
     expect(LIQUIFY_MODES).toContain(DEFAULT_LIQUIFY.mode);
   });
 
@@ -333,5 +335,61 @@ describe("LiquifyStroke 笔迹", () => {
     alone.pull();
 
     expect(maxAbs(carried)).toBeGreaterThan(maxAbs(alone.field));
+  });
+});
+
+describe("冻结遮色片", () => {
+  it("冻结区完全不参与形变，解冻后同一笔才真正生效", () => {
+    const src = stripes(32, 32);
+    const field = createField(32, 32);
+    expect(LIQUIFY_MODES).toContain("freeze");
+    expect(LIQUIFY_MODES).toContain("thaw");
+
+    applyLiquifyOps(src, field, [
+      { mode: "freeze", x: 8, y: 16, radius: 6, power: 1 },
+    ]);
+    const center = 16 * 32 + 8;
+    expect(field.frozen[center]).toBe(255);
+    expect(field.frozen[16 * 32 + 20]).toBe(0);
+
+    // 冻结笔之后再用推笔扫过同一处：中心位移必须是 0，界外同款推笔正常生效。
+    applyLiquifyOps(src, field, [
+      { mode: "push", x: 8, y: 16, radius: 6, power: 1, dx: 10 },
+      { mode: "push", x: 20, y: 16, radius: 6, power: 1, dx: 10 },
+    ]);
+    expect(field.dx[center]).toBe(0);
+    expect(field.dy[center]).toBe(0);
+    expect(field.dx[16 * 32 + 20]).toBe(-10);
+
+    // 解冻笔只放行区域，不擅自抹掉已有的位移；推笔再扫中心就动得起来。
+    applyLiquifyOps(src, field, [
+      { mode: "thaw", x: 8, y: 16, radius: 6, power: 1 },
+    ]);
+    expect(field.frozen[center]).toBe(0);
+    expect(field.dx[center]).toBe(0);
+    applyLiquifyOps(src, field, [
+      { mode: "push", x: 8, y: 16, radius: 6, power: 1, dx: 10 },
+    ]);
+    expect(field.dx[center]).toBe(-10);
+  });
+
+  it("整幅冻结/解冻与重建全部各自独立，克隆不共享遮色片", () => {
+    const field = createField(8, 8);
+    setAllFrozen(field, true);
+    expect(Array.from(field.frozen).every((v) => v === 255)).toBe(true);
+    setAllFrozen(field, false);
+    expect(Array.from(field.frozen).every((v) => v === 0)).toBe(true);
+
+    field.dx.fill(3);
+    field.dy.fill(4);
+    setAllFrozen(field, true);
+    const copy = cloneField(field);
+    expect(copy.frozen).toEqual(field.frozen);
+    copy.frozen.fill(0);
+    expect(field.frozen[0]).toBe(255);
+
+    thawAllAndReset(field);
+    expect(Array.from(field.frozen).every((v) => v === 0)).toBe(true);
+    expect(fieldIsIdentity(field)).toBe(true);
   });
 });

@@ -1,0 +1,12 @@
+.mc-editor { display: flex; flex-direction: column; gap: 8px; min-width: 340px; padding: 4px; }
+.mc-row { display: flex; align-items: center; gap: 8px; }
+.mc-label { min-width: 72px; font-size: 12px; color: var(--text-muted, #a8a8b0); }
+.mc-select {
+  flex: 1; padding: 4px 8px; border: 1px solid var(--border, #3a3a44);
+  border-radius: 5px; background: var(--surface, #26262e); color: var(--text, #e8e8ee); font-size: 12px;
+}
+.mc-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.mc-sliders { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--border, #3a3a44); border-bottom: 1px solid var(--border, #3a3a44); }
+.mc-range { flex: 1; }
+.mc-val { min-width: 48px; text-align: right; font-size: 11px; color: var(--text-muted, #a8a8b0); }
+.mc-note { margin: 0; font-size: 11px; line-height: 1.5; color: var(--text-muted, #a8a8b0); }

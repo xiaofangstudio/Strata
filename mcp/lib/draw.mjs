@@ -596,3 +596,83 @@ export function smudgeAlongPath({ width, height, data, points, radius = 24, stre
   }
   return readCanvas(canvas);
 }
+
+/* ---------------------------------------------------------------- 沿路径排版文字 */
+
+/**
+ * 逐字沿路径落位并按切线旋转（与 UI「文字 > 沿路径排版文字」同一套语义）。
+ * 路径点是文档坐标；start 是 0–1 的起点比例，upsideDown 把字翻到另一侧。
+ */
+export function renderPathText({
+  text = "",
+  points = [],
+  size = 48,
+  weight = 700,
+  color = "#ffffff",
+  font = null,
+  letterSpacing = 0,
+  start = 0,
+  upsideDown = false,
+  width = 0,
+  height = 0,
+}) {
+  const pts = points
+    .filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y))
+    .map((p) => ({ x: p.x, y: p.y }));
+  if (pts.length < 2) throw new Error("沿路径排版至少需要两个路径点");
+  const maxX = Math.max(...pts.map((p) => p.x));
+  const maxY = Math.max(...pts.map((p) => p.y));
+  const minX = Math.min(...pts.map((p) => p.x));
+  const minY = Math.min(...pts.map((p) => p.y));
+  const w = Math.max(1, Math.round(width || maxX + size * 2));
+  const h = Math.max(1, Math.round(height || maxY + size * 2));
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext("2d");
+  ctx.font = `${weight} ${Math.max(1, Math.round(size))}px ${font || (hasChineseFont() ? ZH_STACK : EN_STACK)}`;
+  ctx.fillStyle = color;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+
+  const cum = [0];
+  for (let i = 1; i < pts.length; i += 1) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  }
+  const total = cum[cum.length - 1];
+  if (total <= 0) return readCanvas(canvas);
+
+  const chars = Array.from(String(text).replace(/\s*\n\s*/g, " "));
+  let cursor = Math.max(0, Math.min(1, Number(start))) * total;
+  const at = (d) => {
+    const dd = Math.max(0, Math.min(total, d));
+    let lo = 0;
+    let hi = cum.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] <= dd) lo = mid;
+      else hi = mid;
+    }
+    const seg = cum[hi] - cum[lo];
+    const t = seg > 1e-9 ? (dd - cum[lo]) / seg : 0;
+    const a = pts[lo];
+    const b = pts[hi];
+    return {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      angle: Math.atan2(b.y - a.y, b.x - a.x) + (upsideDown ? Math.PI : 0),
+    };
+  };
+
+  for (const ch of chars) {
+    const cw = ctx.measureText(ch).width;
+    const p = at(cursor + cw / 2);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+    cursor += cw + letterSpacing;
+  }
+  // 路径整体平移时不能把字甩出画布：这里按路径包围盒左上对齐，
+  // 调用方用 x=minX / y=minY 的反向偏移把图层放回原位。
+  return { ...readCanvas(canvas), offsetX: minX, offsetY: minY };
+}

@@ -20,6 +20,11 @@ import {
   presetMixer,
   lutEval,
 } from "./algos/cameraRaw";
+import { applySplitToning, DEFAULT_SPLIT_TONING } from "./splitToning";
+import { applyVariations } from "../core/variations";
+import { applyGradientMap } from "../core/gradientMap";
+import { applyColorBalance } from "../core/colorBalance";
+import { applyMatchColorWithStats } from "../core/matchColor";
 import type { AdjustState } from "../core/layer";
 
 /** 必须走逐像素通道的调整种类。 */
@@ -35,6 +40,9 @@ export const PIXEL_ADJUST_IDS: readonly string[] = [
   "matchcolor",
   "replacecolor",
   "shadowhighlight",
+  "variations",
+  "gradientmap",
+  "colorbalance",
   "grade",
 ];
 
@@ -545,6 +553,22 @@ function applyCameraRaw(img: ImageData, p: Record<string, number>): void {
     }
   }
 
+  // 8.5) 分离色调：阴影/高光各自染色，做电影感青橙的基础
+  const shHue = num(p, "shadowHue", DEFAULT_SPLIT_TONING.shadowHue);
+  const shAmt = num(p, "shadowAmount", 0);
+  const hiHue = num(p, "highlightHue", DEFAULT_SPLIT_TONING.highlightHue);
+  const hiAmt = num(p, "highlightAmount", 0);
+  const toneBalance = num(p, "toneBalance", 0);
+  if (shAmt !== 0 || hiAmt !== 0) {
+    applySplitToning(lr, lg, lb, {
+      shadowHue: shHue,
+      shadowAmount: shAmt,
+      highlightHue: hiHue,
+      highlightAmount: hiAmt,
+      balance: toneBalance,
+    });
+  }
+
   // 9) 写回显示域字节面
   for (let i = 0; i < n; i += 1) {
     d[i * 4] = Math.round(clamp01(lr[i]) * 255);
@@ -704,60 +728,6 @@ function applyHdrToning(img: ImageData, p: Record<string, number>): void {
   }
 }
 
-/** 匹配颜色（自图中性化 + 亮度/强度/fade），PhotoCraft match_color 的移植。 */
-function applyMatchColor(img: ImageData, p: Record<string, number>): void {
-  const d = img.data;
-  const n = img.width * img.height;
-  const lum = num(p, "luminance", 100) / 100;
-  const intensity = num(p, "intensity", 100) / 100;
-  const fade = num(p, "fade", 0) / 100;
-  const neutralize = num(p, "neutralize", 0) > 0.5;
-
-  // Lab 近似统计：a/b 用 R-G / B-Y 的色度近似（Reinhard 迁移的自图版 =
-  // 把色度整体向中性压，幅度由 intensity 控制）
-  let sumA = 0;
-  let sumB = 0;
-  for (let i = 0; i < n; i += 1) {
-    const r = d[i * 4] / 255;
-    const g = d[i * 4 + 1] / 255;
-    const b = d[i * 4 + 2] / 255;
-    sumA += r - g;
-    sumB += (r + g) / 2 - b;
-  }
-  sumA /= n;
-  sumB /= n;
-
-  for (let i = 0; i < n; i += 1) {
-    let r = d[i * 4] / 255;
-    let g = d[i * 4 + 1] / 255;
-    let b = d[i * 4 + 2] / 255;
-    const l0 = luma01(r, g, b);
-    // 亮度拉到目标均值（自图时 = 归一化动态范围）
-    const target = neutralize ? 0.5 : l0;
-    let l1 = l0 + (target - l0) * lum * 0.5;
-    l1 = clamp01(l1);
-    const ratio = l0 > 1e-4 ? l1 / l0 : 1;
-    r *= ratio; g *= ratio; b *= ratio;
-    // 色度向中性收敛
-    if (neutralize || intensity !== 1) {
-      const k = neutralize ? intensity * 0.8 : intensity * 0.5;
-      const a = (r - g) * (1 - k) + sumA * k * 0;
-      const bb = ((r + g) / 2 - b) * (1 - k) + sumB * k * 0;
-      const mid = (r + g + b) / 3;
-      r = clamp01(mid + a / 2 + (0 - bb) / 2);
-      g = clamp01(mid - a / 2 + (0 - bb) / 2);
-      b = clamp01(mid - (0 - bb));
-    }
-    // fade 与原图混
-    r = r * (1 - fade) + (d[i * 4] / 255) * fade;
-    g = g * (1 - fade) + (d[i * 4 + 1] / 255) * fade;
-    b = b * (1 - fade) + (d[i * 4 + 2] / 255) * fade;
-    d[i * 4] = Math.round(clamp01(r) * 255);
-    d[i * 4 + 1] = Math.round(clamp01(g) * 255);
-    d[i * 4 + 2] = Math.round(clamp01(b) * 255);
-  }
-}
-
 /** 替换颜色：目标色相带内的像素整体做 HSL 推移。 */
 function applyReplaceColor(img: ImageData, p: Record<string, number>): void {
   const targetH = num(p, "targetHue", 0);
@@ -830,9 +800,12 @@ export function applyPixelAdjust(state: AdjustState, img: ImageData): void {
         num(p, "cyan", 60), num(p, "blue", 20), num(p, "magenta", 80),
       ];
       const tintOn = num(p, "tint", 0) > 0.5;
-      const [tr, tg, tb] = tintOn
-        ? hexToRgb01("#e8c890")
-        : [0, 0, 0];
+      // tintColor 是 0xRRGGBB 打包整数，0 或缺失时回退 PS 默认棕褐 #e8c890
+      const packed = num(p, "tintColor", 0);
+      const tintHex = packed > 0
+        ? `#${packed.toString(16).padStart(6, "0")}`
+        : "#e8c890";
+      const [tr, tg, tb] = tintOn ? hexToRgb01(tintHex) : [0, 0, 0];
       const d = img.data;
       for (let i = 0; i < d.length; i += 4) {
         if (d[i + 3] === 0) continue;
@@ -879,10 +852,22 @@ export function applyPixelAdjust(state: AdjustState, img: ImageData): void {
       applyHdrToning(img, p);
       return;
     case "matchcolor":
-      applyMatchColor(img, p);
+      applyMatchColorWithStats(img, state.matchSource ?? null, p);
       return;
     case "replacecolor":
       applyReplaceColor(img, p);
+      return;
+    case "variations":
+      applyVariations(img, p);
+      return;
+    case "gradientmap": {
+      const stops = state.stops;
+      if (!stops || stops.length < 2) return;
+      applyGradientMap(img, stops, num(p, "method", 0), num(p, "dither", 0) > 0.5);
+      return;
+    }
+    case "colorbalance":
+      applyColorBalance(img, p);
       return;
     case "shadowhighlight": {
       const shadow = num(p, "shadow", 0);

@@ -657,6 +657,28 @@ try {
     if (!badWin.isError) throw new Error("未知 kind 竟然通过了");
   });
 
+  // 沿路径排版文字：真走 MCP 协议，确认能建文档、逐字落位并加新层
+  const doc = await client.call("strata_doc_new", { width: 200, height: 120 });
+  check("strata_doc_new（路径文字前置）", () => {
+    if (doc.isError) throw new Error(doc.parsed.error);
+    if (!doc.parsed.docId) throw new Error("没拿到 docId");
+  });
+  const typed = await client.call("strata_doc_type_on_path", {
+    docId: doc.parsed.docId,
+    text: "ABC",
+    points: [
+      { x: 20, y: 60 },
+      { x: 180, y: 60 },
+    ],
+    size: 40,
+    color: "#ff3300",
+  });
+  check("strata_doc_type_on_path 真画出逐字路径文字", () => {
+    if (typed.isError) throw new Error(typed.parsed.error);
+    if (typed.parsed.glyphs !== 3) throw new Error(`字形数不对：${typed.parsed.glyphs}`);
+    if (typed.parsed.layers < 1) throw new Error("没有生成图层");
+  });
+
   // 能力清单应能列出全部滤镜与颜色模式
   const caps = await client.call("strata_capabilities", {});
   check("strata_capabilities · imageOps", () => {

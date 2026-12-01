@@ -161,6 +161,38 @@ function accumulate(src: RgbaBuffer, x: number, y: number, wrap: boolean, wgt: n
   acc[4] += wgt;
 }
 
+/**
+ * 闪光同步用的非归一化累加：权重同时影响颜色和 alpha。
+ *
+ * 普通模糊是「加权平均」，权重只决定谁贡献多，整体不透明度不变；而
+ * 前/后帘同步闪光是「同一束光在曝光期里多次照到」，重叠处必须更亮更实，
+ * 所以 alpha 走求和并在 1 处饱和，颜色走预乘加权平均。
+ */
+function accumulateFlash(
+  src: RgbaBuffer,
+  x: number,
+  y: number,
+  wgt: number,
+  acc: Float32Array,
+  tmp: Float32Array,
+): void {
+  pxAt(src, x, y, false, tmp);
+  const a = (tmp[3] / 255) * wgt;
+  acc[0] += tmp[0] * a;
+  acc[1] += tmp[1] * a;
+  acc[2] += tmp[2] * a;
+  acc[3] += a;
+}
+
+function flushFlash(out: Uint8ClampedArray, o: number, acc: Float32Array): void {
+  const a = acc[3];
+  if (a <= 0.0001) return;
+  out[o] = acc[0] / a;
+  out[o + 1] = acc[1] / a;
+  out[o + 2] = acc[2] / a;
+  out[o + 3] = Math.min(1, a) * 255;
+}
+
 /** 把累加结果写进目标像素（accA 为 0 时保持透明，不产生暗边）。 */
 function flushAcc(out: Uint8ClampedArray, o: number, acc: Float32Array): void {
   const accA = acc[3];
@@ -174,13 +206,21 @@ function flushAcc(out: Uint8ClampedArray, o: number, acc: Float32Array): void {
 /**
  * 路径模糊：沿一段圆弧轨迹铺 SAMPLES 个采样点。
  * curvature 是整条轨迹的转向角，taper 让两端渐隐。
+ *
+ * flash 模式对应 PS 模糊画廊的「前帘同步 / 后帘同步闪光」：
+ * 前帘在曝光开始时闪光，拖影向路径末端衰减；后帘在结束时闪光，
+ * 拖影从起点逐渐增强并在末端留下最亮的一帧。这里不是换个名字，
+ * 而是让采样权重同时进入 alpha 求和，重叠区真的更亮更实。
  */
+export type PathBlurFlash = "none" | "front" | "rear";
+
 export function pathBlur(
   src: RgbaBuffer,
   distance: number,
   angleDeg: number,
   curvatureDeg: number,
   taperPct: number,
+  flash: PathBlurFlash = "none",
 ): RgbaBuffer {
   const { width: w, height: h } = src;
   const out = makeBuffer(w, h);
@@ -195,13 +235,24 @@ export function pathBlur(
       acc.fill(0);
       for (let i = 0; i < n; i += 1) {
         const t = i / (n - 1) - 0.5;
-        const wgt = 1 - Math.abs(t) * 2 * taper;
+        let wgt = 1 - Math.abs(t) * 2 * taper;
         if (wgt <= 0) continue;
+        if (flash !== "none") {
+          // u = 0 是路径起点，1 是终点。后帘把亮度堆到终点，前帘反过来。
+          const u = t + 0.5;
+          const ramp = flash === "rear" ? 0.12 + 1.6 * u * u : 1.72 - 1.6 * u * u;
+          wgt *= ramp;
+          const ang = base + curv * t;
+          const d = distance * t;
+          accumulateFlash(src, x + Math.cos(ang) * d, y + Math.sin(ang) * d, wgt, acc, tmp);
+          continue;
+        }
         const ang = base + curv * t;
         const d = distance * t;
         accumulate(src, x + Math.cos(ang) * d, y + Math.sin(ang) * d, false, wgt, acc, tmp);
       }
-      flushAcc(out.data, (y * w + x) * 4, acc);
+      if (flash === "none") flushAcc(out.data, (y * w + x) * 4, acc);
+      else flushFlash(out.data, (y * w + x) * 4, acc);
     }
   }
   return out;

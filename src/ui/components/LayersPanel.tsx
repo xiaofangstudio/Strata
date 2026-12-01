@@ -51,6 +51,10 @@ import {
 import { hexToRgb01, monotoneAt, rgb01ToHex, type CurvePoint } from "../../engine/filters";
 import { curveFromPick, type CurvePickKind } from "../../core/curvePicker";
 import {
+  curveFromPencil, gridLines, setPointFrom255, to255, type CurveGrid,
+} from "../../core/curveTools";
+import { GRADIENT_PRESETS, cloneStops } from "../../core/gradientMap";
+import {
   addAdjustLayer,
   addLayer,
   addLayerStyle,
@@ -112,8 +116,15 @@ import NumericField from "./NumericField";
 import MiniHistogram from "./MiniHistogram";
 import LevelsEditor, { type CanvasPickRequest } from "./LevelsEditor";
 import BlendIfBar from "./BlendIfBar";
+import { channelEnabled, normalizeChannelMask } from "../../core/channelMask";
 import Popover from "./Popover";
 import PatternPresetPicker from "./PatternPresetPicker";
+import VariationsEditor from "./VariationsEditor";
+import SelectiveColorEditor from "./SelectiveColorEditor";
+import BlackWhiteEditor from "./BlackWhiteEditor";
+import ChannelMixerEditor from "./ChannelMixerEditor";
+import PhotoFilterEditor from "./PhotoFilterEditor";
+import MatchColorEditor from "./MatchColorEditor";
 import { useFrameVersion } from "../panelTick";
 import "./LayersPanel.css";
 
@@ -153,6 +164,9 @@ interface Props {
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   /** 双击图层行 → 打开图层样式（PS 习惯） */
   onOpenLayerStyle?: () => void;
+  /** 外部受控的页签（「窗口 > 通道」等菜单真切页签用）；不给就用内部 state */
+  tab?: TabId;
+  onTabChange?: (id: TabId) => void;
 }
 
 type TabId = "layers" | "channels" | "paths";
@@ -188,8 +202,15 @@ export default function LayersPanel({
   onLayerContextMenu,
   onMaskContextMenu,
   onOpenLayerStyle,
+  tab: tabProp,
+  onTabChange,
 }: Props) {
-  const [tab, setTab] = useState<TabId>("layers");
+  const [localTab, setLocalTab] = useState<TabId>("layers");
+  const tab = tabProp ?? localTab;
+  const setTab = (id: TabId) => {
+    setLocalTab(id);
+    onTabChange?.(id);
+  };
   const cur = activeLayer(doc);
 
   return (
@@ -410,7 +431,12 @@ function ChannelTab({
         )}
 
         {/* 查看某个 Alpha 通道时也提示一句，免得以为画面黑了 */}
-        {viewAlpha && <p className="ch-note">{zh.panel.channelViewingAlpha}</p>}
+        {viewAlpha && (
+          <>
+            <p className="ch-note">{zh.panel.channelViewingAlpha}</p>
+            <p className="ch-note ch-note-edit">{zh.panel.channelEditingHint}</p>
+          </>
+        )}
       </div>
 
       <div className="ly-foot ch-foot">
@@ -1122,6 +1148,7 @@ const NOOP_PICK: CanvasPickRequest = () => {};
 /** 调整图层的参数区（改参数不碰像素，随时可调可删）。 */
 export function AdjustProps({
   doc,
+  docs,
   layer,
   onChange,
   onPreview,
@@ -1133,6 +1160,8 @@ export function AdjustProps({
   onRequestPick = NOOP_PICK,
 }: {
   doc: StrataDoc;
+  /** 所有打开的文档，供匹配颜色选源图；省略时只有当前文档 */
+  docs?: StrataDoc[];
   layer: StrataLayer;
   onChange: (next: StrataDoc, label: string) => void;
   onPreview: (next: StrataDoc) => void;
@@ -1170,6 +1199,10 @@ export function AdjustProps({
    */
   const setParams = (patch: Record<string, number>) =>
     preview(setAdjust(doc, layer.id, { ...st, params: { ...st.params, ...patch } }));
+
+  /** 改 AdjustState 的结构字段（源统计等），与 setParams 同一份 st 语义。 */
+  const setAdjustPatch = (patch: Partial<AdjustState>) =>
+    preview(setAdjust(doc, layer.id, { ...st, ...patch }));
 
   /** 松手时把「当前这份（已预览的）状态」写进历史，而不是直接用旧的 st 重建。 */
   const commit = () => onChange(lastPreviewRef.current ?? setAdjust(doc, layer.id, st), zh.layers.adjustParams);
@@ -1240,7 +1273,51 @@ export function AdjustProps({
       />
       )}
       {st.id === "gradientmap" && (
-        <GradientEditor doc={doc} layer={layer} st={st} onChange={onChange} onPreview={preview} />
+        <GradientEditor
+          doc={doc} layer={layer} st={st} onChange={onChange} onPreview={preview}
+          setParam={setParam} commit={commit}
+        />
+      )}
+
+      {st.id === "selectivecolor" && (
+        <SelectiveColorEditor st={st} setParam={setParam} commit={commit} />
+      )}
+
+      {st.id === "blackwhite" && (
+        <BlackWhiteEditor
+          st={st}
+          source={pickSource ?? compSource}
+          version={activeCompVersion}
+          setParam={setParam}
+          setParams={setParams}
+          commit={commit}
+        />
+      )}
+
+      {st.id === "channelmixer" && (
+        <ChannelMixerEditor st={st} setParam={setParam} setParams={setParams} commit={commit} />
+      )}
+
+      {st.id === "photofilter" && (
+        <PhotoFilterEditor st={st} setParam={setParam} setParams={setParams} commit={commit} />
+      )}
+
+      {st.id === "matchcolor" && (
+        <MatchColorEditor
+          doc={doc} docs={docs} st={st}
+          setParam={setParam} setAdjustPatch={setAdjustPatch} commit={commit}
+        />
+      )}
+
+      {st.id === "variations" && (
+        <VariationsEditor
+          st={st}
+          source={pickSource ?? compSource}
+          version={activeCompVersion}
+          setParam={setParam}
+          setParams={setParams}
+          commit={commit}
+        />
       )}
 
       {/* 调色台有五十多个参数，塞进这里会糊成一片 —— 指到专门的调色台面板 */}
@@ -1252,6 +1329,8 @@ export function AdjustProps({
       )}
 
       {st.id !== "grade" && st.id !== "levels" && st.id !== "channellevels" &&
+        st.id !== "variations" && st.id !== "selectivecolor" && st.id !== "blackwhite" &&
+        st.id !== "channelmixer" && st.id !== "photofilter" && st.id !== "matchcolor" &&
         sections.map((sec, si) => (
         <Fragment key={sec.title ?? `s${si}`}>
           {sec.title && <span className="ly-group">{sec.title}</span>}
@@ -1357,6 +1436,19 @@ export function StyleProps({
     else onPreview(next);
   };
 
+  /** 混合选项里的 R/G/B 通道：三个都勾上就退回缺省，至少保留一个。 */
+  const toggleChannel = (ch: "r" | "g" | "b") => {
+    const set = new Set<string>(normalizeChannelMask(layer.channelMask) ?? "rgb");
+    if (set.has(ch)) set.delete(ch);
+    else set.add(ch);
+    if (set.size === 0) return;
+    const next = (["r", "g", "b"] as const).filter((c) => set.has(c)).join("");
+    onChange(
+      updateLayer(doc, layer.id, { channelMask: next === "rgb" ? undefined : next }),
+      zh.dialog.channelBlendTitle,
+    );
+  };
+
   const missing = STYLE_DEFS.filter((d) => !list.some((s) => s.id === d.id));
 
   return (
@@ -1448,6 +1540,32 @@ export function StyleProps({
           </div>
         );
       })()}
+
+      {/* 通道开关是故障艺术教程里 RGB 错位的真入口，不是换个混合模式名字。 */}
+      <div className="ly-blendif ly-channel-blend">
+        <div className="ly-blendif-head">
+          <span>{zh.dialog.channelBlendTitle}</span>
+          <span className="ly-channel-hint">{zh.dialog.channelBlendHint}</span>
+        </div>
+        <div className="ly-channel-row">
+          {([
+            ["r", zh.dialog.channelBlendR],
+            ["g", zh.dialog.channelBlendG],
+            ["b", zh.dialog.channelBlendB],
+          ] as const).map(([ch, label]) => (
+            <button
+              key={ch}
+              type="button"
+              className={channelEnabled(layer.channelMask, ch) ? "ly-check is-on" : "ly-check"}
+              title={`${zh.dialog.channelBlendTitle} ${label}`}
+              aria-pressed={channelEnabled(layer.channelMask, ch)}
+              onClick={() => toggleChannel(ch)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {list.length === 0 && <span className="ly-hint">{zh.layers.styleEmpty}</span>}
 
@@ -1653,6 +1771,11 @@ function CurveEditor({
   // 刚刚由「空白处单击」新增的点，双击时不能立刻删掉它
   const freshRef = useRef<number | null>(null);
   const [picking, setPicking] = useState<CurvePickKind | null>(null);
+  // PS 曲线工具：点（默认）与铅笔（沿轨迹自由画）；显示网格档位与当前选中点
+  const [tool, setTool] = useState<"point" | "pencil">("point");
+  const [grid, setGrid] = useState<CurveGrid>(1);
+  const [selected, setSelected] = useState<number>(-1);
+  const pencilRef = useRef<CurvePoint[]>([]);
 
   useEffect(() => () => onRequestPick?.(null), [onRequestPick]);
   useEffect(() => {
@@ -1738,11 +1861,11 @@ function CurveEditor({
     ctx.fillStyle = surface;
     ctx.fillRect(0, 0, CURVE_BOX, CURVE_BOX);
 
-    // 四等分网格 + 对角参考线
+    // 显示网格：PS 的「显示数量」档位（无 / 四分 / 十六分）
     ctx.strokeStyle = border;
     ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i += 1) {
-      const t = CURVE_PAD + (i / 4) * (CURVE_BOX - CURVE_PAD * 2);
+    for (const g of gridLines(grid)) {
+      const t = CURVE_PAD + g * (CURVE_BOX - CURVE_PAD * 2);
       ctx.beginPath();
       ctx.moveTo(t, CURVE_PAD);
       ctx.lineTo(t, CURVE_BOX - CURVE_PAD);
@@ -1770,18 +1893,20 @@ function CurveEditor({
     }
     ctx.stroke();
 
-    // 控制点
-    for (const p of pts) {
+    // 控制点（选中的点画成空心 + 外圈，便于数值框对应）
+    for (let i = 0; i < pts.length; i += 1) {
+      const p = pts[i];
       const q = curvePx(p);
+      const on = i === selected;
       ctx.beginPath();
-      ctx.arc(q.x, q.y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = accent;
+      ctx.arc(q.x, q.y, on ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = on ? surface : accent;
       ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = surface;
+      ctx.lineWidth = on ? 2 : 1.5;
+      ctx.strokeStyle = on ? accent : surface;
       ctx.stroke();
     }
-  }, [pts]);
+  }, [pts, grid, selected]);
 
   /** 指针位置 → 数据坐标（两端夹到 0–1）。 */
   const toData = (e: { clientX: number; clientY: number }) => {
@@ -1814,6 +1939,14 @@ function CurveEditor({
 
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const d = toData(e);
+    if (tool === "pencil") {
+      // 铅笔：沿轨迹采样，实时把整条笔画抽成曲线点集
+      pencilRef.current = [d];
+      dragRef.current = -1; // 铅笔模式用 -1 标记，不走控制点拖动分支
+      capturePointer(e.currentTarget, e.pointerId);
+      push(curveFromPencil(pencilRef.current));
+      return;
+    }
     const found = hit(d);
     let next: CurvePoint[];
     let idx: number;
@@ -1828,6 +1961,7 @@ function CurveEditor({
       freshRef.current = idx;
     }
     dragRef.current = idx;
+    setSelected(idx);
     capturePointer(e.currentTarget, e.pointerId);
     push(next);
   };
@@ -1836,6 +1970,19 @@ function CurveEditor({
     const idx = dragRef.current;
     if (idx === null) return;
     const d = toData(e);
+    if (tool === "pencil") {
+      // 快速划过时 pointermove 稀疏，按 1/128 步长补采样，避免曲线断成折线
+      const last = pencilRef.current[pencilRef.current.length - 1];
+      if (last) {
+        const steps = Math.max(1, Math.ceil(Math.abs(d.x - last.x) / (1 / 128)));
+        for (let s = 1; s <= steps; s += 1) {
+          const t = s / steps;
+          pencilRef.current.push({ x: last.x + (d.x - last.x) * t, y: last.y + (d.y - last.y) * t });
+        }
+      } else pencilRef.current.push(d);
+      push(curveFromPencil(pencilRef.current));
+      return;
+    }
     const next = pts.map((p) => ({ ...p }));
     const p = next[idx];
     if (!p) return;
@@ -1849,15 +1996,20 @@ function CurveEditor({
 
   const onUp = () => {
     if (dragRef.current === null) return;
+    const pencil = tool === "pencil";
     dragRef.current = null;
+    pencilRef.current = [];
     const touched = freshRef.current;
     freshRef.current = null;
     // 松手落一条：走 commit（用最近一次预览的文档），不要拿旧的 st 重建 ——
     // 否则会把刚才拖动的曲线点冲掉。
-    if (touched === null) (commit ?? (() => onChange(setAdjust(doc, layer.id, st), zh.layers.adjustParams)))();
+    if (pencil || touched === null) {
+      (commit ?? (() => onChange(setAdjust(doc, layer.id, st), zh.layers.adjustParams)))();
+    }
   };
 
   const onDbl = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (tool === "pencil") return;
     const idx = hit(toData(e));
     // 刚加的点不删，端点也不删
     if (idx <= 0 || idx >= pts.length - 1 || idx === freshRef.current) return;
@@ -1881,6 +2033,36 @@ function CurveEditor({
             {c.label}
           </button>
         ))}
+      </div>
+      <div className="ly-curve-tools" role="group" aria-label={zh.dialog.cvToolHint}>
+        <button
+          type="button"
+          className={tool === "point" ? "ly-curve-tool is-on" : "ly-curve-tool"}
+          title={zh.dialog.cvToolPoint}
+          onClick={() => setTool("point")}
+        >
+          {zh.dialog.cvToolPoint}
+        </button>
+        <button
+          type="button"
+          className={tool === "pencil" ? "ly-curve-tool is-on" : "ly-curve-tool"}
+          title={zh.dialog.cvToolPencil}
+          onClick={() => setTool("pencil")}
+        >
+          {zh.dialog.cvToolPencil}
+        </button>
+        <label className="ly-curve-grid">
+          {zh.dialog.cvGrid}
+          <select
+            className="ly-select"
+            value={grid}
+            onChange={(e) => setGrid(Number(e.target.value) as CurveGrid)}
+          >
+            <option value={0}>{zh.dialog.cvGridNone}</option>
+            <option value={1}>{zh.dialog.cvGridQuarter}</option>
+            <option value={2}>{zh.dialog.cvGridFine}</option>
+          </select>
+        </label>
       </div>
       {canPick && (
         <>
@@ -1923,6 +2105,29 @@ function CurveEditor({
         onPointerCancel={onUp}
         onDoubleClick={onDbl}
       />
+      {selected >= 0 && selected < pts.length && tool === "point" && (
+        <div className="ly-curve-values">
+          {([
+            ["x", zh.dialog.cvInput],
+            ["y", zh.dialog.cvOutput],
+          ] as const).map(([which, label]) => (
+            <label className="ly-curve-value" key={which}>
+              <span>{label}</span>
+              <input
+                type="number"
+                min={0}
+                max={255}
+                value={to255(pts[selected][which])}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (!Number.isFinite(v)) return;
+                  push(setPointFrom255(pts, selected, which, v), zh.layers.adjustParams);
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
       <span className="ly-hint">{zh.layers.curveHint}</span>
     </div>
   );
@@ -1950,18 +2155,28 @@ function sampleColor(stops: readonly GradientStop[], at: number): string {
 }
 
 /** 渐变映射的色标条：拖动标改位置，双击删，空白处单击加。 */
+const GM_PRESET_LABELS: Record<string, string> = {
+  gray: zh.dialog.gmPregray, sepia: zh.dialog.gmPresepia, steel: zh.dialog.gmPresteel,
+  infrared: zh.dialog.gmPreinfrared, copper: zh.dialog.gmPrecopper, neon: zh.dialog.gmPreneon,
+  green: zh.dialog.gmPregreen, bwcontrast: zh.dialog.gmPrebwcontrast,
+};
+
 function GradientEditor({
   doc,
   layer,
   st,
   onChange,
   onPreview,
+  setParam,
+  commit: commitParams,
 }: {
   doc: StrataDoc;
   layer: StrataLayer;
   st: AdjustState;
   onChange: (next: StrataDoc, label: string) => void;
   onPreview: (next: StrataDoc) => void;
+  setParam: (id: string, value: number) => void;
+  commit: () => void;
 }) {
   const raw = st.stops ?? DEFAULT_STOPS;
   // 拖动过程中用本地数组顶住，避免每次预览都重排导致指针跟丢
@@ -2059,8 +2274,51 @@ function GradientEditor({
   const current = stops[Math.min(sel, stops.length - 1)];
   const ramp = stops.map((s) => `${s.color} ${(s.at * 100).toFixed(1)}%`).join(", ");
 
+  const presetIdx = Math.max(0, Math.min(GRADIENT_PRESETS.length - 1, Math.round(st.params.preset ?? 0)));
+  const ditherOn = (st.params.dither ?? 0) > 0.5;
+  const method = Math.max(0, Math.min(2, Math.round(st.params.method ?? 0)));
+
   return (
     <div className="ly-grad">
+      <div className="ly-prop">
+        <span className="ly-prop-label">{zh.dialog.gmPreset}</span>
+        <select
+          className="ly-select"
+          value={presetIdx}
+          onChange={(e) => {
+            const idx = Number(e.target.value);
+            // 预设真改色标 + preset 参数，预览与落库同源
+            const nextStops = cloneStops(GRADIENT_PRESETS[idx].stops);
+            setLive(nextStops);
+            onPreview(setAdjust(doc, layer.id, { ...st, stops: nextStops, params: { ...st.params, preset: idx } }));
+            onChange(setAdjust(doc, layer.id, { ...st, stops: [...nextStops].sort((a, b) => a.at - b.at), params: { ...st.params, preset: idx } }), zh.dialog.gmPreset);
+          }}
+        >
+          {GRADIENT_PRESETS.map((presetItem, i) => (
+            <option key={presetItem.id} value={i}>{GM_PRESET_LABELS[presetItem.id] ?? presetItem.label}</option>
+          ))}
+        </select>
+      </div>
+      <div className="ly-prop">
+        <span className="ly-prop-label">{zh.dialog.gmMethod}</span>
+        <select
+          className="ly-select"
+          value={method}
+          onChange={(e) => { setParam("method", Number(e.target.value)); commitParams(); }}
+        >
+          <option value={0}>{zh.dialog.gmMethodPerceptual}</option>
+          <option value={1}>{zh.dialog.gmMethodLinear}</option>
+          <option value={2}>{zh.dialog.gmMethodMax}</option>
+        </select>
+      </div>
+      <label className="ly-check">
+        <input
+          type="checkbox"
+          checked={ditherOn}
+          onChange={(e) => { setParam("dither", e.target.checked ? 1 : 0); commitParams(); }}
+        />
+        {zh.dialog.gmDither}
+      </label>
       <div
         className="ly-grad-bar"
         ref={barRef}
@@ -2247,6 +2505,32 @@ function LayerRow({
         onChange={onChange}
         onLoadSelection={loadThumbSelection}
       />
+
+      {layer.mask && (
+        <button
+          type="button"
+          className={layer.maskLinked === false ? "ly-mask-link is-off" : "ly-mask-link"}
+          title={layer.maskLinked === false ? zh.layers.maskLink : zh.layers.maskUnlink}
+          aria-label={layer.maskLinked === false ? zh.layers.maskLink : zh.layers.maskUnlink}
+          onClick={(e) => {
+            e.stopPropagation();
+            const linked = layer.maskLinked === false;
+            onChange(
+              updateLayer(doc, layer.id, { maskLinked: linked }),
+              linked ? zh.layers.maskLink : zh.layers.maskUnlink,
+            );
+          }}
+        >
+          <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true">
+            <g fill="none" stroke="currentColor" strokeWidth="1.4">
+              <rect x="1" y="1.5" width="4" height="3" rx="0.7" />
+              <rect x="7" y="11.5" width="4" height="3" rx="0.7" />
+              <path d="M3 4.5v5a3 3 0 0 0 3 3" />
+              {layer.maskLinked === false && <path d="M1 15 11 1" />}
+            </g>
+          </svg>
+        </button>
+      )}
 
       {layer.mask && (
         <MaskThumb

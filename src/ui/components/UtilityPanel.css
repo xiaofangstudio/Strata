@@ -147,3 +147,109 @@
   background-size: 8px 8px;
   image-rendering: auto;
 }
+
+/* 动作面板：录制 / 播放真步骤，沿用辅助面板的字号与按钮 */
+.act-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.act-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.act-name {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.16));
+  border-radius: 6px;
+  background: var(--surface, rgba(255, 255, 255, 0.6));
+  color: var(--text-1, #222);
+}
+
+.act-steps {
+  min-height: 76px;
+  max-height: 150px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+  background: var(--surface-2, rgba(0, 0, 0, 0.03));
+}
+
+.act-step {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--fs-xs, 12px);
+  line-height: 22px;
+}
+
+.act-num {
+  width: 18px;
+  color: var(--text-3, #888);
+  text-align: right;
+}
+
+.act-empty {
+  color: var(--text-3, #888);
+  font-size: var(--fs-xs, 12px);
+}
+
+.act-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.act-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.act-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-1, #222);
+  cursor: pointer;
+  text-align: left;
+}
+
+.act-item:hover {
+  background: var(--hover, rgba(0, 0, 0, 0.05));
+}
+
+.act-item.is-on {
+  border-color: var(--accent, #4a9eff);
+  background: var(--accent-soft, rgba(74, 158, 255, 0.1));
+}
+
+.act-item span {
+  color: var(--text-3, #888);
+}
+
+.act-import {
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  background: var(--surface, rgba(255, 255, 255, 0.6));
+  color: var(--text-1, #222);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-xs, 12px);
+}

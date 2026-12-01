@@ -640,6 +640,8 @@ export const TOOLS = [
   { id: "pen", label: "钢笔", shortcut: "P", group: "shape", ready: true },
   { id: "text", label: "文字", shortcut: "T", group: "text", ready: true },
   { id: "brush", label: "画笔", shortcut: "B", group: "paint", ready: true },
+  // 混合器画笔：Alt 吸材质，逐笔混合沉积（catalog.ts 同款）
+  { id: "mixerBrush", label: "混合器画笔", shortcut: "N", group: "paint", ready: true },
   { id: "pencil", label: "铅笔", shortcut: "B", group: "paint", ready: true },
   // 涂抹：推颜色做过渡（catalog.ts 同款分组与快捷键）
   { id: "smudge", label: "涂抹", shortcut: "D", group: "paint", ready: true },
@@ -649,6 +651,7 @@ export const TOOLS = [
   { id: "gradient", label: "渐变", shortcut: "G", group: "paint", ready: true },
   { id: "clone", label: "仿制图章", shortcut: "S", group: "retouch", ready: true },
   { id: "heal", label: "修复画笔", shortcut: "J", group: "retouch", ready: true },
+  { id: "historyBrush", label: "历史记录画笔", shortcut: "Y", group: "retouch", ready: true },
   { id: "blur", label: "模糊", shortcut: "R", group: "retouch", ready: true },
   { id: "sharpen", label: "锐化", shortcut: "R", group: "retouch", ready: true },
   { id: "dodge", label: "减淡", shortcut: "O", group: "retouch", ready: true },
@@ -702,6 +705,7 @@ export const MCP_TOOLS = [
   { id: "strata_doc_new", title: "新建图层文档" },
   { id: "strata_doc_add_image", title: "往文档加图片层" },
   { id: "strata_doc_add_text", title: "加文字层" },
+  { id: "strata_doc_type_on_path", title: "沿路径排版文字（逐字沿曲线旋转）" },
   { id: "strata_doc_add_shape", title: "加形状层（虚线框 / 椭圆 / 渐变）" },
   { id: "strata_doc_adjust_layer", title: "给单层调色（可限定区域）" },
   { id: "strata_doc_drop_shadow", title: "给图层加投影（阴影感）" },
@@ -925,6 +929,7 @@ export function buildCapabilities() {
       "strata_doc_new",
       "strata_doc_add_image",
       "strata_doc_add_text",
+      "strata_doc_type_on_path",
       "strata_doc_add_shape",
       "strata_doc_adjust_layer",
       "strata_doc_drop_shadow",

@@ -197,6 +197,19 @@
   align-self: flex-start;
 }
 
+/* 冻结遮色片的两个整幅按钮：跟在画笔参数下面，和「重建全部」分开 */
+.lq-freeze-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lq-freeze-row .lq-reset {
+  margin-top: 0;
+  flex: 1;
+  white-space: nowrap;
+}
+
 .lq-note {
   font-size: var(--fs-xs);
   color: var(--text-3);

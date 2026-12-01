@@ -133,13 +133,53 @@ export class StubContext2D {
   drawImage(...args: unknown[]): void {
     this.drawImageCalls.push(args);
   }
+  /**
+   * 可选的真实像素缓冲。默认 null —— 保持「替身不模拟光栅化」的项目惯例。
+   * 只有在需要验证逐像素算法（如历史记录画笔按覆盖率混色）的测试里才注入。
+   */
+  pixelData: Uint8ClampedArray | null = null;
+
   getImageData(): { data: Uint8ClampedArray; width: number; height: number } {
     const { width, height } = this.canvas;
+    if (this.pixelData) return { data: this.pixelData, width, height };
     return { data: new Uint8ClampedArray(width * height * 4), width, height };
   }
-  putImageData(): void {
+  putImageData(
+    img?: { data: Uint8ClampedArray; width?: number; height?: number },
+    dx = 0,
+    dy = 0,
+  ): void {
     this.track("putImageData");
+    if (!this.pixelData || !img?.data) return;
+    const { width, height } = this.canvas;
+    // 与真实 Canvas2D 同口径：把 img 按 (dx,dy) 落进画布，越界裁掉。
+    const sw = img.width ?? Math.floor(img.data.length / 4 / Math.max(1, img.height ?? height));
+    const sh = img.height ?? Math.floor(img.data.length / 4 / Math.max(1, sw));
+    for (let y = 0; y < sh; y += 1) {
+      const ty = dy + y;
+      if (ty < 0 || ty >= height) continue;
+      for (let x = 0; x < sw; x += 1) {
+        const tx = dx + x;
+        if (tx < 0 || tx >= width) continue;
+        const from = (y * sw + x) * 4;
+        const to = (ty * width + tx) * 4;
+        this.pixelData[to] = img.data[from];
+        this.pixelData[to + 1] = img.data[from + 1];
+        this.pixelData[to + 2] = img.data[from + 2];
+        this.pixelData[to + 3] = img.data[from + 3];
+      }
+    }
   }
+}
+
+/**
+ * 是否给新画布的 2D 上下文自动分配真实像素缓冲。
+ * 默认 false，维持「替身不模拟光栅化」的惯例；需要逐像素算法的测试临时打开，
+ * 这样 cloneSurface 生成的画布也能承接 putImageData 的结果。
+ */
+let stubPixelMode = false;
+export function setStubPixelMode(on: boolean): void {
+  stubPixelMode = on;
 }
 
 /** 最小画布替身。 */
@@ -155,7 +195,12 @@ export class StubCanvas {
 
   getContext(kind: string): StubContext2D | null {
     if (kind !== "2d") return null;
-    if (!this.__ctx) this.__ctx = new StubContext2D(this);
+    if (!this.__ctx) {
+      this.__ctx = new StubContext2D(this);
+      if (stubPixelMode) {
+        this.__ctx.pixelData = new Uint8ClampedArray(this.width * this.height * 4);
+      }
+    }
     return this.__ctx;
   }
 

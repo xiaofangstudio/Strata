@@ -515,6 +515,7 @@ export const PSD_UNMAPPABLE_ADJUSTMENTS: readonly string[] = [
   "cameraraw",
   "selectivecolor",
   "colorlookup",
+  "variations",
 ];
 
 /**

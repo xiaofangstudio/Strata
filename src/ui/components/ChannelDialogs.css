@@ -141,3 +141,42 @@
   width: auto;
   height: auto;
 }
+
+/* 选择并遮住：边缘精修画笔叠在预览上，只在刷过的地方改选区 */
+.re-view-stage {
+  position: relative;
+}
+
+.re-brush-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.re-brush-overlay.is-off {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.re-brush-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.cd-field-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  color: var(--text-dim, #9aa4b2);
+  font-size: 12px;
+  white-space: nowrap;
+}

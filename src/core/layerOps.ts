@@ -5,14 +5,17 @@
  * 这样 React 的 diff、撤销栈的快照、以及后续多文档标签页都能直接复用。
  */
 import { cloneSurface, createSurface, mustCtx, readPixels, writePixels } from "../engine/surface";
+import { blendInto, isSoft } from "../engine/blend";
 import { contentAwareScale } from "./seamCarve";
 import { warpImage, type WarpMode, type WarpPin } from "../engine/meshWarp";
+import { newSmartInstanceId } from "./smartObjects";
 import { composeDoc, paintSurface } from "../engine/compositor";
 import { clipBaseOf, paintStyledLayer } from "../engine/styles";
 import { isPixelAdjust, applyPixelAdjust } from "../engine/adjustPixels";
 import {
   adjustDef,
   adjustFilter,
+  blendOp,
   cloneLayer,
   cloneStyle,
   createAdjustLayer,
@@ -72,12 +75,14 @@ export type LayerPatch = Partial<
     | "clip"
     | "styles"
     | "blendIf"
+    | "channelMask"
     | "smart"
     | "parent"
     | "maskLinked"
     | "linkId"
     | "text"
     | "smartPath"
+    | "smartInstanceId"
     | "window"
   >
 >;
@@ -859,9 +864,13 @@ function alphaLockMask(surface: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 /** 选区 ∩ Alpha Lock；没有选区但有锁时仍返回锁遮罩。 */
-function targetMask(doc: StrataDoc, cur: StrataLayer): HTMLCanvasElement | null {
+function targetMask(
+  doc: StrataDoc,
+  cur: StrataLayer,
+  preserveTransparency = false,
+): HTMLCanvasElement | null {
   const sel = doc.selection && !isSelectionEmpty(doc.selection) ? doc.selection : null;
-  if (!cur.alphaLock) return sel;
+  if (!cur.alphaLock && !preserveTransparency) return sel;
   const locked = alphaLockMask(cur.surface);
   if (!sel) return locked;
   const ctx = mustCtx(locked);
@@ -871,30 +880,83 @@ function targetMask(doc: StrataDoc, cur: StrataLayer): HTMLCanvasElement | null 
   return locked;
 }
 
-/** 用纯色填充选区。没有选区时铺满整层（等价于 PS 的 Alt+Delete）。 */
-export function fillSelection(doc: StrataDoc, color: string, rawOpacity: number | string = 100): StrataDoc {
+/** 填充对话框的附加选项：来源 / 混合模式 / 保留透明区域。 */
+export interface FillOptions {
+  /** 图案填充源（平铺）；为空表示用 color 纯色 */
+  pattern?: HTMLCanvasElement | null;
+  /** 混合模式，默认 normal */
+  blend?: BlendId;
+  /** 保留透明区域：只落到当前层已有像素上，与图层 Alpha Lock 等价 */
+  preserveTransparency?: boolean;
+}
+
+/**
+ * 用纯色或图案填充选区。没有选区时铺满整层（等价于 PS 的 Alt+Delete）。
+ *
+ * 旧签名（只有 color / opacity）继续走原来的两条分支，保证历史调用与
+ * 逐像素测试完全不变；新选项只在填充对话框真正用到时才启用。
+ */
+export function fillSelection(
+  doc: StrataDoc,
+  color: string,
+  rawOpacity: number | string = 100,
+  options: FillOptions = {},
+): StrataDoc {
   const cur = pixelLayer(doc);
   if (!cur) return doc;
   const opacity = fillStrokeOpacity(rawOpacity);
+  const { pattern, blend = "normal", preserveTransparency = false } = options;
   const surface = cloneSurface(cur.surface);
   const ctx = mustCtx(surface);
-  const mask = targetMask(doc, cur);
-  if (!mask) {
-    ctx.save();
-    ctx.globalAlpha = opacity.value / 100;
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, surface.width, surface.height);
-    ctx.restore();
+  const mask = targetMask(doc, cur, preserveTransparency);
+
+  if (!pattern && blend === "normal" && !preserveTransparency) {
+    // 原路径：保留既有测试与历史行为
+    if (!mask) {
+      ctx.save();
+      ctx.globalAlpha = opacity.value / 100;
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, surface.width, surface.height);
+      ctx.restore();
+    } else {
+      const patch = createSurface(surface.width, surface.height, color);
+      const pc = mustCtx(patch);
+      pc.globalAlpha = opacity.value / 100;
+      pc.globalCompositeOperation = "destination-in";
+      pc.drawImage(mask, 0, 0);
+      pc.globalAlpha = 1;
+      pc.globalCompositeOperation = "source-over";
+      ctx.drawImage(patch, 0, 0);
+    }
+    return updateLayer(doc, cur.id, { surface });
+  }
+
+  // 新路径：先做一张完整的填充片（纯色 / 平铺图案），按选区与保留透明
+  // 区域抠一刀，再以指定混合模式和不透明度贴回原层。
+  const patch = createSurface(surface.width, surface.height);
+  const pc = mustCtx(patch);
+  if (pattern) {
+    const tile = pc.createPattern(pattern, "repeat");
+    pc.fillStyle = tile ?? color;
   } else {
-    // 先把色块画在暂存上，再按「选区 ∩ Alpha Lock」抠一刀贴回
-    const patch = createSurface(surface.width, surface.height, color);
-    const pc = mustCtx(patch);
-    pc.globalAlpha = opacity.value / 100;
+    pc.fillStyle = color;
+  }
+  pc.fillRect(0, 0, patch.width, patch.height);
+  if (mask) {
     pc.globalCompositeOperation = "destination-in";
     pc.drawImage(mask, 0, 0);
-    pc.globalAlpha = 1;
     pc.globalCompositeOperation = "source-over";
+  }
+
+  const alpha = opacity.value / 100;
+  if (isSoft(blend)) {
+    blendInto(ctx, patch, alpha, blend);
+  } else {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = blendOp(blend);
     ctx.drawImage(patch, 0, 0);
+    ctx.restore();
   }
   return updateLayer(doc, cur.id, { surface });
 }
@@ -1468,6 +1530,22 @@ export function mergeVisible(doc: StrataDoc): StrataDoc {
   };
 }
 
+/**
+ * 盖印可见图层（PS 的 Ctrl+Alt+Shift+E）：把当前合成结果烙成一张新层置顶，
+ * 原图层一张不删。与「合并可见图层」的区别就在这里 —— 人像修图的观察组 /
+ * 高低频流程要反复盖印，必须能回到原来的层继续改。
+ */
+export function stampVisible(doc: StrataDoc): StrataDoc {
+  const stamped = createLayer(doc.width, doc.height, "盖印层");
+  composeDoc(doc, stamped.surface);
+  return {
+    ...doc,
+    layers: [...doc.layers, stamped],
+    activeLayerId: stamped.id,
+    dirty: true,
+  };
+}
+
 /** 图层样式剪贴板：Copy Layer Style / Paste Layer Style 在图层间整份搬。 */
 let styleClipboard: LayerStyle[] | null = null;
 
@@ -1781,6 +1859,7 @@ export function convertToSmartObject(doc: StrataDoc): StrataDoc {
   const smart = cur.surface.toDataURL("image/png");
   return updateLayer(doc, cur.id, {
     smart,
+    smartInstanceId: newSmartInstanceId(),
     name: cur.name.includes("智能对象") ? cur.name : `${cur.name}（智能对象）`,
   });
 }

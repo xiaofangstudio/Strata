@@ -241,6 +241,44 @@ export interface FreeTransform {
   flipV: boolean;
 }
 
+/**
+ * 一次「再次变换」记录的增量：相对初始尺寸的缩放、角度增量、翻转切换。
+ *
+ * PS 的 Ctrl+Shift+T / Ctrl+Alt+Shift+T 都靠这份增量重复上一步操作，
+ * 不是重新算绝对参数。dx/dy 是中心点相对位移（供像素级平移用）。
+ */
+export interface TransformStep {
+  sx: number;
+  sy: number;
+  dAngle: number;
+  flipH: boolean;
+  flipV: boolean;
+  dx?: number;
+  dy?: number;
+}
+
+/**
+ * 把一次变换增量叠到基准参数上，得到「重复一次」后的变换。
+ *
+ * 缩放相乘、角度相加、翻转异或 —— 与 PS 的重复变换口径一致。
+ * 中心点平移按增量累加（若两次都带 dx/dy），这样逐次复制能稳定堆出位移。
+ */
+export function repeatTransformStep(
+  base: FreeTransform,
+  step: TransformStep,
+): FreeTransform {
+  return {
+    ...base,
+    cx: base.cx + (step.dx ?? 0),
+    cy: base.cy + (step.dy ?? 0),
+    w: base.w * step.sx,
+    h: base.h * step.sy,
+    angle: base.angle + step.dAngle,
+    flipH: base.flipH !== step.flipH,
+    flipV: base.flipV !== step.flipV,
+  };
+}
+
 /** 进入自由变换时的初始参数：铺满画布、不旋转、不翻转。 */
 export function initialFreeTransform(doc: StrataDoc): FreeTransform | null {
   const act = activeLayer(doc);

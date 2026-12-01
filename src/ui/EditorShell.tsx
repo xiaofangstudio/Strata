@@ -106,6 +106,7 @@ import {
   duplicateLayer,
   fillSelection,
   fillStrokeOpacity,
+  type FillOptions,
   flattenImage,
   grayscaleDocument,
   groupLayers,
@@ -115,6 +116,7 @@ import {
   layerViaCut,
   mergeDown,
   mergeVisible,
+  stampVisible,
   moveLayer,
   pasteFromClipboard,
   pasteLayerStyle,
@@ -156,12 +158,14 @@ import {
   replaceLayerMask,
   type StrokePosition,
 } from "../core/layerOps";
+import { setupRetouch } from "../core/retouchSetup";
 import {
   applyFreeTransform,
   flipDocument,
   flipLayer,
   freeTransformSurface,
   initialFreeTransform,
+  repeatTransformStep,
   rotateDocument,
   rotateLayerHalf,
   rotateLayerQuarter,
@@ -205,6 +209,7 @@ import { applyStackMode, type StackMode } from "../core/stackModes";
 import { contentBounds, rectifyQuadSurface } from "../engine/warp";
 import { alignLayers, distributeLayers, type AlignEdge, type DistributeEdge } from "../core/arrange";
 import { clearSmartFilters, deleteFilterMask, toggleFilterMask, toggleSmartFilters } from "../core/filterOps";
+import { newSmartInstanceId, updateSmartSource } from "../core/smartObjects";
 import { isBlurGallery, type BlurPin } from "../core/blurPins";
 import { isArtboard, newArtboard, sliceFromLayer } from "../core/artboard";
 import {
@@ -290,7 +295,7 @@ import {
   updateTextSettings,
 } from "../core/textLayer";
 import { defaultTextState, type TextLayerState } from "../engine/text";
-import { definePattern, latestPattern, loadPatterns } from "../core/patterns";
+import { definePattern, latestPattern, loadPatterns, patternList } from "../core/patterns";
 import {
   BLEND_MODES,
   STYLE_DEFS,
@@ -351,6 +356,7 @@ import { composeDoc } from "../engine/compositor";
 import { composeForDisplay, shrinkSurfaceForDisplay } from "../engine/displayCompose";
 import { asRaster } from "../engine/raster";
 import { cloneSurface, createSurface, mustCtx, readPixels, writePixels } from "../engine/surface";
+import { patternTileFor } from "../engine/patternTiles";
 import { gaussianBlur } from "../engine/filters/kernels";
 import { samplePenPath, type PenPoint } from "../core/penPath";
 import { drawPenStroke } from "../engine/penStroke";
@@ -364,6 +370,7 @@ import {
   type BrushSettings,
   type GradientStyle,
 } from "../engine/paint";
+import { DEFAULT_MIXER, MixerStroke, type MixerSettings } from "../engine/mixerBrush";
 import { penSampleOf, penPressureOf } from "../engine/pen";
 import {
   DEFAULT_RETOUCH,
@@ -446,7 +453,7 @@ import NewDocumentDialog from "./components/NewDocumentDialog";
 import type { NewDocSettings } from "../core/newDocSettings";
 import RefineEdgeDialog from "./components/RefineEdgeDialog";
 import { filterDef } from "../engine/filters/defs";
-import { alphaChannelsOf } from "../core/channelOps";
+import { alphaChannelsOf, updateAlphaChannelMask } from "../core/channelOps";
 import InfoModals, { type InfoModalKind } from "./components/InfoModals";
 import ImageSizeDialog from "./components/ImageSizeDialog";
 import ExportDialog from "./components/ExportDialog";
@@ -456,6 +463,7 @@ import Modal from "./components/Modal";
 import DraggableModal from "./components/DraggableModal";
 import NumericField from "./components/NumericField";
 import ColorChip from "./components/ColorChip";
+import FillDialog, { type FillDialogValue } from "./components/FillDialog";
 import { Check } from "./components/controls";
 import ColorPanel from "./components/ColorPanel";
 import LiquifyDialog from "./components/LiquifyDialog";
@@ -750,6 +758,7 @@ export default function EditorShell({
   /** 涂抹力度 / 角度：和画笔参数分开记，画笔预设换了也不改用户的推挤手感。 */
   const [smudgeStrength, setSmudgeStrength] = useTuningState(60);
   const [smudgeAngle, setSmudgeAngle] = useTuningState(0);
+  const [mixerParams, setMixerParams] = useTuningState<MixerSettings>(DEFAULT_MIXER);
   /** 钢笔描边路径：模拟压力默认开，和 PS「描边路径」勾选一致。 */
   const [penSimulatePressure, setPenSimulatePressure] = useState(true);
   const penPathRef = useRef<PenPoint[]>([]);
@@ -797,13 +806,15 @@ export default function EditorShell({
   const [cameraRawOpen, setCameraRawOpen] = useState(false);
   /** 上一次应用的滤镜 id（滤镜 > 上次滤镜）。 */
   const lastFilterRef = useRef<string | null>(null);
-  /** 上一次自由变换的相对参数（编辑 > 变换 > 再次）。 */
+  /** 上一次自由变换的相对参数（编辑 > 变换 > 再次 / 再次并复制）。 */
   const lastTransformRef = useRef<{
     sx: number;
     sy: number;
     dAngle: number;
     flipH: boolean;
     flipV: boolean;
+    dx?: number;
+    dy?: number;
   } | null>(null);
   /** 任意角度旋转对话框（角度，度）。 */
   const [rotateDialog, setRotateDialog] = useState<{ angle: string } | null>(null);
@@ -913,8 +924,8 @@ export default function EditorShell({
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   /** 新建参考线对话框；pos 以字符串保存，方便输入中间态 */
   const [guideDialog, setGuideDialog] = useState<{ axis: "x" | "y"; pos: string } | null>(null);
-  /** 填充对话框：颜色 / 不透明度，数字字段用字符串保存输入中间态 */
-  const [fillDialog, setFillDialog] = useState<{ color: string; opacity: string } | null>(null);
+  /** 填充对话框：来源（颜色 / 图案）、图案、混合模式、不透明度、保留透明区域 */
+  const [fillDialog, setFillDialog] = useState<FillDialogValue | null>(null);
   /** 描边对话框：宽度 / 颜色 / 位置 / 不透明度，数字字段用字符串保存输入中间态 */
   const [strokeDialog, setStrokeDialog] = useState<{
     width: string;
@@ -1255,6 +1266,13 @@ export default function EditorShell({
   const [activeChannel, setActiveChannel] = useState<ChannelId>("rgb");
   /** 正在灰度查看的 Alpha 通道 id（null = 没在看）；与上面同一套「只看不改」逻辑 */
   const [viewAlpha, setViewAlpha] = useState<string | null>(null);
+  /**
+   * 通道绘画的回显掩码：正在 Alpha 通道上落笔时，present 的灰度视图改用
+   * 这张「原 mask + 本笔笔迹」的副本，抬笔落库后清空。纯 ref，不触发渲染。
+   */
+  const alphaViewMaskRef = useRef<HTMLCanvasElement | null>(null);
+  /** 图层 / 通道 / 路径页签（「窗口 > 通道」等菜单真切页签） */
+  const [layersPanelTab, setLayersPanelTab] = useState<"layers" | "channels" | "paths">("layers");
   /** 通道对话框：存储选区 / 载入选区 / 通道运算，null = 关闭 */
   const [saveSelOpen, setSaveSelOpen] = useState(false);
   const [loadSelOpen, setLoadSelOpen] = useState(false);
@@ -1407,6 +1425,9 @@ export default function EditorShell({
   /** 正在进行的修饰笔画（仿制 / 修复 / 模糊 / 锐化 / 减淡 / 加深 / 海绵），同样是抬笔才落库 */
   const retouchRef = useRef<RetouchStroke | null>(null);
   const smudgeRef = useRef<SmudgeStroke | null>(null);
+  /** 混合器画笔的进行态：Alt 吸材质，落笔逐点混合沉积 */
+  const mixerStrokeRef = useRef<MixerStroke | null>(null);
+  const mixerLoadedRef = useRef<string | null>(null);
   /**
    * 调整画笔的进行态：笔迹落在调整层的蒙版上，不碰任何图层像素。
    * doc 是这一笔开始时的工作文档（新层时已含新层），baseMask 是原始蒙版副本，
@@ -1653,6 +1674,7 @@ export default function EditorShell({
     const stroke = strokeRef.current;
     const rt = retouchRef.current;
     const smudge = smudgeRef.current;
+    const mixer = mixerStrokeRef.current;
     const moving = moveRef.current;
     const offset = moving.dx !== 0 || moving.dy !== 0;
 
@@ -1753,7 +1775,9 @@ export default function EditorShell({
       // Alpha 通道灰度查看：在合成与颜色通道视图之上再叠一道显示滤镜
       if (viewAlpha) {
         const ch = alphaChannelsOf(docNow).find((x) => x.id === viewAlpha);
-        if (ch) applyAlphaChannelView(c, ch.mask);
+        // 通道绘画进行中：回显「原 mask + 本笔笔迹」
+        const maskSrc = alphaViewMaskRef.current ?? ch?.mask;
+        if (maskSrc) applyAlphaChannelView(c, maskSrc);
       }
       // 直方图 / 导航器读的就是这张 comp：节流 250ms 推一帧，画笔连扫时不拖后腿
       /**
@@ -1840,7 +1864,7 @@ export default function EditorShell({
 
     // 没有进行中的编辑：CPU 先走与导出完全相同的合成路径（含蒙版与调整图层），
     // 保证画面立刻可见；随后才在后台尝试 GPU 复算，更快才替换这一帧。
-    if (!act || (!stroke && !rt && !smudge && !offset)) {
+    if (!act || (!stroke && !rt && !smudge && !mixer && !offset)) {
       const cpuStart = performance.now();
       composeForDisplay(docNow, comp, dispScale);
       const cpuMs = performance.now() - cpuStart;
@@ -1883,6 +1907,7 @@ export default function EditorShell({
         const mctx = mustCtx(eff);
         mctx.drawImage(smudge.buffer, 0, 0);
       }
+      if (mixer) mustCtx(eff).drawImage(mixer.buffer, 0, 0);
       composeForDisplay(docNow, comp, dispScale);
       present();
       // 宝石膜：蒙版 alpha 染红、半透明盖上（Tint 缓存画布，尺寸不符再重建）
@@ -1935,9 +1960,33 @@ export default function EditorShell({
         mctx.restore();
       }
       if (smudge) mustCtx(mask).drawImage(smudge.buffer, 0, 0);
+      if (mixer) mustCtx(mask).drawImage(mixer.buffer, 0, 0);
       composeForDisplay(docNow, comp, dispScale, { index: at, layer: { ...act, mask } });
       present();
       return;
+    }
+
+    // 在 Alpha 通道上画：与蒙版编辑同一套「画笔=加选 / 橡皮=减选」模型，
+    // 笔迹叠到通道 mask 副本上，present 的灰度视图改用这张副本做回显。
+    if (viewAlpha) {
+      const ch = alphaChannelsOf(docNow).find((x) => x.id === viewAlpha);
+      if (ch) {
+        const mask = cloneSurface(ch.mask);
+        if (stroke) {
+          const mctx = mustCtx(mask);
+          mctx.save();
+          mctx.globalAlpha = brush.opacity / 100;
+          mctx.globalCompositeOperation =
+            tool === "eraser" ? "destination-out" : "source-over";
+          mctx.drawImage(stroke.buffer, 0, 0);
+          mctx.restore();
+        }
+        composeForDisplay(docNow, comp, dispScale);
+        alphaViewMaskRef.current = mask;
+        present();
+        alphaViewMaskRef.current = null;
+        return;
+      }
     }
 
     /**
@@ -2027,6 +2076,7 @@ export default function EditorShell({
     // 涂抹的 buffer 是「只含被推过像素」的增量层，直接 source-over 到本层副本，
     // 预览与抬笔落库用的是同一张画布，不会出现松手才跳变。
     if (smudge) sctx.drawImage(smudge.buffer, 0, 0);
+    if (mixer) sctx.drawImage(mixer.buffer, 0, 0);
     composeForDisplay(docNow, comp, dispScale, {
       index: at,
       layer: { ...act, surface: scratch },
@@ -2375,6 +2425,7 @@ export default function EditorShell({
     strokeRef.current = null;
     retouchRef.current = null;
     smudgeRef.current = null;
+    mixerStrokeRef.current = null;
     radialDragRef.current = false;
     vpDragRef.current = null;
     dragRef.current = null;
@@ -2404,7 +2455,7 @@ export default function EditorShell({
       el.style.transform = `translate(${clientX - box.left}px, ${clientY - box.top}px)`;
 
       // 正在落笔时不画圆圈：笔迹本身就是反馈，再套个圈反而挡视线
-      if (strokeRef.current || retouchRef.current || smudgeRef.current) {
+      if (strokeRef.current || retouchRef.current || smudgeRef.current || mixerStrokeRef.current) {
         el.dataset.mode = "none";
         return;
       }
@@ -3270,6 +3321,13 @@ export default function EditorShell({
       if (e.button !== 0) return;
       const p = docPoint(e);
 
+      // Alpha 通道绘画中：只有画笔 / 铅笔 / 橡皮能往通道里涂黑白，
+      // 其余工具先提示让路，绝不让修饰 / 形状悄悄写到图层上去。
+      if (viewAlpha && !usesBrush(tool)) {
+        setToast(zh.hint.channelPaintOnlyBrush);
+        return;
+      }
+
       // 色阶吸管待命：这一次点击交给参数窗，工具 / 参考线 / 变换全部让路。
       // ref 是一次性的，取完立刻清空，绝不把后续画布操作吞掉。
       const levelPick = levelPickRef.current;
@@ -3470,7 +3528,8 @@ export default function EditorShell({
       }
       // Alt + 单击：画笔 / 形状工具临时变吸管（PS 老习惯），取完色直接接着画
       // 修饰工具不在此列 —— 它们的 Alt 是「定取样点」，各归各的。
-      if (e.altKey && (usesBrush(tool) || isShapeTool(tool))) {
+      // 混合器画笔的 Alt 是「吸材质进笔」，不是临时吸管，别在这里抢先吞掉。
+      if (e.altKey && tool !== "mixerBrush" && (usesBrush(tool) || isShapeTool(tool))) {
         const hex = pickColor(act.surface, p.x, p.y);
         if (hex) {
           setFg(hex);
@@ -3631,6 +3690,34 @@ export default function EditorShell({
         scheduleRender();
         return;
       }
+      if (tool === "mixerBrush") {
+        const ml = activeLayer(doc);
+        if (!ml || ml.kind === "adjust" || ml.locked) {
+          setToast("混合器画笔需要未锁定的像素层");
+          return;
+        }
+        if (e.altKey) {
+          const picked = MixerStroke.sample(ml.surface, p.x, p.y);
+          mixerLoadedRef.current = picked;
+          setToast(picked ? `已吸入材质颜色 ${picked}` : "吸取点超出画布");
+          return;
+        }
+        const ms = new MixerStroke(
+          docW,
+          docH,
+          brush,
+          mixerParams,
+          ml.surface,
+          mixerLoadedRef.current,
+          fg,
+          paintingMask(doc, ml),
+        );
+        ms.setPen(penSampleOf(e.nativeEvent));
+        ms.begin(p.x, p.y, pressureFrom(e, brush.penPressure !== false), e.timeStamp);
+        mixerStrokeRef.current = ms;
+        scheduleRender();
+        return;
+      }
       if (usesBrush(tool)) {
         // 铅笔：硬边、全流量、无抖动、无平滑 —— 只换参数，走同一条笔画管线
         const settings =
@@ -3703,9 +3790,25 @@ export default function EditorShell({
           setError(zh.options.cloneNeedSample);
           return;
         }
+        // 历史记录画笔：从上一步快照里取同 id（退回同名）的层像素当取样源。
+        // 只有这一步真读历史，其余修饰工具不碰历史栈。
+        let historySource: HTMLCanvasElement | null = null;
+        if (mode === "historyBrush") {
+          const past = onPeekHistory(historyIndex - 1);
+          const srcLayer =
+            past?.layers.find((l) => l.id === act.id) ??
+            past?.layers.find((l) => l.name === act.name && l.kind === "pixel") ??
+            null;
+          historySource = srcLayer?.surface ?? null;
+          if (!historySource) {
+            setError("没有可还原的上一步（历史记录画笔需要一个历史快照）");
+            return;
+          }
+        }
         const rt = new RetouchStroke(act.surface, { ...retouch, mode }, {
           anchor: needsSample(mode) ? anchor : null,
           mask: paintingMask(doc, act),
+          historySource,
         });
         rt.begin(p.x, p.y, pressureFrom(e, brush.penPressure !== false), e.timeStamp);
         rt.pull();
@@ -3789,7 +3892,7 @@ export default function EditorShell({
       // 正在连续画 / 拖图层：续一下"交互中"的计时，避免操作到一半就退回全质量
       // （移动工具以前漏了这一条，拖动时每帧都按视图全分辨率整档重合成，
       //  文字层这种整幅画布的大图层尤其明显；补上后走既有降档 + 停手 300ms 补全）
-      if (strokeRef.current || retouchRef.current || smudgeRef.current || dragRef.current) {
+      if (strokeRef.current || retouchRef.current || smudgeRef.current || mixerStrokeRef.current || dragRef.current) {
         markInteracting();
       }
       // 套索进行中：记下光标位置，覆盖层的 RAF 循环会读它画橡皮筋
@@ -3979,6 +4082,25 @@ export default function EditorShell({
         scheduleRender();
         return;
       }
+      const mx = mixerStrokeRef.current;
+      if (mx) {
+        const native = e.nativeEvent;
+        const batch =
+          typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
+        if (batch.length > 1) {
+          for (const ev of batch) {
+            const q = docXY(ev.clientX, ev.clientY);
+            mx.setPen(penSampleOf(ev));
+            mx.extend(q.x, q.y, pressureFrom(ev, brush.penPressure !== false), ev.timeStamp);
+          }
+        } else {
+          const q = docXY(native.clientX, native.clientY);
+          mx.setPen(penSampleOf(native));
+          mx.extend(q.x, q.y, pressureFrom(native, brush.penPressure !== false), native.timeStamp);
+        }
+        scheduleRender();
+        return;
+      }
       const s = strokeRef.current;
       if (s) {
         // Shift 直线锁定中：不喂真实轨迹，直线端点严格锁定为按下那一点
@@ -4046,7 +4168,7 @@ export default function EditorShell({
         scheduleRender();
       }
     },
-    [docPoint, docXY, doc, emitRecord, fg, brush.penPressure, scheduleRender, scheduleGradientPreview, snapPoint, snapPerspective, syncCursor, tool],
+    [docPoint, docXY, doc, emitRecord, fg, brush.penPressure, scheduleRender, scheduleGradientPreview, snapPoint, snapPerspective, syncCursor, tool, viewAlpha],
   );
 
   const onUp = useCallback((e?: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -4158,6 +4280,18 @@ export default function EditorShell({
       return;
     }
 
+    // 混合器画笔：颜色已经在 buffer 里混好，抬笔一次落库并换引用
+    const mx = mixerStrokeRef.current;
+    if (mx) {
+      mx.finish();
+      const next = cloneSurface(act.surface);
+      mustCtx(next).drawImage(mx.buffer, 0, 0);
+      mixerStrokeRef.current = null;
+      resetGesture();
+      onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, zh.tools.mixerBrush);
+      return;
+    }
+
     // 形状：抬笔才真正落库（拖动过程全在浮层上）
     const sp = shapeRef.current;
     if (sp) {
@@ -4263,6 +4397,21 @@ export default function EditorShell({
         render();
         return;
       }
+      // Alpha 通道绘画：笔迹直接写进通道 mask（换引用落库，通道抠图的涂黑白）。
+      if (viewAlpha) {
+        const ch = alphaChannelsOf(doc).find((x) => x.id === viewAlpha);
+        if (ch) {
+          const next = cloneSurface(ch.mask);
+          s.finish(next, paintingMask(doc, act));
+          lineLockRef.current = false;
+          resetGesture();
+          onCommit(
+            { ...updateAlphaChannelMask(doc, viewAlpha, next), dirty: true },
+            zh.tools[tool],
+          );
+          return;
+        }
+      }
       // 蒙版涂抹只认蒙版，其余笔画被当前选区限制范围。
       // finish() 就地改画布：必须 clone 并换引用，否则显示合成的按引用缩小缓存
       // 会继续画落笔前的旧缩略图 —— 表现为「缩略图变了，主画布没变」。
@@ -4325,7 +4474,7 @@ export default function EditorShell({
       }
       render();
     }
-  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, onCommit, render, resetGesture, tool, maskEdit, quickMask, feather, commitSelection, paintingMask]);
+  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask]);
 
   /* ------------------------------------------------------------ 标尺拖参考线 */
 
@@ -4476,13 +4625,16 @@ export default function EditorShell({
   const commitFreeTransform = useCallback(() => {
     const t = freeTRef.current;
     if (!t) return false;
-    // 记下相对变换，供「再次变换」复用（初始角度为 0，故角度即相对角）
+    // 记下相对变换，供「再次变换 / 再次变换并复制」复用。
+    // 位移也记：立体字堆叠、万花筒放射复制都靠逐次平移同一向量。
     lastTransformRef.current = {
       sx: t.w / t.src.width,
       sy: t.h / t.src.height,
       dAngle: t.angle,
       flipH: t.flipH,
       flipV: t.flipV,
+      dx: t.cx - doc.width / 2,
+      dy: t.cy - doc.height / 2,
     };
     freeTRef.current = null;
     freeDragRef.current = null;
@@ -4951,7 +5103,14 @@ export default function EditorShell({
     (s: NewDocSettings, label: string) => {
       setNewDocOpen(false);
       try {
-        onOpenDoc(docFromBlank(s.w, s.h, zh.editor.untitled, s.bg, s.dpi));
+        const base = docFromBlank(s.w, s.h, zh.editor.untitled, s.bg, s.dpi);
+        // 颜色模式 / 位深直接写进文档元数据（与「图像 > 模式」菜单同一字段）
+        const seeded: StrataDoc = {
+          ...base,
+          colorMode: s.colorMode ?? "rgb",
+          bitsPerChannel: s.bits ?? 8,
+        };
+        onOpenDoc(seeded);
         setToast(`${zh.menu.newCanvasNow} · ${label}`);
       } catch (e) {
         setError(`${zh.error.openFailed}：${e instanceof Error ? e.message : String(e)}`);
@@ -6218,14 +6377,28 @@ export default function EditorShell({
       const img = await decodeImage(bytes, mime);
       const surface = createSurface(doc.width, doc.height);
       mustCtx(surface).drawImage(img, 0, 0, doc.width, doc.height);
-      onCommit(
-        updateLayer(doc, l.id, {
-          smart: dataUrl,
-          surface,
-          ...(relink ? { smartPath: picked } : {}),
-        }),
-        relink ? "链接到文件" : "替换智能对象内容",
-      );
+      // 同源的所有实例一起更新（PS 智能对象语义）；没有实例 id 的老图层补齐后再广播。
+      const instId = l.smartInstanceId ?? newSmartInstanceId();
+      let next = updateSmartSource(doc, instId, surface, dataUrl);
+      if (relink) {
+        next = {
+          ...next,
+          layers: next.layers.map((x) =>
+            x.smartInstanceId === instId ? { ...x, smartPath: picked } : x,
+          ),
+          dirty: true,
+        };
+      }
+      if (!l.smartInstanceId) {
+        next = {
+          ...next,
+          layers: next.layers.map((x) =>
+            x.id === l.id ? { ...x, smartInstanceId: instId } : x,
+          ),
+          dirty: true,
+        };
+      }
+      onCommit(next, relink ? "链接到文件" : "替换智能对象内容");
       setToast(relink ? "已链接到所选文件" : "智能对象内容已替换");
     },
     [doc, onCommit, smartLayer],
@@ -6444,10 +6617,10 @@ export default function EditorShell({
 
   /** 在选区内填色；没有像素图层时只提示、不改文档。 */
   const doFill = useCallback(
-    (color: string, rawOpacity: number | string = 100) => {
+    (color: string, rawOpacity: number | string = 100, options?: FillOptions) => {
       const parsed = fillStrokeOpacity(rawOpacity);
       if (parsed.clamped) setError(zh.dialog.fillOpacityClamped.replace("{n}", String(parsed.value)));
-      const next = fillSelection(doc, color, parsed.value);
+      const next = fillSelection(doc, color, parsed.value, options);
       if (next === doc) {
         setError(zh.selection.noPixelLayer);
         return;
@@ -6510,9 +6683,23 @@ export default function EditorShell({
   /** 编辑 > 填充：确认对话框后落库；快捷键仍按 PS 习惯直接用前景 / 背景色满不透明填充。 */
   const submitFill = useCallback(() => {
     if (!fillDialog) return;
-    doFill(fillDialog.color, fillDialog.opacity);
+    const color =
+      fillDialog.content === "background"
+        ? bg
+        : fillDialog.content === "white"
+          ? "#ffffff"
+          : fillDialog.content === "black"
+            ? "#000000"
+            : fillDialog.content === "gray"
+              ? "#808080"
+              : fillDialog.color;
+    doFill(color, fillDialog.opacity, {
+      pattern: fillDialog.content === "pattern" ? patternTileFor(fillDialog.patternId) : null,
+      blend: fillDialog.blend,
+      preserveTransparency: fillDialog.preserveTransparency,
+    });
     setFillDialog(null);
-  }, [doFill, fillDialog]);
+  }, [bg, doFill, fillDialog]);
 
   /**
    * 删除像素：有选区删选区，没选区清整层（对齐 PS —— 空选区时 Ctrl+X / Delete
@@ -8210,7 +8397,7 @@ export default function EditorShell({
           return {
             run: () => {
               setDockOpen((d) => ({ ...d, layers: true }));
-              setToast("通道页签在右侧「图层」面板顶部（图层 / 通道 / 路径）");
+              setLayersPanelTab("channels");
             },
           };
         case "window.panel.brushes":
@@ -9360,7 +9547,15 @@ export default function EditorShell({
           };
         case "edit.fill":
           return {
-            run: () => setFillDialog({ color: fg, opacity: "100" }),
+            run: () =>
+              setFillDialog({
+                content: "foreground",
+                color: fg,
+                patternId: patternList()[0]?.id ?? "builtin:checker",
+                blend: "normal",
+                opacity: "100",
+                preserveTransparency: false,
+              }),
           };
         case "edit.stroke":
           // 描边宽度默认给 3px；选项条上的羽化值若已设，顺手沿用
@@ -9480,6 +9675,8 @@ export default function EditorShell({
           return adjustLayer("gradientmap");
         case "image.adjustments.selectiveColor":
           return adjustLayer("selectivecolor");
+        case "image.adjustments.variations":
+          return adjustLayer("variations");
         case "image.adjustments.shadowsHighlights":
           return adjustLayer("shadowhighlight");
         case "image.adjustments.hdrToning":
@@ -9558,6 +9755,8 @@ export default function EditorShell({
           return { run: () => onCommit(revealAll(doc), "显示全部") };
         case "image.applyImage":
           return { run: () => setImageOps("applyImage") };
+        case "image.frequencySeparation":
+          return { run: () => setImageOps("frequencySeparation") };
         case "image.variables.define":
           return { run: () => setImageOps("variables") };
         case "image.variables.dataSets":
@@ -9680,6 +9879,24 @@ export default function EditorShell({
           return doc.layers[at]?.kind === "pixel" ? { run: doExportLayerPng } : undefined;
         case "layer.exportAs":
           return doc.layers[at]?.kind === "pixel" ? { run: doExportLayerPng } : undefined;
+        case "layer.stampVisible":
+          return { run: () => onCommit(stampVisible(doc), "盖印可见图层") };
+        case "layer.retouch.observationGroup":
+          return {
+            run: () => onCommit(setupRetouch(doc, "observationGroup"), "建立观察组"),
+          };
+        case "layer.retouch.neutralGray":
+          return {
+            run: () => onCommit(setupRetouch(doc, "neutralGray"), "建立 50% 中性灰柔光层"),
+          };
+        case "layer.retouch.doubleCurve":
+          return {
+            run: () => onCommit(setupRetouch(doc, "doubleCurve"), "建立双曲线减淡加深层"),
+          };
+        case "layer.retouch.fullDodgeBurn":
+          return {
+            run: () => onCommit(setupRetouch(doc, "fullDodgeBurn"), "搭建完整减淡加深工作流"),
+          };
         case "layer.mergeVisible":
           return doc.layers.some((l) => l.visible)
             ? { run: () => onCommit(mergeVisible(doc), zh.menu.mergeVisible) }
@@ -9814,7 +10031,7 @@ export default function EditorShell({
         case "layer.newAdjustmentLayer.colorBalance":
           return adjustLayer("colorbalance");
         case "layer.newAdjustmentLayer.blackWhite":
-          return adjustLayer("bw");
+          return adjustLayer("blackwhite");
         case "layer.newAdjustmentLayer.photoFilter":
           return adjustLayer("photofilter");
         case "layer.newAdjustmentLayer.channelMixer":
@@ -9831,6 +10048,8 @@ export default function EditorShell({
           return adjustLayer("vibrance");
         case "layer.newAdjustmentLayer.selectiveColor":
           return adjustLayer("selectivecolor");
+        case "layer.newAdjustmentLayer.variations":
+          return adjustLayer("variations");
         case "layer.newAdjustmentLayer.colorLookup":
           return adjustLayer("colorlookup");
         case "layer.newAdjustmentLayer.shadowsHighlights":
@@ -10207,15 +10426,20 @@ export default function EditorShell({
           if (!last || !base) return undefined;
           return {
             run: () => {
-              const t: FreeTransform = {
-                ...base,
-                w: base.w * last.sx,
-                h: base.h * last.sy,
-                angle: base.angle + last.dAngle,
-                flipH: base.flipH !== last.flipH,
-                flipV: base.flipV !== last.flipV,
-              };
-              onCommit(applyFreeTransform(doc, t), "再次变换");
+              onCommit(applyFreeTransform(doc, repeatTransformStep(base, last)), "再次变换");
+            },
+          };
+        }
+        case "edit.transform.againDuplicate": {
+          const last = lastTransformRef.current;
+          const base = initialFreeTransform(doc);
+          if (!last || !base) return undefined;
+          return {
+            run: () => {
+              // PS Ctrl+Alt+Shift+T：先复制当前层，再把上次变换叠加到副本上。
+              // 反复按即可堆叠出立体字厚度 / 万花筒放射对称。
+              const dup = duplicateLayer(doc);
+              onCommit(applyFreeTransform(dup, repeatTransformStep(base, last)), "再次变换并复制");
             },
           };
         }
@@ -10722,7 +10946,7 @@ export default function EditorShell({
       }
       // 变换进行中：Esc 优先放弃变换（PS 的老规矩）
       if (cancelFreeTransform()) return;
-      if (strokeRef.current || smudgeRef.current || adjustPaintRef.current) {
+      if (strokeRef.current || smudgeRef.current || mixerStrokeRef.current || adjustPaintRef.current) {
         if (adjustPaintRef.current?.created) previewDocRef.current = null;
         resetGesture();
         render();
@@ -10776,6 +11000,27 @@ export default function EditorShell({
     }
 
     const mod = e.ctrlKey || e.metaKey;
+    // Ctrl+2/3/4/5：PS 同键位切通道视图（复合 / 红 / 绿 / 蓝）；Ctrl+6 = 第一个 Alpha 通道
+    if (mod && /^[2-9]$/.test(e.key)) {
+      const n = Number(e.key);
+      if (n === 6) {
+        const first = alphaChannelsOf(doc)[0];
+        if (first) {
+          e.preventDefault();
+          setChannelVis(DEFAULT_CHANNEL_VIS);
+          setActiveChannel("rgb");
+          setViewAlpha(first.id);
+          return;
+        }
+      } else {
+        e.preventDefault();
+        const target = (["rgb", "red", "green", "blue"] as const)[n - 2];
+        setChannelVis(DEFAULT_CHANNEL_VIS);
+        setActiveChannel(target);
+        setViewAlpha(null);
+        return;
+      }
+    }
     if (mod) {
       const k = e.key.toLowerCase();
       if (k === "k") {
@@ -10877,6 +11122,13 @@ export default function EditorShell({
       if (k === "l" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         setAdjustFx("levels");
+        return;
+      }
+      // PS 重复变换：Ctrl+Shift+T 再变换一次；Ctrl+Alt+Shift+T 复制后再变换。
+      // 立体字厚度堆叠 / 万花筒 16 片放射复制靠的就是这两个键。
+      if (k === "t" && e.shiftKey) {
+        e.preventDefault();
+        resolveRef.current?.(e.altKey ? "edit.transform.againDuplicate" : "edit.transform.again")?.run?.();
         return;
       }
       if (k === "i" && e.shiftKey) {
@@ -11250,6 +11502,8 @@ export default function EditorShell({
             tool={tool}
             brush={brush}
             onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+            mixer={mixerParams}
+            onMixer={(patch) => setMixerParams((m2) => ({ ...m2, ...patch }))}
             retouch={retouch}
             onRetouch={(patch) => setRetouch((r) => ({ ...r, ...patch }))}
             smudgeStrength={smudgeStrength}
@@ -11828,6 +12082,8 @@ export default function EditorShell({
               onChannelCalc={() => setCalcOpen(true)}
               viewAlpha={viewAlpha}
               onViewAlpha={setViewAlpha}
+              tab={layersPanelTab}
+              onTabChange={setLayersPanelTab}
               onLayerContextMenu={openLayerMenu}
               onMaskContextMenu={openMaskMenu}
             />
@@ -12330,6 +12586,8 @@ export default function EditorShell({
           fg={fg}
           onFg={setFg}
           onApply={(next, label) => onCommit(next, label)}
+          docs={docs}
+          onOpenDoc={onOpenDoc}
           onClose={() => setUtilPanel(null)}
           onion={onion}
           onOnion={(patch) => setOnion((s) => ({ ...s, ...patch }))}
@@ -13699,58 +13957,14 @@ export default function EditorShell({
           ))}
         </Modal>
       )}
-      {/* 编辑 > 填充：颜色 / 不透明度（1–100，0 由内核钳到 1 并告警） */}
+      {/* 编辑 > 填充：内容 / 图案 / 混合模式 / 不透明度 / 保留透明区域 */}
       {fillDialog && (
-        <Modal
-          title={zh.dialog.fillTitle}
-          onClose={() => setFillDialog(null)}
-          width={380}
-          footer={
-            <>
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                onClick={() => setFillDialog(null)}
-              >
-                {zh.dialog.cancel}
-              </button>
-              <button type="button" className="btn-primary btn-sm" onClick={submitFill}>
-                {zh.dialog.confirm}
-              </button>
-            </>
-          }
-        >
-          <p className="isz-hint">{zh.dialog.fillHint}</p>
-          <div className="field-row">
-            <div className="field">
-              <span className="field-label">{zh.dialog.fillColor}</span>
-              <span className="field-input">
-                <ColorChip
-                  hex={fillDialog.color}
-                  label={zh.dialog.fillColor}
-                  onChange={(color) => setFillDialog((v) => (v ? { ...v, color } : v))}
-                />
-              </span>
-            </div>
-            <label className="field">
-              <span className="field-label">{zh.dialog.fillOpacity}</span>
-              <span className="field-input">
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={fillDialog.opacity}
-                  onChange={(e) => {
-                    const opacity = e.target.value;
-                    setFillDialog((v) => (v ? { ...v, opacity } : v));
-                  }}
-                  onKeyDown={(e) => e.key === "Enter" && submitFill()}
-                />
-                <span className="field-unit">%</span>
-              </span>
-            </label>
-          </div>
-        </Modal>
+        <FillDialog
+          value={fillDialog}
+          onChange={setFillDialog}
+          onCancel={() => setFillDialog(null)}
+          onConfirm={submitFill}
+        />
       )}
       {/* 编辑 > 描边：宽度 / 颜色 / 位置 / 不透明度 */}
       {strokeDialog && (
@@ -14109,6 +14323,7 @@ export default function EditorShell({
       {adjustFx && (
         <AdjustDialog
           doc={doc}
+          docs={docs}
           adjustId={adjustFx}
           targetLayerId={adjustFxTarget ?? undefined}
           compSource={compRef.current}

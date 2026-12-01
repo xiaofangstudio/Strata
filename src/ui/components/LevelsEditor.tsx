@@ -13,6 +13,7 @@
  * 松手才 commit 写进撤销栈，和调整图层其它参数一个套路。
  */
 import { useEffect, useRef, useState } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   clampLevel as clamp,
   gammaFromMid,
@@ -20,7 +21,19 @@ import {
   levelsFromSample,
   type LevelPickKind,
 } from "../../core/levelsPicker";
+import {
+  autoLevelsFromHistogram,
+  LEVELS_EXTENSION,
+  loadAutoCorrection,
+  parseLevels,
+  saveAutoCorrection,
+  serializeLevels,
+  type AutoCorrectionOptions,
+} from "../../core/levelsPresets";
+import { readFileBytes, writeFileBytes } from "../../engine/image";
 import { zh } from "../../i18n";
+import ColorChip from "./ColorChip";
+import Modal from "./Modal";
 import { computeHistogram, type HistStats } from "./HistogramPanel";
 
 type DragKey = "black" | "white" | "gamma" | "outBlack" | "outWhite";
@@ -94,6 +107,85 @@ export default function LevelsEditor({
   const dragRef = useRef<{ key: DragKey; value: number } | null>(null);
   const [, force] = useState(0);
   const [picking, setPicking] = useState<LevelPickKind | null>(null);
+
+  // 色阶对话框右侧四件套：载入 / 存储 / 自动 / 选项
+  const [autoOpt, setAutoOpt] = useState<AutoCorrectionOptions>(() => loadAutoCorrection());
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (!optionsOpen) return;
+    // 子对话框先吞掉 Esc，别连带把外层的参数窗一起关了
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setOptionsOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [optionsOpen]);
+
+  const runAuto = () => {
+    const hist = binsRef.current;
+    if (!hist) {
+      setNotice(zh.dialog.lvNoHistogram);
+      return;
+    }
+    setParams(autoLevelsFromHistogram(hist, autoOpt, isChannel));
+    commit();
+    setNotice(zh.dialog.lvAutoDone);
+  };
+
+  const saveLevels = async () => {
+    try {
+      const target = await save({
+        defaultPath: `${id}.${LEVELS_EXTENSION}`,
+        filters: [{ name: zh.dialog.lvLevelsFile, extensions: [LEVELS_EXTENSION] }],
+      });
+      if (typeof target !== "string") return;
+      await writeFileBytes(target, new TextEncoder().encode(serializeLevels(id, params)));
+      setNotice(zh.dialog.lvSaved);
+    } catch (e) {
+      setNotice(`${zh.dialog.lvSaveFailed} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const loadLevels = async () => {
+    try {
+      const picked = await open({
+        filters: [{ name: zh.dialog.lvLevelsFile, extensions: [LEVELS_EXTENSION] }],
+      });
+      if (typeof picked !== "string") return;
+      const file = parseLevels(new TextDecoder().decode(await readFileBytes(picked)));
+      if (!file) {
+        setNotice(zh.dialog.lvInvalidFile);
+        return;
+      }
+      const allowed = new Set(
+        isChannel
+          ? ["rBlack", "rWhite", "rGamma", "gBlack", "gWhite", "gGamma", "bBlack", "bWhite", "bGamma"]
+          : ["inBlack", "inWhite", "gamma", "outBlack", "outWhite"],
+      );
+      const patch: Record<string, number> = {};
+      for (const [k, v] of Object.entries(file.params)) if (allowed.has(k)) patch[k] = v;
+      if (Object.keys(patch).length === 0) {
+        setNotice(zh.dialog.lvInvalidFile);
+        return;
+      }
+      setParams(patch);
+      commit();
+      setNotice(zh.dialog.lvLoaded);
+    } catch (e) {
+      setNotice(`${zh.dialog.lvLoadFailed} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const applyOptions = () => {
+    saveAutoCorrection(autoOpt);
+    setOptionsOpen(false);
+    setNotice(zh.dialog.lvOptionsDone);
+  };
 
   // 组件卸载 / 切调整类型时，别把「下一次画布点击」的申请留在编辑壳里
   useEffect(() => () => onRequestPick(null), [onRequestPick]);
@@ -362,6 +454,120 @@ export default function LevelsEditor({
             onPointerCancel={endDrag}
           />
         </>
+      )}
+
+      {/* PS 色阶对话框右侧那一列：载入 / 存储 / 自动 / 选项 */}
+      <div className="lv-actions">
+        <button type="button" className="btn-ghost btn-sm" onClick={loadLevels}>
+          {zh.dialog.lvLoad}
+        </button>
+        <button type="button" className="btn-ghost btn-sm" onClick={saveLevels}>
+          {zh.dialog.lvSave}
+        </button>
+        <button type="button" className="btn-ghost btn-sm" onClick={runAuto}>
+          {zh.dialog.lvAuto}
+        </button>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setOptionsOpen(true)}>
+          {zh.dialog.lvOptions}
+        </button>
+      </div>
+      {notice && <p className="lv-notice">{notice}</p>}
+
+      {optionsOpen && (
+        <Modal
+          title={zh.dialog.lvOptionsTitle}
+          onClose={() => setOptionsOpen(false)}
+          width={420}
+          zIndex={150}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => setOptionsOpen(false)}
+              >
+                {zh.dialog.cancel}
+              </button>
+              <button type="button" className="btn-primary btn-sm" onClick={applyOptions}>
+                {zh.dialog.confirm}
+              </button>
+            </>
+          }
+        >
+          <p className="isz-hint">{zh.dialog.lvOptionsHint}</p>
+          <label className="field-row">
+            <span className="field">
+              <span className="field-label">{zh.dialog.lvAlgorithm}</span>
+              <span className="field-input">
+                <select
+                  className="lv-select"
+                  value={autoOpt.algorithm}
+                  onChange={(e) =>
+                    setAutoOpt((v) => ({
+                      ...v,
+                      algorithm: e.target.value as AutoCorrectionOptions["algorithm"],
+                    }))
+                  }
+                >
+                  <option value="luminance">{zh.dialog.lvAlgoLuminance}</option>
+                  <option value="perChannel">{zh.dialog.lvAlgoChannels}</option>
+                </select>
+              </span>
+            </span>
+          </label>
+          <div className="field-row">
+            <label className="field">
+              <span className="field-label">{zh.dialog.lvClipShadow}</span>
+              <span className="field-input">
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.1}
+                  value={autoOpt.clipShadow}
+                  onChange={(e) =>
+                    setAutoOpt((v) => ({ ...v, clipShadow: Number(e.target.value) }))
+                  }
+                />
+                <span className="field-unit">%</span>
+              </span>
+            </label>
+            <label className="field">
+              <span className="field-label">{zh.dialog.lvClipHighlight}</span>
+              <span className="field-input">
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.1}
+                  value={autoOpt.clipHighlight}
+                  onChange={(e) =>
+                    setAutoOpt((v) => ({ ...v, clipHighlight: Number(e.target.value) }))
+                  }
+                />
+                <span className="field-unit">%</span>
+              </span>
+            </label>
+          </div>
+          <div className="lv-targets">
+            {(
+              [
+                ["targetShadow", zh.dialog.lvTargetShadow],
+                ["targetMid", zh.dialog.lvTargetMid],
+                ["targetHighlight", zh.dialog.lvTargetHighlight],
+              ] as const
+            ).map(([key, label]) => (
+              <div className="lv-target" key={key}>
+                <span className="field-label">{label}</span>
+                <ColorChip
+                  hex={autoOpt[key]}
+                  label={label}
+                  onChange={(hex) => setAutoOpt((v) => ({ ...v, [key]: hex }))}
+                />
+              </div>
+            ))}
+          </div>
+        </Modal>
       )}
     </div>
   );

@@ -78,6 +78,21 @@ describe("采样类模糊", () => {
     expect(Array.from(out.data)).toEqual(Array.from(src.data));
   });
 
+  it("后帘/前帘同步闪光：末端与起端亮度真的互换，不是换个名字", () => {
+    // 左侧一个亮点，路径朝右：后帘把拖影堆到右侧，前帘堆到左侧。
+    const src = make(32, 16, (x, y) => (x === 4 && y === 8 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
+    const normal = pathBlur(src, 24, 0, 0, 0, "none");
+    const rear = pathBlur(src, 24, 0, 0, 0, "rear");
+    const front = pathBlur(src, 24, 0, 0, 0, "front");
+    const brightness = (b: typeof src, x: number, y: number) => at(b, x, y)[0];
+    // 反查采样：亮点左侧对应路径末端（后帘），右侧对应起点（前帘）。
+    expect(brightness(rear, 0, 8)).toBeGreaterThan(brightness(front, 0, 8));
+    expect(brightness(front, 12, 8)).toBeGreaterThan(brightness(rear, 12, 8));
+    expect(Array.from(rear.data)).not.toEqual(Array.from(normal.data));
+    // 闪光不能产生 NaN / 越界 alpha
+    for (let i = 0; i < rear.data.length; i += 1) expect(Number.isFinite(rear.data[i])).toBe(true);
+  });
+
   it("旋转模糊旋转量为 0 时等于原图", () => {
     const src = stepX(8, 8);
     const out = spinBlur(src, 0, 50, 50);

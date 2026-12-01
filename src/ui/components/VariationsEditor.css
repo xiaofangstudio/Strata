@@ -1,0 +1,147 @@
+/* 「变化」命令缩略图矩阵：九宫格点击式调色，与 PS 变化对话框同构。 */
+.va-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  min-width: 660px;
+}
+
+.va-top {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+}
+
+.va-thumb-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted, #a8a8b0);
+}
+
+.va-thumb-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.va-thumb-btn:hover .va-thumb {
+  outline: 2px solid var(--accent, #6c8cff);
+}
+
+.va-thumb {
+  width: 104px;
+  height: 78px;
+  border: 1px solid var(--border, #3a3a44);
+  border-radius: 5px;
+  background: #1c1c22;
+  object-fit: cover;
+}
+
+.va-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.va-label {
+  min-width: 96px;
+  font-size: 12px;
+  color: var(--text-muted, #a8a8b0);
+}
+
+.va-targets {
+  display: flex;
+  gap: 4px;
+}
+
+.va-target {
+  padding: 4px 12px;
+  font-size: 12px;
+  border: 1px solid var(--border, #3a3a44);
+  border-radius: 5px;
+  background: var(--surface, #26262e);
+  color: var(--text, #e8e8ee);
+  cursor: pointer;
+}
+
+.va-target.on {
+  background: var(--accent, #6c8cff);
+  color: #fff;
+  border-color: var(--accent, #6c8cff);
+}
+
+.va-row input[type="range"] {
+  flex: 1;
+}
+
+.va-step {
+  min-width: 40px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-muted, #a8a8b0);
+}
+
+.va-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 104px);
+  gap: 8px;
+  justify-content: center;
+}
+
+.va-grid-sat {
+  grid-template-columns: repeat(3, 104px);
+}
+
+.va-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-muted, #a8a8b0);
+}
+
+.va-cell:hover:not(:disabled) {
+  border-color: var(--accent, #6c8cff);
+}
+
+.va-cell:disabled {
+  cursor: default;
+  border-color: var(--accent, #6c8cff);
+}
+
+.va-cell-center .va-thumb {
+  border-color: var(--accent, #6c8cff);
+}
+
+.va-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border, #3a3a44);
+}
+
+.va-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.va-spacer {
+  flex: 1;
+}
