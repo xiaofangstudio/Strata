@@ -127,6 +127,7 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
   const [blend, setBlend] = useState<BlendId>("normal");
   const [opacity, setOpacity] = useState("100");
   const [invert, setInvert] = useState(false);
+  const [preserveTransparency, setPreserveTransparency] = useState(false);
   const [fsRadius, setFsRadius] = useState("12");
   const [fsThreshold, setFsThreshold] = useState("4");
   const [varLayer, setVarLayer] = useState(doc.layers[0]?.id ?? "");
@@ -191,6 +192,7 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
             blend,
             opacity: Number(opacity) || 100,
             invert,
+            preserveTransparency,
           }),
           "应用图像",
         );
@@ -556,6 +558,14 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
           <label className="isz-check">
             <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} />
             反相
+          </label>
+          <label className="isz-check">
+            <input
+              type="checkbox"
+              checked={preserveTransparency}
+              onChange={(e) => setPreserveTransparency(e.target.checked)}
+            />
+            保留透明区域
           </label>
         </>
       )}

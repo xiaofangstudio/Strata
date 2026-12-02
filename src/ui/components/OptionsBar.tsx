@@ -45,6 +45,7 @@ import {
   type ToneRange,
 } from "../../engine/retouch";
 import type { SelectionMode } from "../../core/selection";
+import { BLEND_MODES } from "../../core/layer";
 import { clampStarInner, clampStarPoints } from "../../core/starShape";
 import {
   ADJUST_BRUSH_KINDS,
@@ -111,6 +112,13 @@ interface Props {
   onGradientStyle: (s: GradientStyle) => void;
   gradientReverse: boolean;
   onGradientReverse: (v: boolean) => void;
+  /** 渐变工具：仿色 / 混合模式 / 不透明度（PS 选项栏同款） */
+  gradientDither: boolean;
+  onGradientDither: (v: boolean) => void;
+  gradientBlend: string;
+  onGradientBlend: (v: string) => void;
+  gradientOpacity: number;
+  onGradientOpacity: (v: number) => void;
   tolerance: number;
   onTolerance: (v: number) => void;
   /** 选区组合方式（新建 / 添加 / 减去 / 交叉） */
@@ -165,6 +173,12 @@ export default function OptionsBar({
   onGradientStyle,
   gradientReverse,
   onGradientReverse,
+  gradientDither,
+  onGradientDither,
+  gradientBlend,
+  onGradientBlend,
+  gradientOpacity,
+  onGradientOpacity,
   tolerance,
   onTolerance,
   selectionMode,
@@ -210,6 +224,12 @@ export default function OptionsBar({
     onGradientStyle,
     gradientReverse,
     onGradientReverse,
+    gradientDither,
+    onGradientDither,
+    gradientBlend,
+    onGradientBlend,
+    gradientOpacity,
+    onGradientOpacity,
     tolerance,
     onTolerance,
     selectionMode,
@@ -295,6 +315,13 @@ interface Ctx {
   onGradientStyle: (s: GradientStyle) => void;
   gradientReverse: boolean;
   onGradientReverse: (v: boolean) => void;
+  /** 渐变工具：仿色 / 混合模式 / 不透明度（PS 选项栏同款） */
+  gradientDither: boolean;
+  onGradientDither: (v: boolean) => void;
+  gradientBlend: string;
+  onGradientBlend: (v: string) => void;
+  gradientOpacity: number;
+  onGradientOpacity: (v: number) => void;
   tolerance: number;
   onTolerance: (v: number) => void;
   selectionMode: SelectionMode;
@@ -1561,6 +1588,36 @@ function buildControls(tool: ToolId, c: Ctx): Built {
             onChange={c.onGradientReverse}
             hint={zh.options.gradientReverseHint}
           />
+          <Check
+            label={zh.options.gradientDither}
+            on={c.gradientDither}
+            onChange={c.onGradientDither}
+          />
+          <div className="opt-extra-row">
+            <span className="opt">
+              <span className="opt-label">{zh.options.gradientBlend}</span>
+              <select
+                className="opt-select"
+                value={c.gradientBlend}
+                onChange={(e) => c.onGradientBlend(e.target.value)}
+              >
+                {BLEND_MODES.map((b) => (
+                  <option key={b.id} value={b.id}>{b.label}</option>
+                ))}
+              </select>
+            </span>
+            <span className="opt">
+              <span className="opt-label">{zh.options.gradientOpacity}</span>
+              <input
+                className="opt-num"
+                type="number"
+                min={0}
+                max={100}
+                value={Math.round(c.gradientOpacity * 100)}
+                onChange={(e) => c.onGradientOpacity(Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100)}
+              />
+            </span>
+          </div>
           <div className="opt-extra-row">
             <SegGroup<GradientStyle>
               label={zh.options.gradientType}

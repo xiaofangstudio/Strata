@@ -109,6 +109,9 @@ export interface ProfileApplyOptions {
   /** 垂直/水平透视（keystone），按另一轴线性缩放。 */
   vertical?: number;
   horizontal?: number;
+  /** 旋转校正（度，正值顺时针）与缩放校正（百分比，100=不变）。 */
+  angle?: number;
+  scale?: number;
   /** 是否把配置文件里的晕影衰减除掉，默认 true。 */
   undoProfileVignette?: boolean;
 }
@@ -135,6 +138,11 @@ export function applyLensProfile(
   const vk = opts.vertical ?? 0;
   const hk = opts.horizontal ?? 0;
   const hasPerspective = Math.abs(vk) > 1e-6 || Math.abs(hk) > 1e-6;
+  const angle = ((opts.angle ?? 0) * Math.PI) / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const invScale = 100 / Math.max(10, opts.scale ?? 100);
+  const hasRotScale = Math.abs(angle) > 1e-9 || Math.abs(invScale - 1) > 1e-6;
   const hasCa = Math.abs(ca) > 0.01 || Math.abs(profile.caRed) > 1e-6 || Math.abs(profile.caBlue) > 1e-6;
 
   for (let y = 0; y < h; y += 1) {
@@ -142,6 +150,13 @@ export function applyLensProfile(
       let nx = (x - cx) / R;
       let ny = (y - cy) / R;
       const r = Math.hypot(nx, ny);
+      if (hasRotScale) {
+        // 逆映射：输出坐标 → 源坐标 = 旋转 -θ 后再按比例缩小采样范围
+        const rx = (nx * cosA + ny * sinA) * invScale;
+        const ry = (-nx * sinA + ny * cosA) * invScale;
+        nx = rx;
+        ny = ry;
+      }
       if (hasPerspective) {
         const px = vk !== 0 ? nx * (1 + vk * ny) : nx;
         const py = hk !== 0 ? ny * (1 + hk * px) : ny;

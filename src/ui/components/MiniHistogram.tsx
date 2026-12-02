@@ -8,7 +8,7 @@
  * 画的是亮度分布（细灰）叠一层 RGB 均值（品牌蓝），黑白场用竖线标出来。
  */
 import { useEffect, useRef } from "react";
-import { computeHistogram } from "./HistogramPanel";
+import { clippingFromStats, computeHistogram } from "./HistogramPanel";
 
 interface Props {
   source: HTMLCanvasElement | null;
@@ -19,9 +19,31 @@ interface Props {
   white?: number;
   gamma?: number;
   height?: number;
+  /** Camera Raw：直方图左上 / 右上角的阴影、高光溢出警告三角 */
+  showClipping?: boolean;
+  onToggleClipping?: () => void;
 }
 
-export default function MiniHistogram({ source, version, black, white, gamma, height = 64 }: Props) {
+function drawTriangle(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: string, left: boolean): void {
+  ctx.beginPath();
+  if (left) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x, y + size);
+  } else {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - size, y);
+    ctx.lineTo(x, y + size);
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+export default function MiniHistogram({ source, version, black, white, gamma, height = 64, showClipping, onToggleClipping }: Props) {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -122,14 +144,27 @@ export default function MiniHistogram({ source, version, black, white, gamma, he
       ctx.stroke();
     }
     ctx.setLineDash([]);
-  }, [source, version, black, white, gamma, height]);
+
+    if (showClipping) {
+      const clip = clippingFromStats(stats);
+      const size = 8;
+      if (clip.shadow > 0) drawTriangle(ctx, 1, 1, size, "rgba(64,150,255,0.95)", true);
+      if (clip.highlight > 0) drawTriangle(ctx, w - 1, 1, size, "rgba(255,72,72,0.95)", false);
+    }
+  }, [source, version, black, white, gamma, height, showClipping]);
 
   return (
     <canvas
       ref={ref}
       className="mini-hist"
-      style={{ width: "100%", height, display: "block", borderRadius: 6 }}
+      style={{ width: "100%", height, display: "block", borderRadius: 6, cursor: onToggleClipping ? "pointer" : "default" }}
       aria-label="亮度直方图"
+      onClick={(e) => {
+        if (!onToggleClipping) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        // 只有点两端警告三角所在的一小条才切换，别把整个直方图都变成开关。
+        if (e.clientX - r.left < 16 || r.right - e.clientX < 16) onToggleClipping();
+      }}
     />
   );
 }

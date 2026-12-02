@@ -240,3 +240,283 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* ---------- 预设分组 / 收藏 / 预设量（对齐 Camera Raw 预设面板截图） ---------- */
+
+.cr-preset-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cr-preset-group {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  padding: 3px 6px 6px;
+}
+
+.cr-preset-group > summary {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cr-preset-star {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 0 2px 5px;
+  cursor: pointer;
+}
+
+.cr-preset-star.is-on {
+  color: #f5b642;
+}
+
+.cr-preset-amount {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+/* ---------- 局部蒙版工作区（对齐 Camera Raw 蒙版面板截图） ---------- */
+
+.cr-mask-work {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+}
+
+.cr-mask-create-head,
+.cr-mask-local-head {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+  letter-spacing: 0.03em;
+}
+
+.cr-mask-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.cr-mask-tool {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cr-mask-tool:hover,
+.cr-mask-tool.is-active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.cr-mask-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 168px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px;
+  background: var(--surface-2);
+}
+
+.cr-mask-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 2px 4px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.cr-mask-row:hover {
+  background: var(--hover);
+}
+
+.cr-mask-row.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.cr-mask-thumb {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.cr-mask-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-mask-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  padding: 2px 5px;
+}
+
+.cr-mask-eye,
+.cr-mask-more {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 3px 5px;
+}
+
+.cr-mask-eye:hover,
+.cr-mask-more:hover {
+  color: var(--accent);
+}
+
+.cr-mask-menu {
+  position: absolute;
+  z-index: 20;
+  top: 30px;
+  right: 4px;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+
+.cr-mask-menu > button,
+.cr-mask-submenu > button {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-align: left;
+  padding: 5px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cr-mask-menu > button:hover,
+.cr-mask-submenu > button:hover {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.cr-mask-submenu {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 11px;
+  padding: 2px 0;
+}
+
+.cr-mask-submenu > button {
+  padding-left: 18px;
+}
+
+.cr-mask-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.cr-mask-op-row,
+.cr-mask-overlay-row,
+.cr-mask-part-params {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+
+.cr-mask-op-row button {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  padding: 3px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cr-mask-op-row button.is-active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.cr-mask-swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.cr-mask-swatch {
+  width: 18px;
+  height: 18px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.cr-mask-swatch.is-active {
+  border-color: var(--text);
+}
+
+.cr-mask-part-params > span:first-child {
+  min-width: 64px;
+}
+
+.cr-mask-part-params > div {
+  flex: 1 1 120px;
+}
+
+.cr-mask-local-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}

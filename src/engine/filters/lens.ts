@@ -57,7 +57,7 @@ export function lensCorrection(
   ca: number,
   vignette: number,
   midpoint: number,
-  opts: { focal?: number; k2?: number; p1?: number; p2?: number } = {},
+  opts: { focal?: number; k2?: number; p1?: number; p2?: number; angle?: number; scale?: number } = {},
 ): RgbaBuffer {
   if ((opts.focal ?? 0) > 0) {
     const profile = genericProfile(opts.focal as number);
@@ -71,6 +71,8 @@ export function lensCorrection(
       midpoint,
       vertical: (vertical / 100) * 0.5,
       horizontal: (horizontal / 100) * 0.5,
+      angle: opts.angle,
+      scale: opts.scale,
     });
   }
   const { width: w, height: h } = src;
@@ -85,11 +87,23 @@ export function lensCorrection(
   const vig = vignette / 100;
   const mid = Math.min(0.98, Math.max(0.02, midpoint / 100));
   const hasCa = Math.abs(ca) > 0.01;
+  const angle = ((opts.angle ?? 0) * Math.PI) / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const invScale = 100 / Math.max(10, opts.scale ?? 100);
+  const hasRotScale = Math.abs(angle) > 1e-9 || Math.abs(invScale - 1) > 1e-6;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       // 以画布中心为原点的归一化坐标
       let nx = (x - cx) / R;
       let ny = (y - cy) / R;
+      // 旋转 / 缩放校正：逆映射先转再缩
+      if (hasRotScale) {
+        const rx = (nx * cosA + ny * sinA) * invScale;
+        const ry = (-nx * sinA + ny * cosA) * invScale;
+        nx = rx;
+        ny = ry;
+      }
       // 透视：按另一轴线性缩放（keystone）
       if (vk !== 0) nx *= 1 + vk * ny;
       if (hk !== 0) ny *= 1 + hk * nx;

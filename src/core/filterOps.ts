@@ -10,6 +10,8 @@ import type { StrataDoc } from "./document";
 import { cloneSurface, createSurface, mustCtx } from "../engine/surface";
 import { filterDef, type FilterDef } from "../engine/filters/defs";
 import type { RgbaBuffer } from "../engine/filters/kernels";
+import { blendInto, isSoft } from "../engine/blend";
+import { blendOp, type BlendId } from "./layer";
 
 /** ImageData → RgbaBuffer（画廊等外部管线复用）。 */
 export function toBuffer(img: ImageData): RgbaBuffer {
@@ -108,10 +110,12 @@ export function pushSmartFilter(
   return { ...doc, layers, dirty: true };
 }
 
-/** 按滤镜栈重新渲染一块基准像素（导出给撤销/菜单操作用）。 */
+/** 按滤镜栈重新渲染一块基准像素（导出给撤销/菜单操作用）。
+ *  每个滤镜先画到临时画布，再按它的混合选项（blend/opacity）合成回来 ——
+ *  等价 PS 的「渐隐」；缺省 normal/100 时直写，避免无谓的中间画布。 */
 function renderSmartStack(
   base: HTMLCanvasElement,
-  stack: { id: string; params: Record<string, number>; enabled: boolean }[],
+  stack: { id: string; params: Record<string, number>; enabled: boolean; blend?: BlendId; opacity?: number }[],
   mask: HTMLCanvasElement | null,
   maskActive: boolean,
 ): HTMLCanvasElement {
@@ -123,11 +127,31 @@ function renderSmartStack(
     const img = mustCtx(out).getImageData(0, 0, out.width, out.height);
     const filtered = def.apply(toBuffer(img), item.params);
     const mc = mustCtx(out);
+    const applyTo = (buf: RgbaBuffer) => {
+      const blend = (item.blend ?? "normal") as BlendId;
+      const opacity = item.opacity ?? 1;
+      if (blend === "normal" && opacity >= 1) {
+        mc.putImageData(new ImageData(new Uint8ClampedArray(buf.data), out.width, out.height), 0, 0);
+        return;
+      }
+      // 渐隐式合成：滤镜结果画在临时画布上，再按混合模式/不透明度合回
+      const tmp = createSurface(out.width, out.height);
+      mustCtx(tmp).putImageData(new ImageData(new Uint8ClampedArray(buf.data), out.width, out.height), 0, 0);
+      if (isSoft(blend)) {
+        blendInto(mc, tmp, opacity, blend);
+      } else {
+        mc.save();
+        mc.globalAlpha = opacity;
+        mc.globalCompositeOperation = blendOp(blend);
+        mc.drawImage(tmp, 0, 0);
+        mc.restore();
+      }
+    };
     if (mask && maskActive && mask.width === out.width && mask.height === out.height) {
       const m = mustCtx(mask).getImageData(0, 0, mask.width, mask.height);
-      mc.putImageData(new ImageData(new Uint8ClampedArray(blendWithSelection(toBuffer(img), filtered, m).data), out.width, out.height), 0, 0);
+      applyTo(blendWithSelection(toBuffer(img), filtered, m));
     } else {
-      mc.putImageData(new ImageData(new Uint8ClampedArray(filtered.data), out.width, out.height), 0, 0);
+      applyTo(filtered);
     }
   }
   return out;
@@ -183,4 +207,60 @@ export function toggleFilterMask(doc: StrataDoc): StrataDoc {
     l.id === cur.id ? { ...l, smartFilterMaskActive: on, surface: rendered } : l,
   );
   return { ...doc, layers, dirty: true };
+}
+
+/* ------------------------------------------------- 滤镜的混合选项 / 重排 / 复制 */
+
+const rerenderLayer = (doc: StrataDoc, id: string, patch: Partial<StrataLayer>): StrataDoc => {
+  const cur = doc.layers.find((l) => l.id === id);
+  if (!cur) return doc;
+  const base = cur.smartBase ?? cloneSurface(cur.surface);
+  const rendered = renderSmartStack(base, cur.smartFilters ?? [], cur.smartFilterMask ?? null, cur.smartFilterMaskActive !== false);
+  const layers = doc.layers.map((l) => (l.id === id ? { ...l, ...patch, smartBase: base, surface: rendered } : l));
+  return { ...doc, layers, dirty: true };
+};
+
+/** 编辑单个智能滤镜的混合选项（双击「编辑混合选项」图标）：模式 / 不透明度 / 开关。 */
+export function setSmartFilterOptions(
+  doc: StrataDoc,
+  index: number,
+  opts: { blend?: BlendId; opacity?: number; enabled?: boolean },
+): StrataDoc {
+  const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+  const stack = cur?.smartFilters;
+  if (!cur || !stack || index < 0 || index >= stack.length) return doc;
+  const next = stack.map((f, i) => (i === index ? { ...f, ...opts } : f));
+  return rerenderLayer(doc, cur.id, { smartFilters: next });
+}
+
+/** 重排智能滤镜（PS 按从下到上的顺序施加：数组尾部最先作用在 base 上，
+ *  面板里把滤镜往下拖 = 数组往前挪）。from/to 都是栈内下标。 */
+export function reorderSmartFilter(doc: StrataDoc, from: number, to: number): StrataDoc {
+  const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+  const stack = cur?.smartFilters;
+  if (!cur || !stack || from === to) return doc;
+  if (from < 0 || from >= stack.length || to < 0 || to >= stack.length) return doc;
+  const next = stack.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return rerenderLayer(doc, cur.id, { smartFilters: next });
+}
+
+/** 复制单个智能滤镜（Alt 拖的菜单等价物），副本插在原滤镜后面。 */
+export function duplicateSmartFilter(doc: StrataDoc, index: number): StrataDoc {
+  const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+  const stack = cur?.smartFilters;
+  if (!cur || !stack || index < 0 || index >= stack.length) return doc;
+  const next = stack.slice();
+  next.splice(index + 1, 0, { ...next[index] });
+  return rerenderLayer(doc, cur.id, { smartFilters: next });
+}
+
+/** 删除单个智能滤镜（拖到删除图标的菜单等价物）。 */
+export function deleteSmartFilter(doc: StrataDoc, index: number): StrataDoc {
+  const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+  const stack = cur?.smartFilters;
+  if (!cur || !stack || index < 0 || index >= stack.length) return doc;
+  const next = stack.filter((_, i) => i !== index);
+  return rerenderLayer(doc, cur.id, { smartFilters: next });
 }

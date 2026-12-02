@@ -208,7 +208,7 @@ import { applyStackModeToDoc, autoAlignLayers, autoBlendLayers } from "../core/s
 import { applyStackMode, type StackMode } from "../core/stackModes";
 import { contentBounds, rectifyQuadSurface } from "../engine/warp";
 import { alignLayers, distributeLayers, type AlignEdge, type DistributeEdge } from "../core/arrange";
-import { clearSmartFilters, deleteFilterMask, toggleFilterMask, toggleSmartFilters } from "../core/filterOps";
+import { clearSmartFilters, deleteFilterMask, deleteSmartFilter, duplicateSmartFilter, setSmartFilterOptions, toggleFilterMask, toggleSmartFilters } from "../core/filterOps";
 import { newSmartInstanceId, updateSmartSource } from "../core/smartObjects";
 import { isBlurGallery, type BlurPin } from "../core/blurPins";
 import { isArtboard, newArtboard, sliceFromLayer } from "../core/artboard";
@@ -305,6 +305,7 @@ import {
   styleDef,
   type AdjustId,
   type AdjustState,
+  type BlendId,
   type StrataLayer,
   type StyleId,
   createLayer,
@@ -464,6 +465,7 @@ import DraggableModal from "./components/DraggableModal";
 import NumericField from "./components/NumericField";
 import ColorChip from "./components/ColorChip";
 import FillDialog, { type FillDialogValue } from "./components/FillDialog";
+import SmartSourceDialog from "./components/SmartSourceDialog";
 import { Check } from "./components/controls";
 import ColorPanel from "./components/ColorPanel";
 import LiquifyDialog from "./components/LiquifyDialog";
@@ -719,6 +721,11 @@ export default function EditorShell({
   const [gradientStyle, setGradientStyle] = useState<GradientStyle>("linear");
   /** 渐变反向：把起点色与终点色对调（不动全局前景 / 背景色） */
   const [gradientReverse, setGradientReverse] = useState(false);
+  /** 渐变仿色：Bayer 有序抖动打散色带（PS 选项栏同款复选框） */
+  const [gradientDither, setGradientDither] = useState(false);
+  /** 渐变混合模式与不透明度：把渐变按模式合到原图而不是无脑覆盖 */
+  const [gradientBlend, setGradientBlend] = useState("normal");
+  const [gradientOpacity, setGradientOpacity] = useState(1);
   // 画笔参数沿用上次的取值（记在偏好设置里），颜色永远跟随前景色。
   //
   // 拖动选项栏滑杆时每一帧都 setBrush 会让整棵编辑壳（菜单树、图层面板、
@@ -935,6 +942,8 @@ export default function EditorShell({
   } | null>(null);
   /** 重命名图层对话框：id 锁定目标图层，name 保存输入中间态 */
   const [renameDialog, setRenameDialog] = useState<{ id: string; name: string } | null>(null);
+  /** 智能对象「编辑源内容」窗口：锁实例 id，保存时广播到全部同 id 实例 */
+  const [smartSourceEdit, setSmartSourceEdit] = useState<{ instanceId: string } | null>(null);
   /** 新建参考线版面：按行列自动铺线，字段用字符串保存输入中间态 */
   const [layoutDialog, setLayoutDialog] = useState<{
     cols: string;
@@ -2188,11 +2197,15 @@ export default function EditorShell({
     if (!g || !act) return;
     const [a, b] = gradientReverse ? [bg, fg] : [fg, bg];
     const next = cloneSurface(act.surface);
-    gradientFill(next, g.from, g.to, a, b, gradientStyle, doc.selection);
+    gradientFill(next, g.from, g.to, a, b, gradientStyle, doc.selection, {
+      dither: gradientDither,
+      blend: gradientBlend as BlendId,
+      opacity: gradientOpacity,
+    });
     previewDocRef.current = replaceLayerSurface(doc, act.id, next);
     markInteracting();
     scheduleRender();
-  }, [doc, fg, bg, gradientReverse, gradientStyle, markInteracting, scheduleRender]);
+  }, [doc, fg, bg, gradientReverse, gradientStyle, gradientDither, gradientBlend, gradientOpacity, markInteracting, scheduleRender]);
 
   const scheduleGradientPreview = useCallback(() => {
     if (gradPreviewRafRef.current) return;
@@ -4458,7 +4471,11 @@ export default function EditorShell({
       const [a, b] = gradientReverse ? [bg, fg] : [fg, bg];
       // 换 surface 引用，让显示合成的按引用缩小缓存必然失效。
       const next = cloneSurface(act.surface);
-      gradientFill(next, g.from, g.to, a, b, gradientStyle, doc.selection);
+      gradientFill(next, g.from, g.to, a, b, gradientStyle, doc.selection, {
+      dither: gradientDither,
+      blend: gradientBlend as BlendId,
+      opacity: gradientOpacity,
+    });
       resetGesture();
       onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, zh.tools.gradient);
       return;
@@ -4474,7 +4491,7 @@ export default function EditorShell({
       }
       render();
     }
-  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask]);
+  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, gradientDither, gradientBlend, gradientOpacity, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask]);
 
   /* ------------------------------------------------------------ 标尺拖参考线 */
 
@@ -7829,16 +7846,23 @@ export default function EditorShell({
               void openUrl(`file:///${dir.replace(/\\/g, "/")}`);
             },
           };
-        case "layer.smartObjects.editContents":
+        case "layer.smartObjects.editContents": {
           return {
             run: () => {
               const l = smartLayer();
               if (!l?.smart) return;
-              // 没有独立窗口模型：把内容摊成一层可编辑副本，改完可用「替换内容」回写
-              onCommit(placeRaster(doc, `${l.name} 内容副本`, l.surface), "编辑智能对象内容");
-              setToast("已把内容摊成可编辑图层；改完用「替换内容」写回智能对象");
+              // 真源编辑窗口：改完保存后 updateSmartSource 广播到全部同 id 实例
+              const instId = l.smartInstanceId ?? newSmartInstanceId();
+              if (!l.smartInstanceId) {
+                onCommit(
+                  updateLayer(doc, l.id, { smartInstanceId: instId }),
+                  "转为智能对象实例",
+                );
+              }
+              setSmartSourceEdit({ instanceId: instId });
             },
           };
+        }
         case "layer.smartObjects.warp":
           return {
             run: () => {
@@ -11531,6 +11555,12 @@ export default function EditorShell({
             gradientStyle={gradientStyle}
             onGradientStyle={setGradientStyle}
             gradientReverse={gradientReverse}
+            gradientDither={gradientDither}
+            onGradientDither={setGradientDither}
+            gradientBlend={gradientBlend}
+            onGradientBlend={setGradientBlend}
+            gradientOpacity={gradientOpacity}
+            onGradientOpacity={setGradientOpacity}
             onGradientReverse={setGradientReverse}
             tolerance={tolerance}
             onTolerance={setTolerance}
@@ -11977,7 +12007,14 @@ export default function EditorShell({
               onZoom={zoom}
             />
           }
-          histogram={<HistogramPanel source={compRef.current} />}
+          histogram={
+            <HistogramPanel
+              source={compRef.current}
+              layerSource={
+                activeLayer(doc)?.kind === "pixel" ? activeLayer(doc)!.surface : null
+              }
+            />
+          }
           scopes={<ScopesPanel source={compRef.current} />}
           grade={
             gradeLayer ? (
@@ -12058,8 +12095,49 @@ export default function EditorShell({
               onSelectLayer={(id) => {
                 if (doc.activeLayerId !== id) onPreview(selectLayer(doc, id));
               }}
-              // 双击图层行 → 图层样式（PS 的习惯：双击进入混合选项）
-              onOpenLayerStyle={() => setStyleDialog("blend")}
+              // 双击图层行 → 智能对象开「编辑源内容」，其余图层开样式（PS 的习惯）
+              onOpenLayerStyle={(layerId) => {
+                const l = doc.layers.find((x) => x.id === layerId);
+                if (l?.smart) {
+                  const instId = l.smartInstanceId ?? newSmartInstanceId();
+                  if (!l.smartInstanceId) {
+                    onPreview(updateLayer(doc, l.id, { smartInstanceId: instId }));
+                  }
+                  setSmartSourceEdit({ instanceId: instId });
+                } else {
+                  setStyleDialog("blend");
+                }
+              }}
+              // 智能滤镜行：眼睛/复制/删除/混合选项，全部真渲染滤镜栈
+              onSmartFilterOp={(op, index, opts) => {
+                const labels: Record<string, string> = {
+                  toggle: "切换智能滤镜",
+                  dup: "复制智能滤镜",
+                  del: "删除智能滤镜",
+                  blend: "智能滤镜混合选项",
+                };
+                const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+                const curFilter = cur?.smartFilters?.[index];
+                const run = () => {
+                  switch (op) {
+                    case "toggle":
+                      return setSmartFilterOptions(doc, index, { enabled: !(curFilter?.enabled ?? false) });
+                    case "dup":
+                      return duplicateSmartFilter(doc, index);
+                    case "del":
+                      return deleteSmartFilter(doc, index);
+                    case "blend":
+                      return setSmartFilterOptions(doc, index, {
+                        blend: opts?.blend ?? curFilter?.blend ?? "normal",
+                        opacity: opts?.opacity ?? curFilter?.opacity ?? 1,
+                      });
+                    default:
+                      return doc;
+                  }
+                };
+                const next = run();
+                if (next !== doc) onCommit(next, labels[op]);
+              }}
               maskEdit={maskEdit}
               onMaskEdit={setMaskEdit}
               channelVis={channelVis}
@@ -13966,6 +14044,26 @@ export default function EditorShell({
           onConfirm={submitFill}
         />
       )}
+      {/* 智能对象 > 编辑源内容：真像素编辑，保存时广播到全部同 id 实例 */}
+      {smartSourceEdit && (() => {
+        const l = doc.layers.find(
+          (x) => x.smart && (x.smartInstanceId ?? x.id) === smartSourceEdit.instanceId,
+        );
+        if (!l?.smart) return null;
+        return (
+          <SmartSourceDialog
+            doc={doc}
+            instanceId={smartSourceEdit.instanceId}
+            layerName={l.name}
+            source={l.surface}
+            onApply={(next) => {
+              onCommit(next, "同步智能对象源");
+              setSmartSourceEdit(null);
+            }}
+            onClose={() => setSmartSourceEdit(null)}
+          />
+        );
+      })()}
       {/* 编辑 > 描边：宽度 / 颜色 / 位置 / 不透明度 */}
       {strokeDialog && (
         <Modal

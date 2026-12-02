@@ -111,4 +111,43 @@ describe("批处理", () => {
     const result = runBatch({ action: sample(), docs: docs(), skipErrors: true });
     expect(result.failed).toBe(0);
   });
+
+  it("{serial}/{letter} 用起始序列号，26 之后进 AA", () => {
+    const r = runBatch({
+      action: sample(),
+      docs: docs(),
+      naming: "img-{serial}-{letter}",
+      startSerial: 26,
+    });
+    expect(r.names[0]).toBe("img-26-Z");
+    expect(r.names[1]).toBe("img-27-AA");
+  });
+
+  it("portableNames 去掉 Windows/macOS/UNIX 非法字符", () => {
+    const r = runBatch({
+      action: sample(),
+      docs: docs(),
+      naming: "{name}/bad:name",
+      portableNames: true,
+    });
+    expect(r.names[0]).not.toMatch(/[\\/:*?"<>|]/);
+  });
+
+  it("错误回调记录失败序号，并保持其余文档继续处理", () => {
+    // 用一个 steps 读取就抛错的动作，模拟动作里有坏步骤导致回放失败
+    const badAction = {
+      ...sample(),
+      get steps() { throw new Error("bad step"); },
+    } as unknown as ReturnType<typeof sample>;
+    const errors: number[] = [];
+    const r = runBatch({
+      action: badAction,
+      docs: docs(),
+      skipErrors: true,
+      onError: (i) => errors.push(i),
+    });
+    expect(errors).toEqual([0, 1]);
+    expect(r.failed).toBe(2);
+    expect(r.docs).toHaveLength(2);
+  });
 });

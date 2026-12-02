@@ -19,6 +19,7 @@ import {
   addGradientFillLayer,
   addLayerStyle,
   addPatternFillLayer,
+  applyLayerComp,
 } from "../../core/layerOps";
 import { measureDocument } from "../../core/imageOps";
 import { patternList } from "../../core/patterns";
@@ -410,13 +411,11 @@ export default function UtilityPanel({
         const comps = doc.layerComps ?? [];
         return (
           <>
-            <p className="isz-hint">
-              图层复合保存的是**可见性快照**：切过去就把所有图层的显示状态恢复成当时的样子。
-            </p>
+            <p className="isz-hint">{zh.panel.compHint}</p>
             <div className="isz-row">
               <input
                 type="text"
-                placeholder="复合名称"
+                placeholder={zh.panel.compNamePlaceholder}
                 value={compName}
                 onChange={(e) => setCompName(e.target.value)}
               />
@@ -424,20 +423,27 @@ export default function UtilityPanel({
                 type="button"
                 className="btn-ghost btn-sm"
                 onClick={() => {
-                  const name = compName.trim() || `复合 ${comps.length + 1}`;
+                  const name = compName.trim() || `${zh.panel.compDefaultName} ${comps.length + 1}`;
                   const visible: Record<string, boolean> = {};
-                  for (const l of doc.layers) visible[l.id] = l.visible;
+                  const appearance: NonNullable<StrataDoc["layerComps"]>[number]["appearance"] = {};
+                  for (const l of doc.layers) {
+                    visible[l.id] = l.visible;
+                    appearance[l.id] = { blend: l.blend, opacity: l.opacity, styles: l.styles };
+                  }
                   onApply(
                     {
                       ...doc,
-                      layerComps: [...comps.filter((c) => c.name !== name), { name, visible }],
+                      layerComps: [
+                        ...comps.filter((c) => c.name !== name),
+                        { name, visible, order: doc.layers.map((l) => l.id), appearance },
+                      ],
                     },
-                    "保存图层复合",
+                    zh.panel.compSave,
                   );
                   setCompName("");
                 }}
               >
-                保存当前可见性
+                {zh.panel.compSave}
               </button>
             </div>
             {comps.map((c) => (
@@ -448,18 +454,12 @@ export default function UtilityPanel({
                   className="btn-ghost btn-sm"
                   onClick={() =>
                     onApply(
-                      {
-                        ...doc,
-                        layers: doc.layers.map((l) =>
-                          c.visible[l.id] === undefined ? l : { ...l, visible: c.visible[l.id] },
-                        ),
-                        dirty: true,
-                      },
-                      `应用图层复合：${c.name}`,
+                      applyLayerComp(doc, c),
+                      `${zh.panel.compApply}：${c.name}`,
                     )
                   }
                 >
-                  应用
+                  {zh.panel.compApply}
                 </button>
                 <button
                   type="button"
@@ -467,11 +467,11 @@ export default function UtilityPanel({
                   onClick={() =>
                     onApply(
                       { ...doc, layerComps: comps.filter((x) => x.name !== c.name) },
-                      "删除图层复合",
+                      zh.panel.compDelete,
                     )
                   }
                 >
-                  删除
+                  {zh.panel.compDelete}
                 </button>
               </div>
             ))}

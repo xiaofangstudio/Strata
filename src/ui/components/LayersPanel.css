@@ -1636,3 +1636,15 @@
   width: 58px; padding: 3px 5px; border: 1px solid var(--border, #3a3a44);
   border-radius: 4px; background: var(--surface, #26262e); color: var(--text, #e8e8ee); font-size: 11px;
 }
+
+/* 智能滤镜子列表：PS 的智能对象图层下方那排滤镜行（眼睛 / 名称 / 混合选项 / 复制 / 删除） */
+.ly-sf-list { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 2px 30px; }
+.ly-sf-row { display: flex; align-items: center; gap: 4px; min-height: 20px; font-size: 11px; }
+.ly-sf-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted, #a8a8b0); cursor: default; }
+.ly-sf-btn {
+  padding: 0 4px; border: none; background: transparent; color: var(--text-muted, #a8a8b0);
+  font-size: 11px; cursor: pointer; border-radius: 3px; line-height: 18px;
+}
+.ly-sf-btn:hover { background: var(--surface-3, #33333d); color: var(--text, #e8e8ee); }
+.ly-sf-blend { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 0; }
+.ly-sf-opacity { width: 56px; padding: 2px 4px; border: 1px solid var(--border, #3a3a44); border-radius: 4px; background: var(--surface, #26262e); color: var(--text, #e8e8ee); font-size: 11px; }

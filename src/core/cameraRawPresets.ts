@@ -20,9 +20,16 @@ export interface RawPreset {
   builtin?: boolean;
   /** 内置预设的显示名走 i18n（key 挂在 zh.dialog 下）；用户预设直接用 name。 */
   nameKey?: string;
+  /** Camera Raw 预设面板的分组标题（人像 / 风景 / 城市建筑 / 美食 / 复古 / 电影）。 */
+  category?: string;
+  /** 收藏星标。内置预设的收藏单独落盘，不污染内置表。 */
+  favorite?: boolean;
+  /** 预设量：0–100，套用时按这个比例混合当前参数与目标参数。 */
+  amount?: number;
 }
 
 const KEY = "strata.cameraraw.presets";
+const FAV_KEY = "strata.cameraraw.favorites";
 
 /** 把任意输入规整成一份合法的 cameraraw 参数表（白名单 + 定义域夹取）。 */
 export function sanitizeParams(input: unknown): Record<string, number> {
@@ -40,29 +47,33 @@ export function sanitizeParams(input: unknown): Record<string, number> {
 
 /** 内置预设（对应 PS 的常规胶片风格基线），全部走 sanitize 保证合法。 */
 export const BUILTIN_PRESETS: RawPreset[] = [
-  { name: "原图", nameKey: "crPresetOriginal", params: sanitizeParams({}), builtin: true },
+  { name: "原图", nameKey: "crPresetOriginal", params: sanitizeParams({}), builtin: true, category: "基本" },
   {
     name: "通透日光",
     nameKey: "crPresetDaylight",
     builtin: true,
+    category: "风景",
     params: sanitizeParams({ temperature: 12, contrast: 18, highlights: -24, shadows: 20, vibrance: 18, clarity: 10 }),
   },
   {
     name: "暖调人像",
     nameKey: "crPresetPortrait",
     builtin: true,
+    category: "人像",
     params: sanitizeParams({ temperature: 20, tint: 6, contrast: -8, highlights: -12, shadows: 14, vibrance: 10, texture: -6 }),
   },
   {
     name: "冷调街拍",
     nameKey: "crPresetStreet",
     builtin: true,
+    category: "城市建筑",
     params: sanitizeParams({ temperature: -22, contrast: 24, blacks: -18, dehaze: 16, saturation: -8 }),
   },
   {
     name: "胶片柔和生活",
     nameKey: "crPresetFilm",
     builtin: true,
+    category: "复古",
     params: sanitizeParams({ contrast: -12, highlights: -16, shadows: 18, curve: 1, vignette: -12, texture: -8 }),
   },
 ];
@@ -84,6 +95,12 @@ export function loadUserPresets(storage?: Pick<Storage, "getItem">): RawPreset[]
       out.push({
         name: p.name.trim().slice(0, 40),
         params: sanitizeParams(p.params),
+        category: typeof p.category === "string" && p.category.trim()
+          ? p.category.trim().slice(0, 24)
+          : "我的预设",
+        amount: typeof p.amount === "number" && Number.isFinite(p.amount)
+          ? Math.max(0, Math.min(100, p.amount))
+          : 100,
       });
     }
     return out;
@@ -103,7 +120,14 @@ export function saveUserPreset(
     if (!s) return false;
     const name = preset.name.trim().slice(0, 40);
     if (!name) return false;
-    const clean: RawPreset = { name, params: sanitizeParams(preset.params) };
+    const clean: RawPreset = {
+      name,
+      params: sanitizeParams(preset.params),
+      category: preset.category?.trim().slice(0, 24) || "我的预设",
+      amount: typeof preset.amount === "number" && Number.isFinite(preset.amount)
+        ? Math.max(0, Math.min(100, preset.amount))
+        : 100,
+    };
     const list = existing.filter((p) => p.name !== name).concat(clean);
     s.setItem(KEY, JSON.stringify(list));
     return true;
@@ -131,4 +155,48 @@ export function deleteUserPreset(
 /** 把一份参数包成 cameraraw 调整状态（供 Camera Raw 大窗套用预设）。 */
 export function presetToAdjust(params: Record<string, number>): AdjustState {
   return { id: "cameraraw", params: sanitizeParams(params) };
+}
+
+/**
+ * 预设量：把当前参数按 amount 比例推向预设参数。
+ * amount=100 等于原样套用，amount=0 完全不变；两端都先过白名单，脏数据不会漏进去。
+ */
+export function blendParams(
+  from: Record<string, number>,
+  to: Record<string, number>,
+  amount: number,
+): Record<string, number> {
+  const a = Math.max(0, Math.min(1, (Number.isFinite(amount) ? amount : 100) / 100));
+  const src = sanitizeParams(from);
+  const dst = sanitizeParams(to);
+  const out: Record<string, number> = {};
+  for (const p of DEF.params) {
+    out[p.id] = src[p.id] + (dst[p.id] - src[p.id]) * a;
+  }
+  return out;
+}
+
+/** 读收藏名单。收藏与预设本体分开存，内置预设也能收藏而不被写脏。 */
+export function loadFavoriteNames(storage?: Pick<Storage, "getItem">): string[] {
+  try {
+    const s = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
+    if (!s) return [];
+    const parsed: unknown = JSON.parse(s.getItem(FAV_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((n): n is string => typeof n === "string");
+  } catch {
+    return [];
+  }
+}
+
+/** 写收藏名单，返回是否成功（隐私模式 localStorage 可能抛）。 */
+export function saveFavoriteNames(names: readonly string[], storage?: Pick<Storage, "getItem" | "setItem">): boolean {
+  try {
+    const s = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
+    if (!s) return false;
+    s.setItem(FAV_KEY, JSON.stringify(names.slice()));
+    return true;
+  } catch {
+    return false;
+  }
 }

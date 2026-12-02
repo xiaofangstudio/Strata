@@ -353,6 +353,32 @@ export function installDomStub(): DomStub {
 
   (globalThis as Record<string, unknown>).document = doc;
 
+  // Node 环境没有 ImageData；智能滤镜栈等像素管线要 `new ImageData(...)`。
+  // 提供与真实构造器同形的替身（两种构造形态都支持），putImageData 里只读
+  // data/width/height，因此与真实实例完全兼容。
+  const prevImageData = (globalThis as Record<string, unknown>).ImageData;
+  if (prevImageData === undefined) {
+    class StubImageData {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(a: number | Uint8ClampedArray, b?: number, c?: number) {
+        if (a instanceof Uint8ClampedArray) {
+          const w = b ?? 1;
+          const h = c ?? Math.max(1, a.length / 4 / Math.max(1, w));
+          this.data = a;
+          this.width = w;
+          this.height = h;
+        } else {
+          this.width = a;
+          this.height = b ?? 1;
+          this.data = new Uint8ClampedArray(this.width * this.height * 4);
+        }
+      }
+    }
+    (globalThis as Record<string, unknown>).ImageData = StubImageData;
+  }
+
   return {
     created,
     body,
@@ -362,6 +388,7 @@ export function installDomStub(): DomStub {
     },
     restore(): void {
       (globalThis as Record<string, unknown>).document = previous;
+      if (prevImageData === undefined) delete (globalThis as Record<string, unknown>).ImageData;
     },
   };
 }

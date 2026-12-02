@@ -44,8 +44,25 @@ export interface StrataDoc {
   workPath?: HTMLCanvasElement;
   /** 文档备注（窗口 > 面板 > 注释） */
   note?: string;
-  /** 图层复合：一层可见性快照（窗口 > 面板 > 图层复合） */
-  layerComps?: { name: string; visible: Record<string, boolean> }[];
+  /**
+   * 图层复合（窗口 > 面板 > 图层复合）。PS 同款的三类快照：
+   * visible 可见性；order 位置（图层 id 的数组顺序）；appearance 外观
+   * （混合模式 / 不透明度 / 图层样式）。应用复合时只还原各条里记录过的部分，
+   * 旧工程只有 visible 也照常工作。
+   */
+  layerComps?: {
+    name: string;
+    visible: Record<string, boolean>;
+    order?: string[];
+    appearance?: Record<
+      string,
+      {
+        blend?: StrataLayer["blend"];
+        opacity?: StrataLayer["opacity"];
+        styles?: StrataLayer["styles"];
+      }
+    >;
+  }[];
   /** 切片（Layer > New Layer Based Slice；导出时按切片裁切） */
   slices?: { name: string; x: number; y: number; w: number; h: number }[];
   /** 相对磁盘是否有未保存改动 */

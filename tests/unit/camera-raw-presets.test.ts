@@ -5,10 +5,13 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_PRESETS,
+  blendParams,
   deleteUserPreset,
+  loadFavoriteNames,
   loadUserPresets,
   presetToAdjust,
   sanitizeParams,
+  saveFavoriteNames,
   saveUserPreset,
 } from "../../src/core/cameraRawPresets";
 import { newAdjustState } from "../../src/core/layer";
@@ -131,5 +134,55 @@ describe("presetToAdjust", () => {
     expect(st.id).toBe("cameraraw");
     expect(st.params.exposure).toBe(0.8);
     expect("garbage" in st.params).toBe(false);
+  });
+});
+
+describe("预设分组 / 收藏 / 预设量", () => {
+  it("内置预设带截图里的分类，且仍全部合法", () => {
+    const cats = new Set(BUILTIN_PRESETS.map((p) => p.category));
+    expect(cats.has("人像")).toBe(true);
+    expect(cats.has("风景")).toBe(true);
+    expect(cats.has("城市建筑")).toBe(true);
+    for (const p of BUILTIN_PRESETS) expect(p.params).toEqual(sanitizeParams(p.params));
+  });
+
+  it("预设量 0 保持原参数，100 等于完整套用，50 是中点", () => {
+    const from = { exposure: 0, contrast: 0 };
+    const to = { exposure: 2, contrast: 40 };
+    expect(blendParams(from, to, 0).exposure).toBe(0);
+    expect(blendParams(from, to, 100).contrast).toBe(40);
+    expect(blendParams(from, to, 50).exposure).toBe(1);
+    expect(blendParams(from, to, 50).contrast).toBe(20);
+  });
+
+  it("预设量脏输入不产生 NaN", () => {
+    const out = blendParams({}, { exposure: 2 }, NaN);
+    expect(Number.isFinite(out.exposure)).toBe(true);
+    expect(out.exposure).toBe(2);
+  });
+
+  it("用户预设保存分组和预设量后可以读回", () => {
+    const s = memStorage();
+    saveUserPreset({
+      name: "我的胶片",
+      params: { contrast: 20 },
+      category: "美食",
+      amount: 60,
+    }, [], s);
+    const p = loadUserPresets(s)[0];
+    expect(p.category).toBe("美食");
+    expect(p.amount).toBe(60);
+  });
+
+  it("收藏名单独立落盘，内置预设也能收藏", () => {
+    const s = memStorage();
+    expect(saveFavoriteNames(["暖调人像", "我的胶片"], s)).toBe(true);
+    expect(loadFavoriteNames(s)).toEqual(["暖调人像", "我的胶片"]);
+  });
+
+  it("收藏名单遇脏 JSON 返回空表", () => {
+    const s = memStorage();
+    s.setItem("strata.cameraraw.favorites", "{oops");
+    expect(loadFavoriteNames(s)).toEqual([]);
   });
 });

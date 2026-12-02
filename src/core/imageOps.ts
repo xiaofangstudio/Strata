@@ -213,6 +213,8 @@ export interface ApplyImageOptions {
   opacity?: number;
   /** 反相 */
   invert?: boolean;
+  /** 保留透明区域：混合只落到目标图层已有像素上，透明处保持原样 */
+  preserveTransparency?: boolean;
 }
 
 /**
@@ -271,6 +273,20 @@ export function applyImage(doc: StrataDoc, opts: ApplyImageOptions = {}): Strata
   const ctx = mustCtx(next);
   ctx.drawImage(cur.surface, 0, 0);
   blendInto(ctx, srcSurface, (opts.opacity ?? 100) / 100, opts.blend ?? "normal");
+  if (opts.preserveTransparency) {
+    // PS 的「保留透明区域」：混合只写进目标图层原有 alpha>0 的地方
+    const orig = readPixels(cur.surface);
+    const blended = readPixels(next);
+    for (let i = 3; i < orig.data.length; i += 4) {
+      if (orig.data[i] === 0) {
+        blended.data[i - 3] = orig.data[i - 3];
+        blended.data[i - 2] = orig.data[i - 2];
+        blended.data[i - 1] = orig.data[i - 1];
+        blended.data[i] = 0;
+      }
+    }
+    mustCtx(next).putImageData(blended, 0, 0);
+  }
   const layers = doc.layers.slice();
   layers[curIdx] = { ...cur, surface: next };
   return { ...doc, layers, dirty: true };

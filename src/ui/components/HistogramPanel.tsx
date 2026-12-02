@@ -15,6 +15,8 @@ type Channel = "colors" | "luminosity" | "r" | "g" | "b";
 interface Props {
   /** 最近一次合成的整档画布（compRef 的内容），由外壳负责更新 */
   source: HTMLCanvasElement | null;
+  /** 活动图层的像素（PS 的「选中的图层」来源）；不给就只有「整个图像」 */
+  layerSource?: HTMLCanvasElement | null;
   /** 帧号：省略时订阅外壳的全局面板帧号 */
   version?: number;
 }
@@ -30,6 +32,8 @@ export interface HistStats {
   lum: Uint32Array;
   max: number;
   mean: number;
+  /** 亮度标准差（PS 统计表里的「标准差」） */
+  std: number;
   median: number;
   pixels: number;
 }
@@ -67,6 +71,7 @@ export function computeHistogram(src: HTMLCanvasElement): HistStats | null {
   const b = new Uint32Array(BINS);
   const lum = new Uint32Array(BINS);
   let sum = 0;
+  let sumSq = 0;
   let count = 0;
   for (let y = 0; y < sh; y += step) {
     for (let x = 0; x < sw; x += step) {
@@ -87,6 +92,7 @@ export function computeHistogram(src: HTMLCanvasElement): HistStats | null {
       const lv = Math.round(0.299 * rr + 0.587 * gg + 0.114 * bb);
       lum[lv] += 1;
       sum += lv;
+      sumSq += lv * lv;
       count += 1;
     }
   }
@@ -107,14 +113,29 @@ export function computeHistogram(src: HTMLCanvasElement): HistStats | null {
       break;
     }
   }
-  return { r, g, b, lum, max, mean: count ? sum / count : 0, median, pixels: count };
+  const mean = count ? sum / count : 0;
+  const variance = count ? Math.max(0, sumSq / count - mean * mean) : 0;
+  return { r, g, b, lum, max, mean, std: Math.sqrt(variance), median, pixels: count };
 }
 
-export default function HistogramPanel({ source, version }: Props) {
+/**
+ * Camera Raw 直方图两端的溢出警告：左端阴影剪贴（蓝）、右端高光剪贴（红）。
+ * 只做纯统计，画三角在 MiniHistogram 里；这样阈值语义可以单测。
+ */
+export function clippingFromStats(stats: HistStats | null): { shadow: number; highlight: number } {
+  if (!stats) return { shadow: 0, highlight: 0 };
+  const shadow = Math.max(stats.r[0], stats.g[0], stats.b[0]);
+  const highlight = Math.max(stats.r[255], stats.g[255], stats.b[255]);
+  return { shadow, highlight };
+}
+
+export default function HistogramPanel({ source, layerSource, version }: Props) {
   const [channel, setChannel] = useState<Channel>("colors");
+  const [src, setSrc] = useState<"whole" | "layer">("whole");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameVersion = useFrameVersion(version);
-  const stats = useMemo(() => (source ? computeHistogram(source) : null), [source, frameVersion]);
+  const active = src === "layer" && layerSource ? layerSource : source;
+  const stats = useMemo(() => (active ? computeHistogram(active) : null), [active, frameVersion]);
 
   useEffect(() => {
     const c = canvasRef.current;
@@ -184,6 +205,15 @@ export default function HistogramPanel({ source, version }: Props) {
         <span>{zh.panel.histogram}</span>
         <select
           className="hist-channel"
+          value={src}
+          aria-label={zh.panel.histSource}
+          onChange={(e) => setSrc(e.target.value as "whole" | "layer")}
+        >
+          <option value="whole">{zh.panel.histSourceWhole}</option>
+          <option value="layer" disabled={!layerSource}>{zh.panel.histSourceLayer}</option>
+        </select>
+        <select
+          className="hist-channel"
           value={channel}
           aria-label={zh.panel.histogram}
           onChange={(e) => setChannel(e.target.value as Channel)}
@@ -199,6 +229,7 @@ export default function HistogramPanel({ source, version }: Props) {
         <canvas ref={canvasRef} className="hist-canvas" aria-hidden="true" />
         <div className="hist-stats">
           <span>{zh.panel.histMean}: {stats ? stats.mean.toFixed(1) : "—"}</span>
+          <span>{zh.panel.histStd}: {stats ? stats.std.toFixed(1) : "—"}</span>
           <span>{zh.panel.histMedian}: {stats ? String(stats.median) : "—"}</span>
           <span>{zh.panel.histPixels}: {stats ? stats.pixels.toLocaleString() : "—"}</span>
         </div>

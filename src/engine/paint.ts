@@ -15,6 +15,8 @@
  * 同一笔内来回涂抹不会越描越黑，不透明度才是可预期的（与 PS 一致）。
  */
 import { cloneSurface, createSurface, mustCtx } from "./surface";
+import { blendInto, isSoft } from "./blend";
+import { blendOp, type BlendId } from "../core/layer";
 import { tiltToBrush, type PenSample } from "./pen";
 import {
   radialConfigFrom,
@@ -231,6 +233,20 @@ function rgbTriple(hex: string): [number, number, number] {
   if (h.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(h)) return [0, 0, 0];
   const n = Number.parseInt(h, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** `#rrggbb` / `#rrggbbaa` → RGBA 四元组（alpha 0–255）；透明区域复选框用。
+ *  导出仅供单测（@internal）。 */
+export function rgbaQuad(hex: string): [number, number, number, number] {
+  let h = hex.trim().replace(/^#/, "");
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  if (h.length === 8 && /^[0-9a-fA-F]{8}$/.test(h)) {
+    const n = Number.parseInt(h.slice(0, 6), 16);
+    const a = Number.parseInt(h.slice(6), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
+  }
+  const [r, g, b] = rgbTriple(hex);
+  return [r, g, b, 255];
 }
 
 /** 0–255 三元组 → `#rrggbb`。 */
@@ -1601,50 +1617,104 @@ const TAU = Math.PI * 2;
  * 换五种类型齐活，比「点进去没反应」强得多。
  *
  * mask 非空时只在选区内显色（与画笔、油漆桶共用同一套选区语义）。
+ *
+ * opts 与 PS 渐变工具选项栏一一对应：dither 仿色（Bayer 有序抖动打散色带）、
+ * transparentStops 透明区域（尊重 8 位 hex 的 alpha）、blend/opacity 按混合
+ * 模式与不透明度把渐变合到原图上（而不是无脑覆盖）。
  */
+export interface GradientFillOptions {
+  /** 仿色：量化前给每个通道加 ±0.5 LSB 的有序噪声 */
+  dither?: boolean;
+  /** 透明区域：颜色里的 alpha 参与（#rrggbbaa） */
+  transparentStops?: boolean;
+  /** 混合模式（缺省 normal） */
+  blend?: BlendId;
+  /** 不透明度 0–1（缺省 1） */
+  opacity?: number;
+}
+
+/** 任一像素的渐变进度 t：五种类型共用一份解析式，dither 与透明区域都靠它。
+ *  导出仅供单测（@internal）。 */
+export function gradientT(
+  style: GradientStyle,
+  dx: number,
+  dy: number,
+  vx: number,
+  vy: number,
+  len: number,
+  invLen2: number,
+  base: number,
+): number {
+  let t: number;
+  if (style === "reflected") {
+    t = Math.abs((dx * vx + dy * vy) * invLen2);
+  } else if (style === "diamond") {
+    const p = (dx * vx + dy * vy) / len;
+    const q = (dy * vx - dx * vy) / len;
+    t = (Math.abs(p) + Math.abs(q)) / len;
+  } else if (style === "linear") {
+    t = (dx * vx + dy * vy) * invLen2;
+  } else if (style === "radial") {
+    t = Math.hypot(dx, dy) / len;
+  } else {
+    let ang = Math.atan2(dy, dx) - base;
+    ang = ((ang % TAU) + TAU) % TAU;
+    const u = ang / Math.PI;
+    t = u <= 1 ? u : 2 - u;
+  }
+  return t > 1 ? 1 : t < 0 ? 0 : t;
+}
+
 export function gradientFill(
   surface: HTMLCanvasElement,
   from: { x: number; y: number },
-  to: { x: number; y: number },
+  to: { x: number, y: number },
   colorA: string,
   colorB: string,
   style: GradientStyle = "linear",
   mask?: HTMLCanvasElement | null,
+  opts: GradientFillOptions = {},
 ): void {
   const ctx = mustCtx(surface);
-  // 无选区时直接画到目标上，省一张暂存
-  const target = mask ? createSurface(surface.width, surface.height) : surface;
-  const tc = mask ? mustCtx(target) : ctx;
-  const w = target.width;
-  const h = target.height;
+  const w = surface.width;
+  const h = surface.height;
   const vx = to.x - from.x;
   const vy = to.y - from.y;
   const len = Math.hypot(vx, vy);
+  const needsPixel = Boolean(
+    opts.dither || opts.transparentStops || style === "angle" || style === "reflected" || style === "diamond",
+  );
+
+  // 渐变先铺在独立画布上，再按混合模式 / 不透明度 / 蒙版合到目标 —— 这样
+  // 「模式=正片叠底 + 不透明度 60%」这类组合才能有真语义，而不是直接盖掉原图。
+  const grad = createSurface(w, h);
+  const gc = mustCtx(grad);
 
   if (len < 1e-3) {
     // 起终点重合：整幅铺满起始色（与 PS 里「原地轻点一下」的表现一致）
-    tc.save();
-    tc.fillStyle = colorA;
-    tc.fillRect(0, 0, w, h);
-    tc.restore();
-  } else if (style === "linear" || style === "radial") {
+    gc.save();
+    gc.fillStyle = colorA;
+    gc.fillRect(0, 0, w, h);
+    gc.restore();
+  } else if (!needsPixel) {
     const g =
       style === "linear"
-        ? tc.createLinearGradient(from.x, from.y, to.x, to.y)
-        : tc.createRadialGradient(from.x, from.y, 0, from.x, from.y, len);
+        ? gc.createLinearGradient(from.x, from.y, to.x, to.y)
+        : gc.createRadialGradient(from.x, from.y, 0, from.x, from.y, len);
     g.addColorStop(0, colorA);
     g.addColorStop(1, colorB);
-    tc.save();
-    tc.fillStyle = g;
-    tc.fillRect(0, 0, w, h);
-    tc.restore();
+    gc.save();
+    gc.fillStyle = g;
+    gc.fillRect(0, 0, w, h);
+    gc.restore();
   } else {
-    const a = rgbTriple(colorA);
-    const b = rgbTriple(colorB);
+    const a = opts.transparentStops ? rgbaQuad(colorA) : [...rgbTriple(colorA), 255] as [number, number, number, number];
+    const b = opts.transparentStops ? rgbaQuad(colorB) : [...rgbTriple(colorB), 255] as [number, number, number, number];
     const dA = b[0] - a[0];
     const dB = b[1] - a[1];
     const dC = b[2] - a[2];
-    const img = tc.getImageData(0, 0, w, h);
+    const dAl = b[3] - a[3];
+    const img = gc.getImageData(0, 0, w, h);
     const data = img.data;
     const invLen2 = 1 / (len * len);
     const base = Math.atan2(vy, vx);
@@ -1652,36 +1722,46 @@ export function gradientFill(
       const dy = y - from.y;
       for (let x = 0; x < w; x += 1) {
         const dx = x - from.x;
-        // t 是「沿渐变的进度」：0 = 起点色，1 = 终点色
-        let t: number;
-        if (style === "reflected") {
-          t = Math.abs((dx * vx + dy * vy) * invLen2);
-        } else if (style === "diamond") {
-          const p = (dx * vx + dy * vy) / len;
-          const q = (dy * vx - dx * vy) / len;
-          t = (Math.abs(p) + Math.abs(q)) / len;
-        } else {
-          let ang = Math.atan2(dy, dx) - base;
-          ang = ((ang % TAU) + TAU) % TAU;
-          // 0 → 起点色，π（正对侧）→ 终点色，2π 回到起点色
-          const u = ang / Math.PI;
-          t = u <= 1 ? u : 2 - u;
-        }
-        if (t > 1) t = 1;
-        else if (t < 0) t = 0;
+        let t = gradientT(style, dx, dy, vx, vy, len, invLen2, base);
+        // 仿色：量化前加 ±0.5 LSB 有序噪声，色带被打散成细腻的随机纹理
+        const noise = opts.dither ? bayerOffset(x, y) : 0;
         const i = (y * w + x) * 4;
-        data[i] = a[0] + dA * t;
-        data[i + 1] = a[1] + dB * t;
-        data[i + 2] = a[2] + dC * t;
-        data[i + 3] = 255;
+        data[i] = a[0] + dA * t + noise;
+        data[i + 1] = a[1] + dB * t + noise;
+        data[i + 2] = a[2] + dC * t + noise;
+        data[i + 3] = a[3] + dAl * t;
       }
     }
-    tc.putImageData(img, 0, 0);
+    gc.putImageData(img, 0, 0);
   }
 
-  if (!mask) return;
-  tc.globalCompositeOperation = "destination-in";
-  tc.drawImage(mask, 0, 0);
-  tc.globalCompositeOperation = "source-over";
-  ctx.drawImage(target, 0, 0);
+  if (mask) {
+    gc.globalCompositeOperation = "destination-in";
+    gc.drawImage(mask, 0, 0);
+    gc.globalCompositeOperation = "source-over";
+  }
+
+  // 合到目标：普通模式只受不透明度影响；软混合走软件合成式
+  const blend = (opts.blend ?? "normal") as BlendId;
+  const opacity = opts.opacity ?? 1;
+  if (blend === "normal") {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.drawImage(grad, 0, 0);
+    ctx.restore();
+  } else if (isSoft(blend)) {
+    blendInto(ctx, grad, opacity, blend);
+  } else {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.globalCompositeOperation = blendOp(blend);
+    ctx.drawImage(grad, 0, 0);
+    ctx.restore();
+  }
+}
+
+/** 4×4 Bayer 有序抖动，±0.5 LSB（0–255 域），居中于 0。 */
+function bayerOffset(x: number, y: number): number {
+  const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  return (BAYER4[((y & 3) << 2) | (x & 3)] / 15 - 0.5) * 0.5;
 }

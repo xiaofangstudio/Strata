@@ -49,6 +49,7 @@ import {
   type StyleId,
 } from "../../core/layer";
 import { hexToRgb01, monotoneAt, rgb01ToHex, type CurvePoint } from "../../engine/filters";
+import { filterDef } from "../../engine/filters/defs";
 import { curveFromPick, type CurvePickKind } from "../../core/curvePicker";
 import {
   curveFromPencil, gridLines, setPointFrom255, to255, type CurveGrid,
@@ -162,11 +163,17 @@ interface Props {
   onLayerContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   /** 蒙版缩略图右键 */
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
-  /** 双击图层行 → 打开图层样式（PS 习惯） */
-  onOpenLayerStyle?: () => void;
+  /** 双击图层行 → 智能对象开「编辑源内容」，其余开图层样式（PS 习惯） */
+  onOpenLayerStyle?: (layerId: string) => void;
   /** 外部受控的页签（「窗口 > 通道」等菜单真切页签用）；不给就用内部 state */
   tab?: TabId;
   onTabChange?: (id: TabId) => void;
+  /** 智能滤镜行操作（眼睛/复制/删除/混合选项），index 是栈内下标 */
+  onSmartFilterOp?: (
+    op: "toggle" | "dup" | "del" | "blend",
+    index: number,
+    opts?: { blend?: import("../../core/layer").BlendId; opacity?: number },
+  ) => void;
 }
 
 type TabId = "layers" | "channels" | "paths";
@@ -202,6 +209,7 @@ export default function LayersPanel({
   onLayerContextMenu,
   onMaskContextMenu,
   onOpenLayerStyle,
+  onSmartFilterOp,
   tab: tabProp,
   onTabChange,
 }: Props) {
@@ -246,6 +254,7 @@ export default function LayersPanel({
           onLayerContextMenu={onLayerContextMenu}
           onMaskContextMenu={onMaskContextMenu}
           onOpenLayerStyle={onOpenLayerStyle}
+          onSmartFilterOp={onSmartFilterOp}
         />
       )}
 
@@ -709,8 +718,14 @@ interface LayerTabProps {
   onMaskEdit: (on: boolean) => void;
   onLayerContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
-  /** 双击图层行 → 打开图层样式对话框（PS 习惯） */
-  onOpenLayerStyle?: () => void;
+  /** 双击图层行 → 智能对象开「编辑源内容」，其余开图层样式（PS 习惯） */
+  onOpenLayerStyle?: (layerId: string) => void;
+  /** 智能滤镜行操作（眼睛/复制/删除/混合选项），index 是栈内下标 */
+  onSmartFilterOp?: (
+    op: "toggle" | "dup" | "del" | "blend",
+    index: number,
+    opts?: { blend?: import("../../core/layer").BlendId; opacity?: number },
+  ) => void;
 }
 
 /**
@@ -779,6 +794,7 @@ function LayerTab({
   onLayerContextMenu,
   onMaskContextMenu,
   onOpenLayerStyle,
+  onSmartFilterOp,
 }: LayerTabProps) {
   /**
    * 不透明度 / 填充：PS 同款是数字输入框（能直接键入），不是滑杆。
@@ -931,6 +947,7 @@ function LayerTab({
             onContextMenu={onLayerContextMenu}
             onMaskContextMenu={onMaskContextMenu}
             onDoubleClick={onOpenLayerStyle}
+            onSmartFilterOp={onSmartFilterOp}
           />
         ))}
       </div>
@@ -2391,8 +2408,91 @@ interface RowProps {
   /** 行右键 / 蒙版缩略图右键（菜单浮层统一在 EditorShell） */
   onContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
-  /** 双击行 → 打开图层样式对话框（PS 习惯） */
-  onDoubleClick?: () => void;
+  /** 双击行 → 智能对象开「编辑源内容」，其余开图层样式对话框（PS 习惯） */
+  onDoubleClick?: (layerId: string) => void;
+  /** 智能滤镜行操作（眼睛/复制/删除/混合选项），index 是栈内下标 */
+  onSmartFilterOp?: (
+    op: "toggle" | "dup" | "del" | "blend",
+    index: number,
+    opts?: { blend?: BlendId; opacity?: number },
+  ) => void;
+}
+
+/** 单条智能滤镜的行内混合选项编辑器：模式 + 不透明度，改一下就真渲染。 */
+function SmartFilterList({
+  layer,
+  onOp,
+}: {
+  layer: StrataLayer;
+  onOp?: NonNullable<RowProps["onSmartFilterOp"]>;
+}) {
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const stack = layer.smartFilters ?? [];
+  if (!stack.length || !onOp) return null;
+  // 渲染顺序：PS 面板里最后应用的滤镜显示在最上面（栈顶朝上）
+  const shown = stack.map((f, i) => ({ f, i })).reverse();
+  return (
+    <div className="ly-sf-list" role="group" aria-label={zh.layers.sfTitle}>
+      {shown.map(({ f, i }) => {
+        const label = filterDef(f.id)?.label ?? f.id;
+        return (
+          <div className="ly-sf-row" key={`${f.id}-${i}`}>
+            <button
+              type="button"
+              className={f.enabled ? "ly-eye" : "ly-eye is-off"}
+              title={f.enabled ? zh.layers.visible : zh.layers.hidden}
+              aria-pressed={f.enabled}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOp("toggle", i);
+              }}
+            >
+              <EyeIcon open={f.enabled} />
+            </button>
+            <span className="ly-sf-name" title={zh.layers.sfEditBlend}>
+              {label}
+            </span>
+            <button type="button" className="ly-sf-btn" title={zh.layers.sfEditBlend}
+              onClick={(e) => { e.stopPropagation(); setOpenIdx(openIdx === i ? null : i); }}>
+              ⚙
+            </button>
+            <button type="button" className="ly-sf-btn" title={zh.layers.sfDup}
+              onClick={(e) => { e.stopPropagation(); onOp("dup", i); }}>
+              ⧉
+            </button>
+            <button type="button" className="ly-sf-btn" title={zh.layers.sfDel}
+              onClick={(e) => { e.stopPropagation(); onOp("del", i); }}>
+              ✕
+            </button>
+            {openIdx === i && (
+              <div className="ly-sf-blend" onClick={(e) => e.stopPropagation()}>
+                <select
+                  className="ly-select"
+                  value={f.blend ?? "normal"}
+                  onChange={(e) => onOp("blend", i, { blend: e.target.value as BlendId })}
+                >
+                  {BLEND_MODES.map((b) => (
+                    <option key={b.id} value={b.id}>{b.label}</option>
+                  ))}
+                </select>
+                <input
+                  className="ly-sf-opacity"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={Math.round((f.opacity ?? 1) * 100)}
+                  onChange={(e) => {
+                    const v = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                    onOp("blend", i, { opacity: v / 100 });
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function LayerRow({
@@ -2407,6 +2507,7 @@ function LayerRow({
   onContextMenu,
   onMaskContextMenu,
   onDoubleClick,
+  onSmartFilterOp,
 }: RowProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(layer.name);
@@ -2460,7 +2561,7 @@ function LayerRow({
       aria-selected={on}
       aria-level={depth + 1}
       onClick={() => onSelectLayer(layer.id)}
-      onDoubleClick={() => onDoubleClick?.()}
+      onDoubleClick={() => onDoubleClick?.(layer.id)}
       onContextMenu={(e) => onContextMenu?.(e, layer.id)}
     >
       {/* 缩进靠一段可伸缩的空白，子层往右让一格，一眼看出归属 */}
@@ -2621,6 +2722,7 @@ function LayerRow({
       >
         <LockIcon closed={layer.locked} />
       </button>
+      {layer.smartFilters?.length ? <SmartFilterList layer={layer} onOp={onSmartFilterOp} /> : null}
     </div>
   );
 }

@@ -76,6 +76,12 @@ export default function ActionPanelAdvanced({ doc, docs, onApply, onOpenDoc }: P
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchNaming, setBatchNaming] = useState("{name}_{action}_{n}");
   const [batchTarget, setBatchTarget] = useState("");
+  const [batchDest, setBatchDest] = useState<"none" | "saveAndClose" | "folder">("none");
+  const [batchOverride, setBatchOverride] = useState(false);
+  const [batchStart, setBatchStart] = useState("1");
+  const [batchPortable, setBatchPortable] = useState(true);
+  const [batchSkipErrors, setBatchSkipErrors] = useState(true);
+  const [batchErrors, setBatchErrors] = useState<string[]>([]);
   const [dialogOn, setDialogOn] = useState(true);
   const [itemOn, setItemOn] = useState(true);
   const [newOpen, setNewOpen] = useState(false);
@@ -146,15 +152,24 @@ export default function ActionPanelAdvanced({ doc, docs, onApply, onOpenDoc }: P
   };
 
   const runBatchNow = () => {
-    if (!onOpenDoc) return;
     const source = docs?.length ? docs : [doc];
+    const errors: string[] = [];
     const result = runBatch({
       action: selected ?? tutorialAction(),
       docs: source,
       naming: batchNaming,
       destination: batchTarget || undefined,
+      target: batchDest,
+      overrideSaveAs: batchOverride,
+      startSerial: Math.max(1, Number(batchStart) || 1),
+      portableNames: batchPortable,
+      skipErrors: batchSkipErrors,
+      onError: (i) => errors.push(`${i + 1}`),
     });
-    result.docs.forEach((d) => onOpenDoc(d));
+    setBatchErrors(errors);
+    // 目标 none / saveAndClose 不在这里假落盘：只把处理结果作为文档打开。
+    // folder 模式的真正导出由 EditorShell 的批处理命令完成（写盘能力在宿主侧）。
+    result.docs.forEach((d) => onOpenDoc?.(d));
     setBatchOpen(false);
   };
 
@@ -360,13 +375,43 @@ export default function ActionPanelAdvanced({ doc, docs, onApply, onOpenDoc }: P
           <div className="ap-dialog">
             <div className="ap-field">{zh.panel.actBatchSource}: {docs?.length ?? 1}</div>
             <label className="ap-field">
-              {zh.panel.actBatchNaming}
-              <input value={batchNaming} onChange={(e) => setBatchNaming(e.target.value)} />
+              {zh.panel.actBatchDest}
+              <select value={batchDest} onChange={(e) => setBatchDest(e.target.value as typeof batchDest)}>
+                <option value="none">{zh.panel.actBatchDestNone}</option>
+                <option value="saveAndClose">{zh.panel.actBatchDestSave}</option>
+                <option value="folder">{zh.panel.actBatchDestFolder}</option>
+              </select>
+            </label>
+            <label className="ap-check">
+              <input type="checkbox" checked={batchOverride} onChange={(e) => setBatchOverride(e.target.checked)} />
+              {zh.panel.actBatchOverride}
             </label>
             <label className="ap-field">
-              {zh.panel.actBatchTarget}
-              <input value={batchTarget} placeholder="(可选)" onChange={(e) => setBatchTarget(e.target.value)} />
+              {zh.panel.actBatchNaming}
+              <input value={batchNaming} onChange={(e) => setBatchNaming(e.target.value)} />
+              <span className="ap-hint">{zh.panel.actBatchNamingHint}</span>
             </label>
+            <label className="ap-field">
+              {zh.panel.actBatchStart}
+              <input type="number" min={1} value={batchStart} onChange={(e) => setBatchStart(e.target.value)} />
+            </label>
+            {batchDest === "folder" && (
+              <label className="ap-field">
+                {zh.panel.actBatchTarget}
+                <input value={batchTarget} placeholder="(可选)" onChange={(e) => setBatchTarget(e.target.value)} />
+              </label>
+            )}
+            <label className="ap-check">
+              <input type="checkbox" checked={batchPortable} onChange={(e) => setBatchPortable(e.target.checked)} />
+              {zh.panel.actBatchPortable}
+            </label>
+            <label className="ap-check">
+              <input type="checkbox" checked={batchSkipErrors} onChange={(e) => setBatchSkipErrors(e.target.checked)} />
+              {zh.panel.actBatchSkipErrors}
+            </label>
+            {batchErrors.length > 0 && (
+              <p className="ap-hint">{zh.panel.actBatchErrorAt}: {batchErrors.join(", ")}</p>
+            )}
             <div className="ap-row ap-dialog-foot">
               <button type="button" className="btn-ghost btn-sm" onClick={() => setBatchOpen(false)}>{zh.dialog.cancel}</button>
               <button type="button" className="btn-primary btn-sm" onClick={runBatchNow}>{zh.panel.actBatchRun}</button>

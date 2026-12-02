@@ -1877,11 +1877,15 @@ export function rasterizeSmartObject(doc: StrataDoc): StrataDoc {
   };
 }
 
-/** 通过拷贝新建智能对象：复制一层，连同原始数据。 */
+/** 通过拷贝新建智能对象：复制一层，连原始数据，但内容独立 —— 换新实例 id，
+ *  改它不会波及原实例（PS 的 via copy 语义；普通复制才共享同一源）。 */
 export function newSmartObjectViaCopy(doc: StrataDoc): StrataDoc {
   const cur = activeLayer(doc);
   if (!cur || !cur.smart) return doc;
-  return duplicateLayer(doc);
+  const copy = duplicateLayer(doc);
+  return updateLayer(copy, copy.activeLayerId, {
+    smartInstanceId: newSmartInstanceId(),
+  });
 }
 
 /** 转换为图层：等同栅格化（丢弃智能对象原始数据）。 */
@@ -1922,3 +1926,33 @@ export function replaceLayerMask(
   };
 }
 
+
+/**
+ * 应用图层复合：按快照还原可见性 / 图层顺序 / 外观（混合模式、不透明度、
+ * 图层样式）。只还原各条里记录过的部分 —— 旧工程的复合只有可见性也照常工作。
+ * 位置还原按快照时的数组顺序整段排回，快照之后新建的图层保持在最上面。
+ */
+export function applyLayerComp(
+  doc: StrataDoc,
+  comp: NonNullable<StrataDoc["layerComps"]>[number],
+): StrataDoc {
+  const order = comp.order;
+  const byId = new Map(doc.layers.map((l) => [l.id, l] as const));
+  const snapshotLayers = order
+    ? order.map((id) => byId.get(id)).filter((l): l is StrataLayer => Boolean(l))
+    : doc.layers;
+  const newLayers = order ? doc.layers.filter((l) => !order.includes(l.id)) : [];
+  const layers = [...snapshotLayers, ...newLayers].map((l) => {
+    let next = l;
+    if (comp.visible[l.id] !== undefined) next = { ...next, visible: comp.visible[l.id] };
+    const ap = comp.appearance?.[l.id];
+    if (ap) {
+      next = { ...next };
+      if (ap.blend !== undefined) next.blend = ap.blend;
+      if (ap.opacity !== undefined) next.opacity = ap.opacity;
+      if (ap.styles !== undefined) next.styles = ap.styles.map((s) => ({ ...s }));
+    }
+    return next;
+  });
+  return { ...doc, layers, dirty: true };
+}

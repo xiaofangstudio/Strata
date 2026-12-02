@@ -1731,6 +1731,9 @@ export interface StrataLayer {
     id: string;
     params: Record<string, number>;
     enabled: boolean;
+    /** 单个滤镜的混合选项（双击「编辑混合选项」图标）：缺省 normal/100 */
+    blend?: BlendId;
+    opacity?: number;
   }[];
   /** 画板边界（只有组才可能有；见 core/artboard.ts） */
   artboard?: { x: number; y: number; w: number; h: number };

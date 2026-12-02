@@ -236,39 +236,75 @@ export interface BatchOptions {
   action: Action;
   /** 源文档列表 */
   docs: readonly StrataDoc[];
-  /** 文件命名规则，支持 {n}/{name}/{action} */
+  /** 文件命名规则，支持 {n}/{name}/{action}/{serial}/{letter} */
   naming?: string;
   /** 目标文件夹（仅作为元数据写进返回，真正导出由调用方做） */
   destination?: string;
   /** 遇到错误时跳过而不是整体失败 */
   skipErrors?: boolean;
+  /**
+   * 目标三档（PS 批处理对话框）：none 保持打开 / saveAndClose 覆盖原位置 /
+   * folder 存到目标文件夹。只写进返回元数据，实际落盘由调用方做。
+   */
+  target?: "none" | "saveAndClose" | "folder";
+  /** 覆盖动作中的「存储为」：按批处理指定的目标位置与命名 */
+  overrideSaveAs?: boolean;
+  /** 起始序列号（{serial} 从这里开始） */
+  startSerial?: number;
+  /** 文件名兼容 Windows / macOS / UNIX */
+  portableNames?: boolean;
+  /** 处理错误时的回调（对应 PS 的「将错误记录到文件」） */
+  onError?: (index: number, error: unknown) => void;
 }
 
 export interface BatchResult {
   docs: StrataDoc[];
   failed: number;
+  /** 每个输出文档建议的落盘文件名（已套用命名规则） */
+  names: string[];
+}
+
+/** PS 文件命名的序列号字母：1→A, 26→Z, 27→AA */
+function serialLetter(n: number): string {
+  let v = Math.max(1, n);
+  let out = "";
+  while (v > 0) {
+    const r = (v - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    v = Math.floor((v - 1) / 26);
+  }
+  return out;
 }
 
 export function runBatch(opt: BatchOptions): BatchResult {
   const naming = opt.naming ?? "{name}_{action}_{n}";
+  const start = opt.startSerial ?? 1;
   const out: StrataDoc[] = [];
+  const names: string[] = [];
   let failed = 0;
   opt.docs.forEach((input, i) => {
     try {
       const processed = applyAction(input, opt.action);
       const baseName = (input.name || "untitled").replace(/\.[^.]+$/, "");
-      const name = naming
+      let name = naming
         .replace(/\{n\}/g, String(i + 1))
         .replace(/\{name\}/g, baseName)
-        .replace(/\{action\}/g, opt.action.name.replace(/[\\/:*?"<>|]/g, "_"));
-      out.push({ ...processed, name: name.slice(0, 80) || baseName });
-    } catch {
+        .replace(/\{action\}/g, opt.action.name.replace(/[\\/:*?"<>|]/g, "_"))
+        .replace(/\{serial\}/g, String(start + i))
+        .replace(/\{letter\}/g, serialLetter(start + i));
+      if (opt.portableNames) name = name.replace(/[\\/:*?"<>|]/g, "_");
+      name = name.slice(0, 80) || baseName;
+      out.push({ ...processed, name });
+      names.push(name);
+    } catch (err) {
       failed += 1;
+      opt.onError?.(i, err);
       if (!opt.skipErrors) throw new Error(`批处理第 ${i + 1} 个文档失败`);
       out.push(input);
+      names.push(input.name || "untitled");
     }
   });
-  return { docs: out, failed };
+  return { docs: out, failed, names };
 }
 
 /** 内置示例：正是教程里的「复制 → 下移 → 右下轻移」立体字叠层动作。 */

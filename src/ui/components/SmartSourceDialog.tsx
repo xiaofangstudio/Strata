@@ -65,7 +65,7 @@ export default function SmartSourceDialog({
   return (
     <DraggableModal
       id="smart-source"
-      title={`${zh.dialog.soEditSource} · ${layerName}`}
+      title={`${zh.panel.soEditSource} · ${layerName}`}
       badge="智能对象"
       onClose={onClose}
       width={640}
@@ -74,35 +74,35 @@ export default function SmartSourceDialog({
       minHeight={360}
       footer={
         <>
-          <span className="ad-note">{zh.dialog.soSyncHint}</span>
+          <span className="ad-note">{zh.panel.soSyncHint}</span>
           <span className="ad-spacer" />
           <button className="btn-ghost" onClick={onClose}>{zh.dialog.cancel}</button>
-          <button className="btn-primary" onClick={save}>{zh.dialog.soSaveSync}</button>
+          <button className="btn-primary" onClick={save}>{zh.panel.soSaveSync}</button>
         </>
       }
     >
       <div className="so-editor">
         <div className="so-ops">
           <button type="button" className="btn-ghost btn-sm" onClick={() => repaint(rotateDocument(work, 90))}>
-            {zh.dialog.soRotate90}
+            {zh.panel.soRotate90}
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={() => repaint(rotateDocument(work, 270))}>
-            {zh.dialog.soRotate270}
+            {zh.panel.soRotate270}
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={() => repaint(flipDocument(work, "h"))}>
-            {zh.dialog.soFlipH}
+            {zh.panel.soFlipH}
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={() => repaint(flipDocument(work, "v"))}>
-            {zh.dialog.soFlipV}
+            {zh.panel.soFlipV}
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={() => repaint(base)}>
-            {zh.dialog.soReset}
+            {zh.panel.soReset}
           </button>
         </div>
         <div className="so-canvas-wrap">
           <canvas ref={viewRef} className="so-canvas" />
         </div>
-        <p className="so-hint">{zh.dialog.soHint}</p>
+        <p className="so-hint">{zh.panel.soHint}</p>
       </div>
     </DraggableModal>
   );
