@@ -36,9 +36,9 @@ describe("sanitizeParams", () => {
   });
 
   it("只认白名单字段，忽略未知键", () => {
-    const out = sanitizeParams({ exposure: 1.5, grain: 99, totallyFake: "x" });
+    const out = sanitizeParams({ exposure: 1.5, grainFake: 99, totallyFake: "x" });
     expect(out.exposure).toBe(1.5);
-    expect("grain" in out).toBe(false);
+    expect("grainFake" in out).toBe(false);
     expect("totallyFake" in out).toBe(false);
   });
 

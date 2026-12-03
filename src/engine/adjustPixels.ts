@@ -20,6 +20,9 @@ import {
   presetMixer,
   lutEval,
 } from "./algos/cameraRaw";
+import { applyGrain, reduceNoise, sharpenDetail } from "./algos/rawDetail";
+import { applyParametricCurve } from "./algos/parametricCurve";
+import { applyPointColors, type PointColorSample } from "./algos/pointColor";
 import { applySplitToning, DEFAULT_SPLIT_TONING } from "./splitToning";
 import { applyVariations } from "../core/variations";
 import { applyGradientMap } from "../core/gradientMap";
@@ -425,7 +428,11 @@ function guidedLuma(
  * 正弦曲线、高光阴影按亮度掩膜推拉、清晰度/纹理用大/小半径低通差、
  * 自然饱和度与饱和度复用上面的曲线。
  */
-function applyCameraRaw(img: ImageData, p: Record<string, number>): void {
+function applyCameraRaw(
+  img: ImageData,
+  p: Record<string, number>,
+  pointColors?: readonly PointColorSample[],
+): void {
   const w = img.width;
   const h = img.height;
   const d = img.data;
@@ -559,13 +566,19 @@ function applyCameraRaw(img: ImageData, p: Record<string, number>): void {
   const hiHue = num(p, "highlightHue", DEFAULT_SPLIT_TONING.highlightHue);
   const hiAmt = num(p, "highlightAmount", 0);
   const toneBalance = num(p, "toneBalance", 0);
-  if (shAmt !== 0 || hiAmt !== 0) {
+  const midHue = num(p, "midHue", 210);
+  const midAmt = num(p, "midAmount", 0);
+  const gradingBlending = num(p, "gradingBlending", 50);
+  if (shAmt !== 0 || hiAmt !== 0 || midAmt !== 0) {
     applySplitToning(lr, lg, lb, {
       shadowHue: shHue,
       shadowAmount: shAmt,
       highlightHue: hiHue,
       highlightAmount: hiAmt,
       balance: toneBalance,
+      midHue,
+      midAmount: midAmt,
+      blending: gradingBlending,
     });
   }
 
@@ -576,22 +589,85 @@ function applyCameraRaw(img: ImageData, p: Record<string, number>): void {
     d[i * 4 + 2] = Math.round(clamp01(lb[i]) * 255);
   }
 
-  // 9.5) 8 色带 HSL mixer：字节面上做，预设 0 为恒等
+  // 9.1) 参数曲线 + 精细饱和度：截图里 Curve 面板的四个区域滑杆
+  const curveParams = [
+    "curveHighlights", "curveLights", "curveDarks", "curveShadows",
+    "curveSplit1", "curveSplit2", "curveSplit3", "refineSaturation",
+  ] as const;
+  const hasCurve = curveParams.some((id) => id === "refineSaturation"
+    ? num(p, id, 100) !== 100
+    : num(p, id, 0) !== 0 && id !== "curveSplit1" && id !== "curveSplit2" && id !== "curveSplit3");
+  if (hasCurve && num(p, "curveEnabled", 1) !== 0) {
+    applyParametricCurve({ data: d, width: w, height: h }, {
+      channel: num(p, "curveChannel", 3),
+      highlights: num(p, "curveHighlights", 0),
+      lights: num(p, "curveLights", 0),
+      darks: num(p, "curveDarks", 0),
+      shadows: num(p, "curveShadows", 0),
+      split1: num(p, "curveSplit1", 25),
+      split2: num(p, "curveSplit2", 50),
+      split3: num(p, "curveSplit3", 75),
+      refineSaturation: num(p, "refineSaturation", 100),
+    });
+  }
+
+  // 9.5) 8 色带 HSL mixer：预设 + 单色三滑杆，0 为恒等
   const mixerPreset = num(p, "mixerPreset", 0);
-  if (mixerPreset !== 0) {
+  const mixerHue = num(p, "mixerHue", 0);
+  const mixerSat = num(p, "mixerSat", 0);
+  const mixerLum = num(p, "mixerLum", 0);
+  if (mixerPreset !== 0 || mixerHue !== 0 || mixerSat !== 0 || mixerLum !== 0) {
     const m = presetMixer(mixerPreset);
+    const band = Math.round(Math.max(0, Math.min(7, num(p, "mixerColor", 0))));
+    m.hue[band] += mixerHue;
+    m.sat[band] += mixerSat;
+    m.lum[band] += mixerLum;
     applyHslMixer(d, m.hue, m.sat, m.lum);
   }
 
-  // 9.6) 后期暗角：最后一步，正负方向相反、alpha 不变
+  // 9.55) 点颜色：取样色板各自只作用于自己的颜色范围
+  if (pointColors?.length) applyPointColors({ data: d, width: w, height: h }, pointColors);
+
+  // 9.6) 细节面板：锐化 → 降噪 → 颗粒；都是像素级，顺序与 Camera Raw 一致
+  const buffer = { data: d, width: w, height: h };
+  if (num(p, "sharpenAmount", 0) > 0) {
+    sharpenDetail(buffer, {
+      amount: num(p, "sharpenAmount", 0),
+      radius: num(p, "sharpenRadius", 1),
+      detail: num(p, "sharpenDetail", 30),
+      masking: num(p, "sharpenMasking", 0),
+    });
+  }
+  if (num(p, "noiseLuminance", 0) > 0 || num(p, "noiseColor", 0) > 0) {
+    reduceNoise(buffer, {
+      luminance: num(p, "noiseLuminance", 0),
+      luminanceDetail: num(p, "noiseLuminanceDetail", 50),
+      color: num(p, "noiseColor", 0),
+      colorDetail: num(p, "noiseColorDetail", 50),
+      smoothness: num(p, "noiseSmoothness", 50),
+    });
+  }
+  const effectsOn = num(p, "effectsEnabled", 1) !== 0;
+  if (effectsOn && num(p, "grain", 0) > 0) {
+    applyGrain(buffer, {
+      amount: num(p, "grain", 0),
+      size: num(p, "grainSize", 25),
+      roughness: num(p, "grainRoughness", 50),
+    });
+  }
+
+  // 9.7) 裁切后晕影：最后一步，正负方向相反、alpha 不变
   const vignette = num(p, "vignette", 0);
-  if (vignette !== 0) {
+  if (effectsOn && vignette !== 0) {
     applyVignette(
-      { data: d, width: w, height: h },
+      buffer,
       {
         amount: vignette,
         midpoint: num(p, "vignetteMidpoint", 50),
         highlights: num(p, "vignetteHighlights", 0),
+        style: num(p, "vignetteStyle", 0),
+        roundness: num(p, "vignetteRoundness", 0),
+        feather: num(p, "vignetteFeather", 50),
       },
     );
   }
@@ -843,7 +919,7 @@ export function applyPixelAdjust(state: AdjustState, img: ImageData): void {
       applyColorLookup(img, p);
       return;
     case "cameraraw":
-      applyCameraRaw(img, p);
+      applyCameraRaw(img, p, state.pointColors);
       return;
     case "equalize":
       applyEqualize(img);

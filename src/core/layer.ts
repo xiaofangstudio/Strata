@@ -621,17 +621,50 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
       { id: "texture", label: "纹理", min: -100, max: 100, step: 1, def: 0, group: "细节" },
       { id: "clarity", label: "清晰度", min: -100, max: 100, step: 1, def: 0, group: "细节" },
       { id: "dehaze", label: "去薄雾", min: -100, max: 100, step: 1, def: 0, group: "细节" },
+      { id: "sharpenAmount", label: "锐化数量", min: 0, max: 500, step: 1, def: 0, group: "细节" },
+      { id: "sharpenRadius", label: "锐化半径", min: 0.5, max: 5, step: 0.1, def: 1, dec: 1, group: "细节" },
+      { id: "sharpenDetail", label: "锐化细节", min: 0, max: 100, step: 1, def: 30, group: "细节" },
+      { id: "sharpenMasking", label: "锐化蒙版", min: 0, max: 100, step: 1, def: 0, group: "细节" },
+      { id: "noiseLuminance", label: "减少杂色·明亮度", min: 0, max: 100, step: 1, def: 0, group: "细节" },
+      { id: "noiseLuminanceDetail", label: "明亮度细节", min: 0, max: 100, step: 1, def: 50, group: "细节" },
+      { id: "noiseColor", label: "减少杂色·颜色", min: 0, max: 100, step: 1, def: 0, group: "细节" },
+      { id: "noiseColorDetail", label: "颜色细节", min: 0, max: 100, step: 1, def: 50, group: "细节" },
+      { id: "noiseSmoothness", label: "颜色平滑度", min: 0, max: 100, step: 1, def: 50, group: "细节" },
       { id: "vibrance", label: "自然饱和度", min: -100, max: 100, step: 1, def: 0, group: "色彩" },
       { id: "saturation", label: "饱和度", min: -100, max: 100, step: 1, def: 0, group: "色彩" },
       { id: "curve", label: "色调曲线预设", min: 0, max: 4, step: 1, def: 0, group: "曲线" },
+      { id: "curveHighlights", label: "参数曲线·高光", min: -100, max: 100, step: 1, def: 0, group: "曲线" },
+      { id: "curveLights", label: "参数曲线·亮调", min: -100, max: 100, step: 1, def: 0, group: "曲线" },
+      { id: "curveDarks", label: "参数曲线·暗调", min: -100, max: 100, step: 1, def: 0, group: "曲线" },
+      { id: "curveShadows", label: "参数曲线·阴影", min: -100, max: 100, step: 1, def: 0, group: "曲线" },
+      { id: "curveSplit1", label: "区域分隔线 1", min: 5, max: 95, step: 1, def: 25, group: "曲线" },
+      { id: "curveSplit2", label: "区域分隔线 2", min: 5, max: 95, step: 1, def: 50, group: "曲线" },
+      { id: "curveSplit3", label: "区域分隔线 3", min: 5, max: 95, step: 1, def: 75, group: "曲线" },
+      { id: "refineSaturation", label: "精细饱和度", min: 0, max: 300, step: 1, def: 100, group: "曲线" },
+      { id: "curveChannel", label: "曲线通道", min: 0, max: 3, step: 1, def: 3, group: "曲线" },
+      { id: "curveEnabled", label: "曲线开关", min: 0, max: 1, step: 1, def: 1, group: "曲线" },
       { id: "mixerPreset", label: "8 色带混色预设", min: 0, max: 4, step: 1, def: 0, group: "色彩" },
+      { id: "mixerColor", label: "目标颜色", min: 0, max: 7, step: 1, def: 0, group: "色彩" },
+      { id: "mixerHue", label: "该颜色·色相", min: -100, max: 100, step: 1, def: 0, group: "色彩" },
+      { id: "mixerSat", label: "该颜色·饱和度", min: -100, max: 100, step: 1, def: 0, group: "色彩" },
+      { id: "mixerLum", label: "该颜色·明亮度", min: -100, max: 100, step: 1, def: 0, group: "色彩" },
       { id: "vignette", label: "后期暗角", min: -100, max: 100, step: 1, def: 0, group: "效果" },
       { id: "vignetteMidpoint", label: "暗角中点", min: 5, max: 95, step: 1, def: 50, group: "效果" },
       { id: "vignetteHighlights", label: "暗角高光保护", min: 0, max: 100, step: 1, def: 0, group: "效果" },
+      { id: "vignetteStyle", label: "晕影样式", min: 0, max: 2, step: 1, def: 0, group: "效果" },
+      { id: "vignetteRoundness", label: "圆度", min: -100, max: 100, step: 1, def: 0, group: "效果" },
+      { id: "vignetteFeather", label: "羽化", min: 0, max: 100, step: 1, def: 50, group: "效果" },
+      { id: "grain", label: "颗粒数量", min: 0, max: 100, step: 1, def: 0, group: "效果" },
+      { id: "grainSize", label: "颗粒大小", min: 0, max: 100, step: 1, def: 25, group: "效果" },
+      { id: "grainRoughness", label: "颗粒粗糙度", min: 0, max: 100, step: 1, def: 50, group: "效果" },
+      { id: "effectsEnabled", label: "效果开关", min: 0, max: 1, step: 1, def: 1, group: "效果" },
       { id: "shadowHue", label: "阴影色相", min: 0, max: 360, step: 1, def: 210, unit: "°", group: "分级" },
       { id: "shadowAmount", label: "阴影饱和度", min: -100, max: 100, step: 1, def: 0, group: "分级" },
       { id: "highlightHue", label: "高光色相", min: 0, max: 360, step: 1, def: 45, unit: "°", group: "分级" },
       { id: "highlightAmount", label: "高光饱和度", min: -100, max: 100, step: 1, def: 0, group: "分级" },
+      { id: "midHue", label: "中间调色相", min: 0, max: 360, step: 1, def: 210, unit: "°", group: "分级" },
+      { id: "midAmount", label: "中间调饱和度", min: -100, max: 100, step: 1, def: 0, group: "分级" },
+      { id: "gradingBlending", label: "色轮混合", min: 0, max: 100, step: 1, def: 50, group: "分级" },
       { id: "toneBalance", label: "色调平衡", min: -100, max: 100, step: 1, def: 0, group: "分级" },
     ],
   },
@@ -741,6 +774,8 @@ export interface AdjustState {
   matchSource?: import("./matchColor").MatchStats;
   /** 源图的可读标签（"文档 / 图层"），仅用于 UI 回显与中性判定 */
   matchSourceLabel?: string;
+  /** Camera Raw 点颜色样本，最多 8 个；随 .strata 落盘。 */
+  pointColors?: import("../engine/algos/pointColor").PointColorSample[];
 }
 
 /** 正被编辑的那个通道，CurveEditor 用；存在这里而非组件内，方便右侧属性延续。 */
@@ -812,6 +847,9 @@ export function cloneAdjust(state: AdjustState): AdjustState {
   if (state.stops) out.stops = state.stops.map((s) => ({ ...s }));
   if (state.matchSource) out.matchSource = { ...state.matchSource };
   if (state.matchSourceLabel !== undefined) out.matchSourceLabel = state.matchSourceLabel;
+  if (state.pointColors) {
+    out.pointColors = state.pointColors.map((s) => ({ ...s, rgb: [...s.rgb] as [number, number, number] }));
+  }
   return out;
 }
 

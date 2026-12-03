@@ -18,6 +18,11 @@ export interface SplitToneOptions {
   highlightHue: number;
   highlightAmount: number;
   balance: number;
+  /** 中间调色轮（Camera Raw 颜色分级新增）。 */
+  midHue?: number;
+  midAmount?: number;
+  /** 色轮之间的重叠程度 0..100。 */
+  blending?: number;
 }
 
 export const DEFAULT_SPLIT_TONING: SplitToneOptions = {
@@ -29,6 +34,7 @@ export const DEFAULT_SPLIT_TONING: SplitToneOptions = {
 };
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /** RGB → HSL，h/s/l 都归一化到 0–1。 */
 export function rgbToHsl(
@@ -89,11 +95,17 @@ export function splitTonePixel(
 ): [number, number, number] {
   const sa = clamp01(Math.abs(opt.shadowAmount) / 100);
   const ha = clamp01(Math.abs(opt.highlightAmount) / 100);
-  if (sa === 0 && ha === 0) return [r, g, b]; // 恒等，零参数不能碰像素
+  const ma = clamp01(Math.abs(opt.midAmount ?? 0) / 100);
+  if (sa === 0 && ha === 0 && ma === 0) return [r, g, b]; // 恒等，零参数不能碰像素
 
   const { h, s, l } = rgbToHsl(r, g, b);
   const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const { shadow, highlight } = toneWeights(y, opt.balance);
+  // 颜色分级的 blending：越大，三个色轮在中间调重叠越多。
+  const blending = clamp(opt.blending ?? 50, 0, 100) / 100;
+  const mid = clamp01((1 - Math.abs(2 * y - 1)) * blending * 0.85);
+  const sw = shadow * (1 - mid);
+  const hw = highlight * (1 - mid);
 
   // 每个区域的目标：色相朝目标靠拢、饱和度按强度提升；amount 为负则朝补色走
   const apply = (baseH: number, baseS: number, hueDeg: number, amount: number) => {
@@ -113,12 +125,18 @@ export function splitTonePixel(
 
   const sh = apply(h, s, opt.shadowHue, opt.shadowAmount * shadow);
   const hi = apply(h, s, opt.highlightHue, opt.highlightAmount * highlight);
-  // 两区域的色相插值也要走最短弧，按权重混合
-  let hdiff = hi.h - sh.h;
-  if (hdiff > 0.5) hdiff -= 1;
-  if (hdiff < -0.5) hdiff += 1;
-  const outH = (sh.h + hdiff * highlight + 1) % 1;
-  const outS = sh.s * shadow + hi.s * highlight;
+  const md = apply(h, s, opt.midHue ?? 210, (opt.midAmount ?? 0) * mid);
+  // 三色轮的色相插值都要走最短弧
+  const mixHue = (a: number, b: number, t: number) => {
+    let diff = b - a;
+    if (diff > 0.5) diff -= 1;
+    if (diff < -0.5) diff += 1;
+    return (a + diff * t + 1) % 1;
+  };
+  const total = sw + hw + mid || 1;
+  let outH = mixHue(sh.h, hi.h, hw / (sw + hw || 1));
+  outH = mixHue(outH, md.h, mid / total);
+  const outS = sh.s * sw + hi.s * hw + md.s * mid;
 
   const [rr, gg, bb] = hslToRgb(outH, clamp01(outS), l);
   // 保亮度：把 HSL 往返带来的亮度漂移补回去，原图明暗不变
@@ -137,7 +155,8 @@ export function applySplitToning(
 ): void {
   const sa = Math.abs(opt.shadowAmount) / 100;
   const ha = Math.abs(opt.highlightAmount) / 100;
-  if (sa <= 0 && ha <= 0) return;
+  const ma = Math.abs(opt.midAmount ?? 0) / 100;
+  if (sa <= 0 && ha <= 0 && ma <= 0) return;
   for (let i = 0; i < r.length; i += 1) {
     const [rr, gg, bb] = splitTonePixel(r[i], g[i], b[i], opt);
     r[i] = rr;

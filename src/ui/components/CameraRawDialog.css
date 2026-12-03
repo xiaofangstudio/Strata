@@ -520,3 +520,125 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
 }
+
+.cr-effects-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.cr-param-select {
+  min-width: 96px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+
+.cr-curve-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.cr-curve-channel-label,
+.cr-pc-head > span:first-child {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.cr-curve-channel,
+.cr-curve-tat,
+.cr-pc-picker,
+.cr-pc-visual {
+  min-width: 26px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.cr-curve-channel.is-active,
+.cr-curve-tat.is-active,
+.cr-pc-picker.is-active,
+.cr-pc-visual.is-active,
+.cr-pc-swatch.is-active {
+  outline: 2px solid var(--accent, #6a9cff);
+  outline-offset: 1px;
+}
+
+.cr-pc-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+
+.cr-pc-swatch {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.cr-pc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cr-pc-field-row {
+  display: flex;
+  gap: 6px;
+  height: 88px;
+}
+
+.cr-pc-field {
+  position: relative;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: crosshair;
+  background: linear-gradient(to top, #f4f4f4, hsl(0 70% 55%), hsl(60 80% 55%), hsl(120 70% 45%), hsl(180 70% 50%), hsl(240 70% 60%), hsl(300 70% 55%), hsl(360 70% 55%));
+}
+
+.cr-pc-dot,
+.cr-pc-lum-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.cr-pc-lum {
+  position: relative;
+  width: 18px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: ns-resize;
+  background: linear-gradient(to bottom, #fff, #b88, #884, #442, #000);
+}
+
+.cr-pc-lum-dot {
+  left: 50%;
+}
+
+.cr-pc-visual {
+  align-self: flex-start;
+  margin-top: 4px;
+}

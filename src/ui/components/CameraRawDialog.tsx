@@ -54,6 +54,11 @@ import {
   type RawMaskPart,
   type RawMaskState,
 } from "../../core/rawMasks";
+import {
+  newPointColorSample,
+  pointColorMaskAlpha,
+  type PointColorSample,
+} from "../../engine/algos/pointColor";
 import { zh } from "../../i18n";
 import DraggableModal from "./DraggableModal";
 import RangeInput from "./RangeInput";
@@ -80,14 +85,27 @@ const TABS: { id: TabId; params: string[] }[] = [
     "temperature", "tint", "vibrance", "saturation",
   ] },
   { id: "effects", params: [
-    "vignette", "vignetteMidpoint", "vignetteHighlights",
+    "vignette", "vignetteStyle", "vignetteMidpoint", "vignetteRoundness",
+    "vignetteFeather", "vignetteHighlights",
+    "grain", "grainSize", "grainRoughness",
   ] },
-  { id: "curve", params: ["curve"] },
-  { id: "mixer", params: ["mixerPreset"] },
+  { id: "curve", params: [
+    "curve", "curveHighlights", "curveLights", "curveDarks", "curveShadows",
+    "curveSplit1", "curveSplit2", "curveSplit3", "refineSaturation",
+  ] },
+  { id: "mixer", params: [
+    "mixerPreset", "mixerColor", "mixerHue", "mixerSat", "mixerLum",
+  ] },
   { id: "grading", params: [
-    "shadowHue", "shadowAmount", "highlightHue", "highlightAmount", "toneBalance",
+    "shadowHue", "shadowAmount", "midHue", "midAmount",
+    "highlightHue", "highlightAmount", "gradingBlending", "toneBalance",
   ] },
-  { id: "detail", params: ["texture", "clarity", "dehaze"] },
+  { id: "detail", params: [
+    "texture", "clarity", "dehaze",
+    "sharpenAmount", "sharpenRadius", "sharpenDetail", "sharpenMasking",
+    "noiseLuminance", "noiseLuminanceDetail",
+    "noiseColor", "noiseColorDetail", "noiseSmoothness",
+  ] },
   { id: "masking", params: [] },
 ];
 
@@ -122,7 +140,20 @@ const OVERLAY_COLORS = ["#ff4040", "#40c4ff", "#66d47a", "#ffd24a", "#ffffff"];
 const LOCAL_PARAMS = [
   "exposure", "contrast", "highlights", "shadows", "whites", "blacks",
   "temperature", "tint", "clarity", "texture", "dehaze", "vibrance", "saturation",
+  "sharpenAmount", "sharpenRadius", "sharpenDetail", "sharpenMasking",
+  "noiseLuminance", "noiseColor",
 ];
+
+const VIGNETTE_STYLES = [
+  "crVigHighlight",
+  "crVigColor",
+  "crVigPaint",
+] as const;
+
+const MIXER_COLORS = [
+  "crMixRed", "crMixOrange", "crMixYellow", "crMixGreen",
+  "crMixAqua", "crMixBlue", "crMixPurple", "crMixMagenta",
+] as const;
 
 /** 参数 display 元信息：label / 范围 / 步长 / 小数位 / 单位，取自 cameraraw 的定义。 */
 const CAMERA_DEF = adjustDef("cameraraw");
@@ -204,6 +235,14 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [showClipping, setShowClipping] = useState(true);
+
+  // 点颜色（截图：吸管 + 8 色板 + 色域窗格 + 变量/范围）
+  const [pcPicker, setPcPicker] = useState(false);
+  const [pcIndex, setPcIndex] = useState(0);
+  const [pcVisual, setPcVisual] = useState(false);
+  // 参数曲线目标调整工具：T 类工具，拖画面改对应亮度带
+  const [curveTat, setCurveTat] = useState(false);
+  const curveTatRef = useRef<{ band: string; start: number; y: number } | null>(null);
   const dragRef = useRef<{ kind: RawMaskKind; id: string; last?: { x: number; y: number } } | null>(null);
   const rebuildFrame = useRef<number | null>(null);
   const rebuildPending = useRef<{ id: string; parts: RawMaskPart[] } | null>(null);
@@ -330,6 +369,24 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
         layerCtx.putImageData(img, 0, 0);
         ctx.drawImage(layerCv, ox, oy, w, h);
       }
+
+      // 点颜色「范围叠加」：只染出当前样本影响的像素
+      const pc = st?.pointColors?.[pcIndex];
+      if (pcVisual && pc && sourceCanvas.width) {
+        const alpha = pointColorMaskAlpha(
+          previewCanvas.width,
+          previewCanvas.height,
+          { data: mustCtx(previewCanvas).getImageData(0, 0, previewCanvas.width, previewCanvas.height).data },
+          pc,
+        );
+        const tint = tintMaskAlpha(alpha, hexRgb("#40c4ff"), 0.5);
+        const layerCv = createSurface(previewCanvas.width, previewCanvas.height);
+        const layerCtx = mustCtx(layerCv);
+        const img = layerCtx.createImageData(previewCanvas.width, previewCanvas.height);
+        img.data.set(tint);
+        layerCtx.putImageData(img, 0, 0);
+        ctx.drawImage(layerCv, ox, oy, w, h);
+      }
     };
     repaint();
     const ro = typeof ResizeObserver !== "undefined"
@@ -337,7 +394,7 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
       : null;
     if (ro && el.parentElement) ro.observe(el.parentElement);
     return () => ro?.disconnect();
-  }, [previewCanvas, previewVersion, masks]);
+  }, [previewCanvas, previewVersion, masks, pcVisual, pcIndex, st?.pointColors, sourceCanvas]);
 
   /**
    * RAW 预览：尾随节流 60ms，参数直接回炉 Rust 线性显影。
@@ -370,6 +427,18 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
     if (!st || !layer) return;
     setWork(setDocAdjust(work, layer.id, { ...st, params: { ...st.params, [id]: value } }));
   }, [work, layer, st]);
+
+  const pcSamples: PointColorSample[] = st?.pointColors ?? [];
+  const setPointColors = useCallback((next: PointColorSample[]) => {
+    if (!st || !layer) return;
+    const clean = next.slice(0, 8);
+    setWork(setDocAdjust(work, layer.id, { ...st, pointColors: clean }));
+  }, [work, layer, st]);
+  const patchPointColor = useCallback((index: number, patch: Partial<PointColorSample>) => {
+    const cur = st?.pointColors ?? [];
+    if (!cur[index]) return;
+    setPointColors(cur.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+  }, [st, setPointColors]);
 
   /** 把调整层的参数写回工作文档（不另造 setAdjust 依赖，避免状态引用漂移）。 */
   function setDocAdjust(d: StrataDoc, layerId: string, adjust: NonNullable<StrataLayer["adjust"]>): StrataDoc {
@@ -600,6 +669,37 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
     const id = selectedMaskId;
     const tool = activeTool;
     const pt = toSourcePoint(e);
+
+    // 点颜色吸管：取样后直接建一个色板（最多 8 个，满了覆盖当前）
+    if (tab === "mixer" && pcPicker && pt) {
+      e.preventDefault();
+      const data = readPixels(sourceCanvas).data;
+      const i = (Math.floor(pt.y) * sourceCanvas.width + Math.floor(pt.x)) * 4;
+      const rgb: [number, number, number] = [data[i], data[i + 1], data[i + 2]];
+      const cur = st?.pointColors ?? [];
+      const sample = newPointColorSample(rgb);
+      const next = cur.length < 8 ? [...cur, sample] : cur.map((s, k) => (k === pcIndex ? sample : s));
+      setPointColors(next);
+      setPcIndex(Math.min(7, Math.max(0, next.length - 1)));
+      setPcPicker(false);
+      return;
+    }
+
+    // 参数曲线目标调整工具：按取样亮度选区域，上下拖动改对应滑杆
+    if (tab === "curve" && curveTat && pt && st) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const data = readPixels(sourceCanvas).data;
+      const i = (Math.floor(pt.y) * sourceCanvas.width + Math.floor(pt.x)) * 4;
+      const y = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      const s1 = (st.params.curveSplit1 ?? 25) / 100;
+      const s2 = (st.params.curveSplit2 ?? 50) / 100;
+      const s3 = (st.params.curveSplit3 ?? 75) / 100;
+      const band = y < s1 ? "curveShadows" : y < s2 ? "curveDarks" : y < s3 ? "curveLights" : "curveHighlights";
+      curveTatRef.current = { band, start: st.params[band] ?? 0, y: e.clientY };
+      return;
+    }
+
     if (!id || !tool || !pt) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -625,9 +725,17 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
       const samples = [...(last?.samples ?? []), { rgb, op: e.shiftKey ? "add" : e.altKey ? "subtract" : "add" } as const];
       updateLastPart({ samples });
     }
-  }, [selectedMaskId, activeTool, toSourcePoint, sourceCanvas, updateLastPart]);
+  }, [selectedMaskId, activeTool, toSourcePoint, sourceCanvas, updateLastPart,
+    tab, pcPicker, st, pcIndex, setPointColors, curveTat]);
 
   const onPreviewPointerMove = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const tat = curveTatRef.current;
+    if (tat) {
+      e.preventDefault();
+      const v = Math.max(-100, Math.min(100, tat.start + (tat.y - e.clientY) * 0.5));
+      setParam(tat.band, Math.round(v));
+      return;
+    }
     const drag = dragRef.current;
     const pt = toSourcePoint(e);
     if (!drag || !pt) return;
@@ -645,9 +753,13 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
     if (drag.kind === "linear" || drag.kind === "radial") {
       updateLastPart({ x1: pt.nx, y1: pt.ny });
     }
-  }, [toSourcePoint, updateLastPart]);
+  }, [toSourcePoint, updateLastPart, setParam]);
 
   const onPreviewPointerUp = useCallback(() => {
+    if (curveTatRef.current) {
+      curveTatRef.current = null;
+      return;
+    }
     const drag = dragRef.current;
     dragRef.current = null;
     if (!drag) return;
@@ -749,7 +861,7 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
 
   const renderParam = (id: string, value: number, onChange: (v: number) => void) => {
     const info = PARAM_INFO.get(id);
-    if (!info) return null;
+    if (!info || id === "vignetteStyle" || id === "effectsEnabled" || id === "mixerColor") return null;
     return (
       <div className="cr-param" key={id}>
         <div className="cr-param-head">
@@ -765,6 +877,29 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
           step={info.step}
           onChange={onChange}
         />
+      </div>
+    );
+  };
+
+  const effectsOn = (st?.params.effectsEnabled ?? 1) !== 0;
+  const renderEnum = (id: string, value: number, onChange: (v: number) => void) => {
+    const info = PARAM_INFO.get(id);
+    if (!info) return null;
+    const keys = id === "mixerColor" ? MIXER_COLORS : VIGNETTE_STYLES;
+    return (
+      <div className="cr-param" key={id}>
+        <div className="cr-param-head">
+          <span className="cr-param-label">{info.label}</span>
+          <select
+            className="cr-param-select"
+            value={Math.round(value)}
+            onChange={(e) => onChange(Number(e.target.value))}
+          >
+            {keys.map((key, i) => (
+              <option key={key} value={i}>{(zh.dialog as Record<string, string>)[key]}</option>
+            ))}
+          </select>
+        </div>
       </div>
     );
   };
@@ -876,11 +1011,144 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
             })}
           </div>
           <div className="cr-params">
-            {tab !== "masking" && st && curTab.params.map((id) =>
-              renderParam(id, st.params[id] ?? PARAM_INFO.get(id)?.def ?? 0, (v) => setParam(id, v)),
+            {tab !== "masking" && st && (
+              <>
+                {tab === "effects" && (
+                  <div className="cr-effects-head">
+                    <span>{zh.dialog.crEffectsPanel}</span>
+                    <button
+                      className="cr-mask-eye"
+                      title={effectsOn ? zh.dialog.crEffectsOff : zh.dialog.crEffectsOn}
+                      onClick={() => setParam("effectsEnabled", effectsOn ? 0 : 1)}
+                    >{effectsOn ? "◉" : "○"}</button>
+                  </div>
+                )}
+                {curTab.params.map((id) => {
+                  const v = st.params[id] ?? PARAM_INFO.get(id)?.def ?? 0;
+                  if (id === "vignetteStyle" || id === "mixerColor") return renderEnum(id, v, (next) => setParam(id, next));
+                  return renderParam(id, v, (next) => setParam(id, next));
+                })}
+              </>
             )}
-            {tab === "curve" && <p className="cr-tab-hint">{zh.dialog.crCurveHint}</p>}
-            {tab === "mixer" && <p className="cr-tab-hint">{zh.dialog.crMixerHint}</p>}
+            {tab === "curve" && (
+              <>
+                <div className="cr-curve-tools">
+                  <span className="cr-curve-channel-label">{zh.dialog.crPcChannel}</span>
+                  {[zh.dialog.crPcMaster, "R", "G", "B"].map((label, i) => (
+                    <button
+                      key={label}
+                      className={`cr-curve-channel${(st?.params.curveChannel ?? 3) === i ? " is-active" : ""}`}
+                      onClick={() => setParam("curveChannel", i)}
+                    >{label}</button>
+                  ))}
+                  <button
+                    className={`cr-curve-tat${curveTat ? " is-active" : ""}`}
+                    title={zh.dialog.crPcCurveTat}
+                    onClick={() => setCurveTat((v) => !v)}
+                  >T</button>
+                  <button
+                    className="cr-mask-eye"
+                    title={(st?.params.curveEnabled ?? 1) !== 0 ? zh.dialog.crEffectsOff : zh.dialog.crEffectsOn}
+                    onClick={() => setParam("curveEnabled", (st?.params.curveEnabled ?? 1) !== 0 ? 0 : 1)}
+                  >{(st?.params.curveEnabled ?? 1) !== 0 ? "◉" : "○"}</button>
+                </div>
+                <p className="cr-tab-hint">{curveTat ? zh.dialog.crPcCurveTatHint : zh.dialog.crCurveHint}</p>
+              </>
+            )}
+            {tab === "mixer" && (
+              <>
+                <p className="cr-tab-hint">{zh.dialog.crMixerHint}</p>
+                <div className="cr-pc-head">
+                  <span>{zh.dialog.crPointColor}</span>
+                  <button
+                    className={`cr-pc-picker${pcPicker ? " is-active" : ""}`}
+                    title={zh.dialog.crPcPick}
+                    onClick={() => setPcPicker((v) => !v)}
+                  >⌖</button>
+                  {pcSamples.map((s, i) => (
+                    <button
+                      key={i}
+                      className={`cr-pc-swatch${pcIndex === i ? " is-active" : ""}`}
+                      style={{ background: `rgb(${s.rgb[0]},${s.rgb[1]},${s.rgb[2]})` }}
+                      title={zh.dialog.crPcSelect}
+                      onClick={() => setPcIndex(i)}
+                      onContextMenu={(e) => { e.preventDefault(); setPointColors(pcSamples.filter((_, k) => k !== i)); }}
+                    />
+                  ))}
+                </div>
+                {pcSamples[pcIndex] ? (
+                  <div className="cr-pc-body">
+                    <div className="cr-pc-field-row">
+                      <div
+                        className="cr-pc-field"
+                        onPointerDown={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                          const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                          patchPointColor(pcIndex, {
+                            hue: Math.round((nx - 0.5) * 360),
+                            saturation: Math.round((1 - ny) * 100),
+                          });
+                        }}
+                      >
+                        <span
+                          className="cr-pc-dot"
+                          style={{
+                            left: `${50 + pcSamples[pcIndex].hue / 3.6}%`,
+                            top: `${100 - pcSamples[pcIndex].saturation}%`,
+                          }}
+                        />
+                      </div>
+                      <div
+                        className="cr-pc-lum"
+                        onPointerDown={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                          patchPointColor(pcIndex, { luminance: Math.round(100 - ny * 200) });
+                        }}
+                      >
+                        <span
+                          className="cr-pc-lum-dot"
+                          style={{ top: `${50 - pcSamples[pcIndex].luminance / 2}%` }}
+                        />
+                      </div>
+                    </div>
+                    {(["hue", "saturation", "luminance", "variance", "range"] as const).map((key) => {
+                      const labels: Record<string, string> = {
+                        hue: zh.dialog.crPcHue,
+                        saturation: zh.dialog.crPcSat,
+                        luminance: zh.dialog.crPcLum,
+                        variance: zh.dialog.crPcVariance,
+                        range: zh.dialog.crPcRange,
+                      };
+                      const min = key === "hue" ? -180 : key === "range" ? 0 : -100;
+                      const max = key === "hue" ? 180 : key === "range" ? 100 : 100;
+                      return (
+                        <div className="cr-param" key={key}>
+                          <div className="cr-param-head">
+                            <span className="cr-param-label">{labels[key]}</span>
+                            <span className="cr-param-value">{Math.round(pcSamples[pcIndex][key])}</span>
+                          </div>
+                          <RangeInput
+                            value={pcSamples[pcIndex][key]}
+                            min={min}
+                            max={max}
+                            step={1}
+                            onChange={(v) => patchPointColor(pcIndex, { [key]: v })}
+                          />
+                        </div>
+                      );
+                    })}
+                    <button
+                      className={`cr-pc-visual${pcVisual ? " is-active" : ""}`}
+                      onClick={() => setPcVisual((v) => !v)}
+                    >{zh.dialog.crPcVisual}</button>
+                  </div>
+                ) : (
+                  <p className="cr-tab-hint">{zh.dialog.crPcEmpty}</p>
+                )}
+              </>
+            )}
             {tab === "grading" && previewCanvas && (
               <div className="cr-grading">
                 <p className="cr-tab-hint">{zh.dialog.crGradingHint}</p>

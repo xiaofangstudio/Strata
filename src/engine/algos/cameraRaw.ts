@@ -176,6 +176,12 @@ export interface VignetteOptions {
   midpoint?: number;
   /** 高光保护 0..100。 */
   highlights?: number;
+  /** 0 高光优先 / 1 颜色优先 / 2 绘画叠加。 */
+  style?: number;
+  /** -100 椭圆 .. +100 圆。 */
+  roundness?: number;
+  /** 0..100 羽化。 */
+  feather?: number;
 }
 
 /** 8 色带 mixer 预设：0 中性、1 暖橙、2 冷蓝、3 青橙、4 褪色胶片。 */
@@ -204,23 +210,40 @@ export function applyVignette(img: RgbaBuffer, opts: VignetteOptions): void {
   const ax = Math.max(1, cx);
   const ay = Math.max(1, cy);
   const mid = Math.min(0.95, Math.max(0.05, (opts.midpoint ?? 50) / 100));
+  const feather = Math.max(0, Math.min(100, opts.feather ?? 50)) / 100;
   const e0 = mid * 0.7;
-  const e1 = Math.max(e0 + 0.05, mid * 0.7 + 0.55);
+  const e1 = Math.max(e0 + 0.02, mid * 0.7 + 0.06 + feather * 0.55);
   const hl = Math.max(0, Math.min(100, opts.highlights ?? 0)) / 100;
+  const style = Math.round(Math.max(0, Math.min(2, opts.style ?? 0)));
+  const round = Math.max(-100, Math.min(100, opts.roundness ?? 0)) / 100;
+  // 负值拉成椭圆，正值趋近正圆；与截图里的「圆度」滑杆一致。
+  const yScale = 1 - round * 0.35;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       const i = (y * w + x) * 4;
       if (d[i + 3] === 0) continue;
-      const r = Math.hypot((x - cx) / ax, (y - cy) / ay) / Math.SQRT2;
+      const r = Math.hypot((x - cx) / ax, (y - cy) / (ay * yScale)) / Math.SQRT2;
       const m = smoothstep(e0, e1, r);
       if (m <= 0) continue;
+      const before = [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255];
+      const l = 0.2126 * before[0] + 0.7152 * before[1] + 0.0722 * before[2];
       // 正 amount → gain<1 压暗四角；负 amount → gain>1 提亮四角
       let gain = 2 ** (-amt * 2 * m);
-      if (amt < 0 && hl > 0) {
-        const l = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+      if (amt < 0 && hl > 0 && style === 0) {
         gain += (1 - gain) * smoothstep(0.6, 1, l) * hl;
       }
-      for (let c = 0; c < 3; c += 1) d[i + c] = Math.round(clamp01((d[i + c] / 255) * gain) * 255);
+      for (let c = 0; c < 3; c += 1) {
+        let v = clamp01(before[c] * gain);
+        if (style === 1) {
+          // 颜色优先：保留原色相/饱和度比例，只压亮度。
+          v = clamp01(v + (before[c] - l) * m * Math.abs(amt) * 0.4);
+        } else if (style === 2) {
+          // 绘画叠加：直接和黑/白混合。
+          const t = Math.abs(amt) * m * 0.85;
+          v = clamp01(before[c] * (1 - t) + (amt < 0 ? 1 : 0) * t);
+        }
+        d[i + c] = Math.round(v * 255);
+      }
     }
   }
 }
