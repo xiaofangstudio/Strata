@@ -776,6 +776,9 @@ export default function EditorShell({
   const [shape, setShape] = useTuningState<ShapeSettings>(DEFAULT_SHAPE);
   /** 仿制 / 修复的取样点（Alt + 单击设定），null 表示还没取样 */
   const [anchor, setAnchor] = useState<Point | null>(null);
+  /** 色彩取样器（PS 直方图面板的取样器工具）：最多 9 个，读数随合成更新 */
+  const [colorSamplers, setColorSamplers] = useState<{ x: number; y: number; rgb: [number, number, number] }[]>([]);
+  const [samplerMode, setSamplerMode] = useState(false);
   const [tolerance, setTolerance] = useTuningState(32);
   /** 魔棒「对所有图层取样」：开着时按合成结果取色，而不是只看当前层 */
   const [sampleAllLayers, setSampleAllLayers] = useState(false);
@@ -2914,7 +2917,7 @@ export default function EditorShell({
 
       const ft = freeTRef.current;
 
-      if (ft || path || anchorPt || painted || radial || perspectiveActive || moveRead) {
+      if (ft || path || anchorPt || painted || radial || perspectiveActive || moveRead || colorSamplers.length > 0) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, c.width, c.height);
         const k = dpr * scale;
@@ -3070,6 +3073,34 @@ export default function EditorShell({
           ctx.restore();
         }
 
+        // 色彩取样器：编号圆标 + 十字（PS 直方图面板的取样器工具）
+        if (colorSamplers.length > 0) {
+          const u = 1 / scale;
+          ctx.save();
+          ctx.font = `${11 * u}px "Segoe UI", system-ui, sans-serif`;
+          colorSamplers.forEach((s, i) => {
+            const r = 7 * u;
+            ctx.lineWidth = 2 * u;
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+            ctx.fillStyle = "rgba(30, 120, 255, 0.9)";
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(String(i + 1), s.x - 3.5 * u, s.y + 4 * u);
+            ctx.strokeStyle = "rgba(255,255,255,0.85)";
+            ctx.lineWidth = 1.2 * u;
+            ctx.beginPath();
+            ctx.moveTo(s.x - 11 * u, s.y);
+            ctx.lineTo(s.x - r - 2 * u, s.y);
+            ctx.moveTo(s.x + r + 2 * u, s.y);
+            ctx.lineTo(s.x + 11 * u, s.y);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
         // 自由变换框：外框 + 八手柄 + 顶部旋转圆点，全部按屏幕像素恒定大小画。
         // 手柄带出现淡入 / 抓取收缩 / 抓取光环，不再硬弹出来（用户说的「手指动画」）。
         if (ft) {
@@ -3163,7 +3194,7 @@ export default function EditorShell({
 
     raf = requestAnimationFrame(paint);
     return () => cancelAnimationFrame(raf);
-  }, [docW, docH, scale, antsPath, selDragging, shapeDragging, anchor, tool, freeActive, smartGuides, guides, polyPts, brush.symmetry, brush.radialSectors, brush.radialMirror, perspective.mode]);
+  }, [docW, docH, scale, antsPath, selDragging, shapeDragging, anchor, tool, freeActive, smartGuides, guides, polyPts, brush.symmetry, brush.radialSectors, brush.radialMirror, perspective.mode, colorSamplers]);
 
   /**
    * 洋葱皮幽灵帧：画在主画布下方的独立画布上。
@@ -3347,6 +3378,41 @@ export default function EditorShell({
       if (levelPick) {
         levelPickRef.current = null;
         levelPick(p.x, p.y, { shift: e.shiftKey, alt: e.altKey });
+        return;
+      }
+
+      // 色彩取样器模式：Alt+点击删最近的一个，普通点击取样（上限 9 个），
+      // 读数显示在直方图面板里。取完退出模式，不吞后续画布操作。
+      if (samplerMode) {
+        if (e.altKey && colorSamplers.length > 0) {
+          let best = 0;
+          let bestD = Infinity;
+          colorSamplers.forEach((s, i) => {
+            const d = Math.hypot(s.x - p.x, s.y - p.y);
+            if (d < bestD) { bestD = d; best = i; }
+          });
+          setColorSamplers(colorSamplers.filter((_, i) => i !== best));
+        } else if (colorSamplers.length < 9) {
+          const cv = compRef.current;
+          let rgb: [number, number, number] = [0, 0, 0];
+          if (cv) {
+            try {
+              const ctx = cv.getContext("2d", { willReadFrequently: true });
+              if (ctx) {
+                const d = ctx.getImageData(
+                  Math.max(0, Math.min(cv.width - 1, Math.round(p.x))),
+                  Math.max(0, Math.min(cv.height - 1, Math.round(p.y))),
+                  1, 1,
+                ).data;
+                rgb = [d[0], d[1], d[2]];
+              }
+            } catch { /* 跨域画布读不到就置 0 */ }
+          }
+          setColorSamplers([...colorSamplers, { x: p.x, y: p.y, rgb }]);
+        } else {
+          setToast(zh.panel.samplerMax);
+        }
+        setSamplerMode(false);
         return;
       }
 
@@ -3882,6 +3948,8 @@ export default function EditorShell({
       extras,
       docW,
       docH,
+      samplerMode,
+      colorSamplers,
     ],
   );
 
@@ -10968,6 +11036,11 @@ export default function EditorShell({
         setPolyPts(null);
         return;
       }
+      // 色彩取样器模式：反悔时 Esc 直接退出，不用非得先点一下画布
+      if (samplerMode) {
+        setSamplerMode(false);
+        return;
+      }
       // 变换进行中：Esc 优先放弃变换（PS 的老规矩）
       if (cancelFreeTransform()) return;
       if (strokeRef.current || smudgeRef.current || mixerStrokeRef.current || adjustPaintRef.current) {
@@ -12013,6 +12086,10 @@ export default function EditorShell({
               layerSource={
                 activeLayer(doc)?.kind === "pixel" ? activeLayer(doc)!.surface : null
               }
+              samplers={colorSamplers}
+              samplerActive={samplerMode}
+              onToggleSampler={() => setSamplerMode((v) => !v)}
+              onRemoveSampler={(i) => setColorSamplers(colorSamplers.filter((_, k) => k !== i))}
             />
           }
           scopes={<ScopesPanel source={compRef.current} />}

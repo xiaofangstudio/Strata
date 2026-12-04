@@ -3,7 +3,7 @@
  * 左上蓝三角 = 阴影剪贴，右上红三角 = 高光剪贴；没有剪贴时两个计数都为 0。
  */
 import { describe, expect, it } from "vitest";
-import { clippingFromStats, type HistStats } from "../../src/ui/components/HistogramPanel";
+import { clippingFromStats, formatHistogramHover, type HistStats } from "../../src/ui/components/HistogramPanel";
 
 function statsWith(bins: Partial<Record<"r" | "g" | "b", [number, number]>>): HistStats {
   const mk = (pair?: [number, number]) => {
@@ -25,6 +25,20 @@ function statsWith(bins: Partial<Record<"r" | "g" | "b", [number, number]>>): Hi
     pixels: 1,
   };
 }
+
+describe("formatHistogramHover", () => {
+  it("先报色阶再报三通道计数，不把计数误写成 RGB 读数", () => {
+    const s = statsWith({ r: [35, 12], g: [35, 7], b: [35, 3] });
+    expect(formatHistogramHover(s, 35, "色阶")).toBe("色阶:35  R:12  G:7  B:3");
+  });
+
+  it("空直方图不显示读数", () => {
+    const s = statsWith({});
+    s.max = 0;
+    expect(formatHistogramHover(s, 0, "色阶")).toBeNull();
+    expect(formatHistogramHover(null, 0, "色阶")).toBeNull();
+  });
+});
 
 describe("clippingFromStats", () => {
   it("无统计数据时两个警告都关", () => {

@@ -40,3 +40,101 @@
 .hist-stats > span {
   min-width: 0;
 }
+
+/* 直方图右键菜单（显示矢量示波器 / 肤色线 / 红 3 点钟 / Lab 读数） */
+.hist-menu {
+  position: absolute;
+  z-index: 30;
+  min-width: 150px;
+  background: var(--surface, #1a1a1f);
+  border: 1px solid var(--border, #2b2b2f);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.hist-menu > button {
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--text, #e8e8ec);
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.hist-menu > button:hover {
+  background: var(--surface-2, #26262c);
+}
+
+/* 指针 RGB 读数悬浮条 */
+.hist-hover {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  border-radius: 4px;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+
+/* 色彩取样器按钮与读数列表 */
+.hist-sampler-btn {
+  border: 1px solid var(--border, #2b2b2f);
+  background: var(--surface-2, #26262c);
+  color: var(--text, #e8e8ec);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hist-sampler-btn.is-on {
+  outline: 1.5px solid var(--accent, #6a9cff);
+}
+.hist-samplers {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hist-sampler-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.hist-sampler-mark {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(30, 120, 255, 0.9);
+  color: #fff;
+  font-size: 9px;
+}
+.hist-sampler-del {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.hist-sampler-del:hover {
+  opacity: 1;
+}
+
+/* 右键菜单 / 悬浮读数的定位锚 */
+.dock-panel {
+  position: relative;
+}

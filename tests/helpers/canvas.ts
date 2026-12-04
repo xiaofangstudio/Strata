@@ -139,10 +139,38 @@ export class StubContext2D {
    */
   pixelData: Uint8ClampedArray | null = null;
 
-  getImageData(): { data: Uint8ClampedArray; width: number; height: number } {
-    const { width, height } = this.canvas;
-    if (this.pixelData) return { data: this.pixelData, width, height };
-    return { data: new Uint8ClampedArray(width * height * 4), width, height };
+  /**
+   * 按真实 Canvas2D 语义裁切 (sx,sy,sw,sh)。
+   * 旧替身无论传什么坐标都从 (0,0) 读，导致「按取样点读 1×1 像素」这类逻辑测不出来。
+   */
+  getImageData(sx = 0, sy = 0, sw = this.canvas.width, sh = this.canvas.height): {
+    data: Uint8ClampedArray;
+    width: number;
+    height: number;
+  } {
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const w = Math.max(0, Math.floor(sw));
+    const h = Math.max(0, Math.floor(sh));
+    const out = new Uint8ClampedArray(w * h * 4);
+    if (!this.pixelData || w === 0 || h === 0) return { data: out, width: w, height: h };
+    const x0 = Math.floor(sx);
+    const y0 = Math.floor(sy);
+    for (let y = 0; y < h; y += 1) {
+      const ty = y0 + y;
+      if (ty < 0 || ty >= ch) continue;
+      for (let x = 0; x < w; x += 1) {
+        const tx = x0 + x;
+        if (tx < 0 || tx >= cw) continue;
+        const from = (ty * cw + tx) * 4;
+        const to = (y * w + x) * 4;
+        out[to] = this.pixelData[from];
+        out[to + 1] = this.pixelData[from + 1];
+        out[to + 2] = this.pixelData[from + 2];
+        out[to + 3] = this.pixelData[from + 3];
+      }
+    }
+    return { data: out, width: w, height: h };
   }
   putImageData(
     img?: { data: Uint8ClampedArray; width?: number; height?: number },

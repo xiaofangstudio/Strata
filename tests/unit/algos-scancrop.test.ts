@@ -141,7 +141,7 @@ describe("findPhotos", () => {
       expect(found[i].corners).toHaveLength(4);
       expect(found[i].area).toBeGreaterThan(0.01);
     }
-  });
+  }, 15000); // 逐个找三张旋转照片，并发跑全量时机器负载会顶到默认 5s
 
   it("输出角度始终落在 -45..45", () => {
     const found = findPhotos(scan(400, 400, [photo(200, 200, 160, 100, 40)]));

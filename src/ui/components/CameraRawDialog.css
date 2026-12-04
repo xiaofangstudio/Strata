@@ -610,7 +610,14 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   cursor: crosshair;
-  background: linear-gradient(to top, #f4f4f4, hsl(0 70% 55%), hsl(60 80% 55%), hsl(120 70% 45%), hsl(180 70% 50%), hsl(240 70% 60%), hsl(300 70% 55%), hsl(360 70% 55%));
+  touch-action: none;
+  /* 横轴色相 -180..180（青→蓝→洋红→红→黄→绿→青），纵轴饱和度 100→0。
+     上层白遮罩让底部收成灰色，dot 的位置才和背景颜色对得上。 */
+  background:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 1) 100%),
+    linear-gradient(to right,
+      hsl(180 80% 50%), hsl(240 80% 50%), hsl(300 80% 50%), hsl(360 80% 50%),
+      hsl(60 80% 50%), hsl(120 80% 50%), hsl(180 80% 50%));
 }
 
 .cr-pc-dot,
@@ -631,6 +638,7 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   cursor: ns-resize;
+  touch-action: none;
   background: linear-gradient(to bottom, #fff, #b88, #884, #442, #000);
 }
 

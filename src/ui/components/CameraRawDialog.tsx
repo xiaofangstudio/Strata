@@ -56,6 +56,8 @@ import {
 } from "../../core/rawMasks";
 import {
   newPointColorSample,
+  pointColorFromField,
+  pointColorFromLumBar,
   pointColorMaskAlpha,
   type PointColorSample,
 } from "../../engine/algos/pointColor";
@@ -244,6 +246,8 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
   const [curveTat, setCurveTat] = useState(false);
   const curveTatRef = useRef<{ band: string; start: number; y: number } | null>(null);
   const dragRef = useRef<{ kind: RawMaskKind; id: string; last?: { x: number; y: number } } | null>(null);
+  /** 点颜色色域窗格 / 明亮度条：按下后捕获指针，拖动全程连续跟手。 */
+  const pcDragRef = useRef<"field" | "lum" | null>(null);
   const rebuildFrame = useRef<number | null>(null);
   const rebuildPending = useRef<{ id: string; parts: RawMaskPart[] } | null>(null);
 
@@ -423,22 +427,66 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
     return () => window.clearTimeout(t);
   }, [paramsKey, rawState, st, buildRawDoc, rawTargetId]);
 
+  // 高频拖动必须用函数式 setWork：同一帧里连发多个 pointermove 也不会互相覆盖。
   const setParam = useCallback((id: string, value: number) => {
-    if (!st || !layer) return;
-    setWork(setDocAdjust(work, layer.id, { ...st, params: { ...st.params, [id]: value } }));
-  }, [work, layer, st]);
+    if (!layer) return;
+    setWork((prev) => {
+      const cur = prev.layers.find((l) => l.id === layer.id)?.adjust;
+      if (!cur) return prev;
+      return setDocAdjust(prev, layer.id, { ...cur, params: { ...cur.params, [id]: value } });
+    });
+  }, [layer]);
 
   const pcSamples: PointColorSample[] = st?.pointColors ?? [];
   const setPointColors = useCallback((next: PointColorSample[]) => {
-    if (!st || !layer) return;
+    if (!layer) return;
     const clean = next.slice(0, 8);
-    setWork(setDocAdjust(work, layer.id, { ...st, pointColors: clean }));
-  }, [work, layer, st]);
+    setWork((prev) => {
+      const cur = prev.layers.find((l) => l.id === layer.id)?.adjust;
+      if (!cur) return prev;
+      return setDocAdjust(prev, layer.id, { ...cur, pointColors: clean });
+    });
+  }, [layer]);
   const patchPointColor = useCallback((index: number, patch: Partial<PointColorSample>) => {
-    const cur = st?.pointColors ?? [];
-    if (!cur[index]) return;
-    setPointColors(cur.map((s, i) => (i === index ? { ...s, ...patch } : s)));
-  }, [st, setPointColors]);
+    if (!layer) return;
+    setWork((prev) => {
+      const target = prev.layers.find((l) => l.id === layer.id);
+      const cur = target?.adjust;
+      if (!cur?.pointColors?.[index]) return prev;
+      const next = cur.pointColors.map((s, i) => (i === index ? { ...s, ...patch } : s));
+      return setDocAdjust(prev, layer.id, { ...cur, pointColors: next.slice(0, 8) });
+    });
+  }, [layer]);
+
+  const applyPcDrag = useCallback((kind: "field" | "lum", e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+    patchPointColor(pcIndex, kind === "field" ? pointColorFromField(nx, ny) : pointColorFromLumBar(ny));
+  }, [patchPointColor, pcIndex]);
+
+  const beginPcDrag = useCallback((kind: "field" | "lum", e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pcSamples[pcIndex]) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pcDragRef.current = kind;
+    applyPcDrag(kind, e);
+  }, [pcSamples, pcIndex, applyPcDrag]);
+
+  const movePcDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pcDragRef.current) return;
+    e.preventDefault();
+    applyPcDrag(pcDragRef.current, e);
+  }, [applyPcDrag]);
+
+  const endPcDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pcDragRef.current) return;
+    pcDragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  }, []);
 
   /** 把调整层的参数写回工作文档（不另造 setAdjust 依赖，避免状态引用漂移）。 */
   function setDocAdjust(d: StrataDoc, layerId: string, adjust: NonNullable<StrataLayer["adjust"]>): StrataDoc {
@@ -1062,7 +1110,8 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
                   <span>{zh.dialog.crPointColor}</span>
                   <button
                     className={`cr-pc-picker${pcPicker ? " is-active" : ""}`}
-                    title={zh.dialog.crPcPick}
+                    aria-pressed={pcPicker}
+                    title={pcPicker ? zh.dialog.crPcPickCancel : zh.dialog.crPcPick}
                     onClick={() => setPcPicker((v) => !v)}
                   >⌖</button>
                   {pcSamples.map((s, i) => (
@@ -1081,15 +1130,11 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
                     <div className="cr-pc-field-row">
                       <div
                         className="cr-pc-field"
-                        onPointerDown={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-                          const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-                          patchPointColor(pcIndex, {
-                            hue: Math.round((nx - 0.5) * 360),
-                            saturation: Math.round((1 - ny) * 100),
-                          });
-                        }}
+                        onPointerDown={(e) => beginPcDrag("field", e)}
+                        onPointerMove={movePcDrag}
+                        onPointerUp={endPcDrag}
+                        onPointerCancel={endPcDrag}
+                        onLostPointerCapture={endPcDrag}
                       >
                         <span
                           className="cr-pc-dot"
@@ -1101,11 +1146,11 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
                       </div>
                       <div
                         className="cr-pc-lum"
-                        onPointerDown={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-                          patchPointColor(pcIndex, { luminance: Math.round(100 - ny * 200) });
-                        }}
+                        onPointerDown={(e) => beginPcDrag("lum", e)}
+                        onPointerMove={movePcDrag}
+                        onPointerUp={endPcDrag}
+                        onPointerCancel={endPcDrag}
+                        onLostPointerCapture={endPcDrag}
                       >
                         <span
                           className="cr-pc-lum-dot"

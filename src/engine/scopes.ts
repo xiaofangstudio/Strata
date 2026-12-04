@@ -160,3 +160,30 @@ export function binIntensity(v: number, max: number): number {
   if (v <= 0 || max <= 0) return 0;
   return Math.min(1, Math.log1p(v) / Math.log1p(max));
 }
+
+/* ------------------------------------------------------------ 取色读数 */
+
+/**
+ * sRGB（0–255）→ CIE L*a*b*（D65）。
+ *
+ * 直方图 / 取样器读数的 Lab 模式用：先逆 gamma 到线性光，过 sRGB 矩阵
+ * 到 XYZ，再按 D65 白点归一。纯函数，node 里可单测。
+ */
+export function srgbToLab(r: number, g: number, b: number): [number, number, number] {
+  const lin = (v: number): number => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const R = lin(r);
+  const G = lin(g);
+  const B = lin(b);
+  // sRGB → XYZ（D65）
+  const x = R * 0.4124564 + G * 0.3575761 + B * 0.1804375;
+  const y = R * 0.2126729 + G * 0.7151522 + B * 0.072175;
+  const z = R * 0.0193339 + G * 0.119192 + B * 0.9503041;
+  const f = (t: number): number => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x / 0.95047);
+  const fy = f(y / 1.0);
+  const fz = f(z / 1.08883);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}

@@ -2,6 +2,8 @@
 import { describe, expect, it } from "vitest";
 import {
   newPointColorSample,
+  pointColorFromField,
+  pointColorFromLumBar,
   pointColorMaskAlpha,
   pointColorWeight,
   type PointColorSample,
@@ -100,6 +102,20 @@ describe("点颜色", () => {
     const before = Array.from(img.data);
     applyPixelAdjust(st, img as unknown as ImageData);
     expect(Array.from(img.data)).toEqual(before);
+  });
+});
+
+describe("点颜色窗格拖动映射", () => {
+  it("色域窗格横轴色相、纵轴饱和度，边缘夹取", () => {
+    expect(pointColorFromField(0.5, 0.5)).toEqual({ hue: 0, saturation: 50 });
+    expect(pointColorFromField(1, 0)).toEqual({ hue: 180, saturation: 100 });
+    expect(pointColorFromField(-3, 4)).toEqual({ hue: -180, saturation: 0 });
+  });
+
+  it("明亮度条上 +100 / 下 -100，越界夹取", () => {
+    expect(pointColorFromLumBar(0)).toEqual({ luminance: 100 });
+    expect(pointColorFromLumBar(1)).toEqual({ luminance: -100 });
+    expect(pointColorFromLumBar(-2)).toEqual({ luminance: 100 });
   });
 });
 

@@ -36,6 +36,24 @@ export function newPointColorSample(rgb: [number, number, number]): PointColorSa
   return { rgb, hue: 0, saturation: 0, luminance: 0, variance: 0, range: 50, visible: true };
 }
 
+/**
+ * 点颜色色域窗格（横轴色相、纵轴饱和度）的归一化落点 → 样本参数。
+ * 抽出纯函数是为了让「拖动跟手」的映射能被单测钉死，UI 只负责取矩形。
+ */
+export function pointColorFromField(nx: number, ny: number): { hue: number; saturation: number } {
+  const x = clamp01(nx);
+  const y = clamp01(ny);
+  return {
+    hue: Math.round((x - 0.5) * 360),
+    saturation: Math.round((1 - y) * 100),
+  };
+}
+
+/** 点颜色明亮度竖条（上 +100 / 下 -100）的归一化落点 → 样本参数。 */
+export function pointColorFromLumBar(ny: number): { luminance: number } {
+  return { luminance: Math.round(100 - clamp01(ny) * 200) };
+}
+
 function hueDistance(a: number, b: number): number {
   const d = Math.abs(a - b);
   return Math.min(d, 1 - d);
