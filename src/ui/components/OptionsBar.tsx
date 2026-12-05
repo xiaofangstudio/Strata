@@ -480,6 +480,37 @@ function PerspectiveControls({ c }: { c: Ctx }) {
   );
 }
 
+/** 形状描边的离散选项：与 PS 选项栏同顺序（类型 → 对齐 → 端点 → 角点）。 */
+function StrokeSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  options: readonly string[];
+  onChange: (v: number) => void;
+}) {
+  return (
+    <span className="opt">
+      <span className="opt-label">{label}</span>
+      <select
+        className="opt-select"
+        value={value}
+        aria-label={label}
+        onChange={(e) => onChange(Number(e.target.value))}
+      >
+        {options.map((text, i) => (
+          <option key={text} value={i}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
 function buildControls(tool: ToolId, c: Ctx): Built {
   // 涂抹：沿用画笔的笔尖 / 尺寸 / 硬度 / 流量，颜色由画布决定，另给一个推挤力度
   if (isSmudgeTool(tool)) {
@@ -1217,10 +1248,61 @@ function buildControls(tool: ToolId, c: Ctx): Built {
           onChange={(v) => c.onShape({ strokeWidth: v })}
           suffix="px"
         />,
+        <StrokeSelect
+          key="stroke-type"
+          label={zh.options.shapeStrokeType}
+          value={st.strokeType}
+          options={[zh.options.strokeSolid, zh.options.strokeDashed, zh.options.strokeDotted]}
+          onChange={(v) => c.onShape({ strokeType: v })}
+        />,
       ],
       extra: (
         <>
           <p className="opt-note">{note}</p>
+          <StrokeSelect
+            label={zh.options.shapeStrokeAlign}
+            value={st.strokeAlign}
+            options={[
+              zh.options.strokeAlignCenter,
+              zh.options.strokeAlignInside,
+              zh.options.strokeAlignOutside,
+            ]}
+            onChange={(v) => c.onShape({ strokeAlign: v })}
+          />
+          <StrokeSelect
+            label={zh.options.shapeLineCap}
+            value={st.lineCap}
+            options={[zh.options.capButt, zh.options.capRound, zh.options.capSquare]}
+            onChange={(v) => c.onShape({ lineCap: v })}
+          />
+          <StrokeSelect
+            label={zh.options.shapeLineJoin}
+            value={st.lineJoin}
+            options={[zh.options.joinMiter, zh.options.joinRound, zh.options.joinBevel]}
+            onChange={(v) => c.onShape({ lineJoin: v })}
+          />
+          {(st.strokeType === 1 || st.strokeType === 2) && (
+            <div className="opt-extra-row">
+              <NumericField
+                label={zh.options.shapeDash}
+                value={st.dashLength}
+                min={1}
+                max={200}
+                step={1}
+                dec={0}
+                onChange={(v) => c.onShape({ dashLength: v })}
+              />
+              <NumericField
+                label={zh.options.shapeGap}
+                value={st.gapLength}
+                min={1}
+                max={200}
+                step={1}
+                dec={0}
+                onChange={(v) => c.onShape({ gapLength: v })}
+              />
+            </div>
+          )}
           {tool === "shapeStar" && (
             <>
               <NumericField

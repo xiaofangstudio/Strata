@@ -4,6 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { zh } from "../i18n";
 import {
   IMAGE_EXTENSIONS,
+  PSD_EXTENSIONS,
   fileStat,
   loadImage,
   makeThumbnail,
@@ -124,8 +125,8 @@ export default function StartPage({
         directory: false,
         filters: [
           {
-            name: "图片 / Strata 工程",
-            extensions: [...IMAGE_EXTENSIONS, STRATA_EXTENSION],
+            name: "图片 / 工程 / PSD",
+            extensions: [...IMAGE_EXTENSIONS, STRATA_EXTENSION, ...PSD_EXTENSIONS],
           },
         ],
       });

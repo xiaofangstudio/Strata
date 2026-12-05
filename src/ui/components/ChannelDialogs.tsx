@@ -6,7 +6,7 @@
  * 画面；确定才由 EditorShell 进一条历史。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import { zh } from "../../i18n";
 import type { StrataDoc } from "../../core/document";
 import {
@@ -42,7 +42,7 @@ export function SaveSelectionDialog({ doc, onApply, onClose }: DocProps) {
     onApply(saveSelectionAsChannel(doc, name));
   };
   return (
-    <Modal
+    <DraggableModal id="channel-save"
       title={zh.dialog.channelSaveTitle}
       onClose={onClose}
       width={400}
@@ -75,7 +75,7 @@ export function SaveSelectionDialog({ doc, onApply, onClose }: DocProps) {
         </label>
         {!hasSel && <p className="cd-empty">{zh.dialog.channelSaveEmpty}</p>}
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }
 
@@ -120,7 +120,7 @@ export function LoadSelectionDialog({
   };
 
   return (
-    <Modal
+    <DraggableModal id="channel-load"
       title={zh.dialog.channelLoadTitle}
       onClose={cancel}
       width={400}
@@ -163,7 +163,7 @@ export function LoadSelectionDialog({
           </select>
         </label>
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }
 
@@ -225,7 +225,7 @@ export function ChannelCalcDialog({ doc, onApply, onClose }: DocProps) {
   };
 
   return (
-    <Modal
+    <DraggableModal id="channel-calc"
       title={zh.dialog.channelCalcTitle}
       onClose={onClose}
       width={440}
@@ -311,7 +311,7 @@ export function ChannelCalcDialog({ doc, onApply, onClose }: DocProps) {
         </label>
         {same && <p className="cd-empty">{zh.dialog.channelCalcSame}</p>}
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }
 

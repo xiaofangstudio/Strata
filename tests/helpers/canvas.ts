@@ -37,6 +37,16 @@ export class StubContext2D {
   lineCap = "butt";
   lineJoin = "miter";
   miterLimit = 10;
+  /** 当前虚线样式；形状描边选项（实线/虚线/点线）会写这里。 */
+  readonly lineDash: number[] = [];
+  setLineDash(dash: number[]): void {
+    this.lineDash.length = 0;
+    this.lineDash.push(...dash);
+    this.track("setLineDash");
+  }
+  getLineDash(): number[] {
+    return [...this.lineDash];
+  }
 
   constructor(canvas: StubCanvas) {
     this.canvas = canvas;
@@ -107,9 +117,16 @@ export class StubContext2D {
     this.track("createRadialGradient");
     return { addColorStop: () => {} };
   }
-  createLinearGradient(): { addColorStop: () => void } {
+  /** 记录渐变起止点与色标，供图层样式渐变叠加的真值测试断言。 */
+  readonly linearGradients: {
+    x0: number; y0: number; x1: number; y1: number;
+    stops: { at: number; css: string }[];
+  }[] = [];
+  createLinearGradient(x0 = 0, y0 = 0, x1 = 0, y1 = 0): { addColorStop: (at: number, css: string) => void } {
     this.track("createLinearGradient");
-    return { addColorStop: () => {} };
+    const rec = { x0, y0, x1, y1, stops: [] as { at: number; css: string }[] };
+    this.linearGradients.push(rec);
+    return { addColorStop: (at, css) => { rec.stops.push({ at, css }); } };
   }
   /** 纹理平铺：替身只回一个非空壳，`applyTextureMask` 便会走到 fillRect。 */
   createPattern(): object {

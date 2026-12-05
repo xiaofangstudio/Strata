@@ -221,6 +221,7 @@
 
 /* ---------- 视口 ---------- */
 .editor-viewport {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -728,4 +729,57 @@
 /* 画布：多层柔影替代单层，纸面浮起更自然 */
 .editor-stage {
   box-shadow: var(--shadow-sm), var(--shadow-lg);
+}
+
+
+/* 自由变换的数值栏：属性面板那排 W / H / 角度 / 翻转，悬浮在画布上方 */
+.ft-numeric {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised, var(--panel));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  white-space: nowrap;
+}
+
+.ft-numeric-title {
+  font-weight: 600;
+  color: var(--text-dim, var(--text-muted));
+}
+
+.ft-numeric label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ft-numeric input {
+  width: 74px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface, var(--panel));
+  color: var(--text);
+}
+
+.ft-numeric button {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.ft-numeric button[aria-pressed="true"] {
+  background: var(--accent-soft, var(--accent));
+  color: var(--text);
 }

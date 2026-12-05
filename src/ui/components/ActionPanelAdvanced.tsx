@@ -30,7 +30,7 @@ import {
   type ActionStep,
 } from "../../core/actions";
 import { zh } from "../../i18n";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import "./ActionPanelAdvanced.css";
 
 const ACTION_STEPS: ActionStep[] = [
@@ -328,7 +328,7 @@ export default function ActionPanelAdvanced({ doc, docs, onApply, onOpenDoc }: P
       />
 
       {newOpen && (
-        <Modal title={zh.panel.actNewAction} onClose={() => setNewOpen(false)}>
+        <DraggableModal id="act-new" title={zh.panel.actNewAction} onClose={() => setNewOpen(false)}>
           <div className="ap-dialog">
             <label className="ap-field">
               {zh.panel.actName}
@@ -367,11 +367,11 @@ export default function ActionPanelAdvanced({ doc, docs, onApply, onOpenDoc }: P
               }}>{zh.dialog.confirm}</button>
             </div>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
 
       {batchOpen && (
-        <Modal title={zh.panel.actBatch} onClose={() => setBatchOpen(false)}>
+        <DraggableModal id="act-batch" title={zh.panel.actBatch} onClose={() => setBatchOpen(false)}>
           <div className="ap-dialog">
             <div className="ap-field">{zh.panel.actBatchSource}: {docs?.length ?? 1}</div>
             <label className="ap-field">
@@ -417,7 +417,7 @@ export default function ActionPanelAdvanced({ doc, docs, onApply, onOpenDoc }: P
               <button type="button" className="btn-primary btn-sm" onClick={runBatchNow}>{zh.panel.actBatchRun}</button>
             </div>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
     </div>
   );

@@ -10,6 +10,265 @@
  */
 
 
+// src/engine/algos/guidedFilter.ts
+var clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+function boxMean(src, w, h, r) {
+  const n = w * h;
+  if (n === 0) return new Float32Array(0);
+  if (r <= 0) return src.slice();
+  const tmp = new Float32Array(n);
+  const out = new Float32Array(n);
+  const pre = new Float64Array(w + 1);
+  for (let y = 0; y < h; y += 1) {
+    const base = y * w;
+    for (let x = 0; x < w; x += 1) pre[x + 1] = pre[x] + src[base + x];
+    for (let x = 0; x < w; x += 1) {
+      const lo = Math.max(0, x - r);
+      const hi = Math.min(w, x + r + 1);
+      tmp[base + x] = (pre[hi] - pre[lo]) / (hi - lo);
+    }
+  }
+  const col = new Float64Array((h + 1) * w);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    const next = (y + 1) * w;
+    for (let x = 0; x < w; x += 1) col[next + x] = col[row + x] + tmp[row + x];
+  }
+  for (let y = 0; y < h; y += 1) {
+    const lo = Math.max(0, y - r);
+    const hi = Math.min(h, y + r + 1);
+    const span = hi - lo;
+    for (let x = 0; x < w; x += 1) {
+      out[y * w + x] = (col[hi * w + x] - col[lo * w + x]) / span;
+    }
+  }
+  return out;
+}
+function gaussianBlurPlane(src, w, h, sigma) {
+  if (sigma < 0.1 || w === 0 || h === 0) return src.slice();
+  const r = Math.max(1, Math.ceil(sigma * 3));
+  const kernel = new Float32Array(r * 2 + 1);
+  let sum = 0;
+  for (let i = -r; i <= r; i += 1) {
+    const v = Math.exp(-(i * i) / (2 * sigma * sigma));
+    kernel[i + r] = v;
+    sum += v;
+  }
+  for (let i = 0; i < kernel.length; i += 1) kernel[i] /= sum;
+  const tmp = new Float32Array(src.length);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    for (let x = 0; x < w; x += 1) {
+      let acc = 0;
+      for (let k = -r; k <= r; k += 1) {
+        const sx = clamp(x + k, 0, w - 1);
+        acc += src[row + sx] * kernel[k + r];
+      }
+      tmp[row + x] = acc;
+    }
+  }
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      let acc = 0;
+      for (let k = -r; k <= r; k += 1) {
+        const sy = clamp(y + k, 0, h - 1);
+        acc += tmp[sy * w + x] * kernel[k + r];
+      }
+      out[y * w + x] = acc;
+    }
+  }
+  return out;
+}
+function guidedFilterGray(guide, p, w, h, r, eps) {
+  const n = w * h;
+  if (n === 0) return new Float32Array(0);
+  const mg = boxMean(guide, w, h, r);
+  const mp = boxMean(p, w, h, r);
+  const gp = new Float32Array(n);
+  const g2 = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    gp[i] = guide[i] * p[i];
+    g2[i] = guide[i] * guide[i];
+  }
+  const mgp = boxMean(gp, w, h, r);
+  const mg2 = boxMean(g2, w, h, r);
+  const a = new Float32Array(n);
+  const b = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const cov = mgp[i] - mg[i] * mp[i];
+    const variance = Math.max(0, mg2[i] - mg[i] * mg[i]);
+    a[i] = cov / (variance + eps);
+    b[i] = mp[i] - a[i] * mg[i];
+  }
+  const ma = boxMean(a, w, h, r);
+  const mb = boxMean(b, w, h, r);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) out[i] = ma[i] * guide[i] + mb[i];
+  return out;
+}
+function guidedFilterColor(guide, p, w, h, r, eps) {
+  const n = w * h;
+  if (n === 0) return new Float32Array(0);
+  const chans = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i += 1) {
+    chans[0][i] = guide[i * 3];
+    chans[1][i] = guide[i * 3 + 1];
+    chans[2][i] = guide[i * 3 + 2];
+  }
+  const means = chans.map((c) => boxMean(c, w, h, r));
+  const mp = boxMean(p, w, h, r);
+  const mip = chans.map((c) => {
+    const tmp = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) tmp[i] = c[i] * p[i];
+    return boxMean(tmp, w, h, r);
+  });
+  const pairs = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]];
+  const mii = pairs.map(([a2, b2]) => {
+    const tmp = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) tmp[i] = chans[a2][i] * chans[b2][i];
+    return boxMean(tmp, w, h, r);
+  });
+  const a = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  const b = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const u0 = means[0][i];
+    const u1 = means[1][i];
+    const u2 = means[2][i];
+    const cov = [
+      mip[0][i] - u0 * mp[i],
+      mip[1][i] - u1 * mp[i],
+      mip[2][i] - u2 * mp[i]
+    ];
+    const rr = mii[0][i] - u0 * u0 + eps;
+    const rg = mii[1][i] - u0 * u1;
+    const rb = mii[2][i] - u0 * u2;
+    const gg = mii[3][i] - u1 * u1 + eps;
+    const gb = mii[4][i] - u1 * u2;
+    const bb = mii[5][i] - u2 * u2 + eps;
+    const i00 = gg * bb - gb * gb;
+    const i01 = gb * rb - rg * bb;
+    const i02 = rg * gb - gg * rb;
+    const i11 = rr * bb - rb * rb;
+    const i12 = rb * rg - rr * gb;
+    const i22 = rr * gg - rg * rg;
+    const det = rr * i00 + rg * i01 + rb * i02;
+    if (Math.abs(det) < 1e-30) continue;
+    a[0][i] = (i00 * cov[0] + i01 * cov[1] + i02 * cov[2]) / det;
+    a[1][i] = (i01 * cov[0] + i11 * cov[1] + i12 * cov[2]) / det;
+    a[2][i] = (i02 * cov[0] + i12 * cov[1] + i22 * cov[2]) / det;
+    b[i] = mp[i] - a[0][i] * u0 - a[1][i] * u1 - a[2][i] * u2;
+  }
+  const ma = a.map((plane) => boxMean(plane, w, h, r));
+  const mb = boxMean(b, w, h, r);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    out[i] = ma[0][i] * chans[0][i] + ma[1][i] * chans[1][i] + ma[2][i] * chans[2][i] + mb[i];
+  }
+  return out;
+}
+function guidedChroma(guide, planes, w, h, r, eps, amount) {
+  const n = w * h;
+  if (n === 0) return;
+  const mg = boxMean(guide, w, h, r);
+  const g2 = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) g2[i] = guide[i] * guide[i];
+  const mg2 = boxMean(g2, w, h, r);
+  const variance = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    variance[i] = Math.max(0, mg2[i] - mg[i] * mg[i]) + eps;
+  }
+  for (const plane of planes) {
+    const mp = boxMean(plane, w, h, r);
+    const gp = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) gp[i] = guide[i] * plane[i];
+    const mgp = boxMean(gp, w, h, r);
+    const a = new Float32Array(n);
+    const b = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) {
+      a[i] = (mgp[i] - mg[i] * mp[i]) / variance[i];
+      b[i] = mp[i] - a[i] * mg[i];
+    }
+    const ma = boxMean(a, w, h, r);
+    const mb = boxMean(b, w, h, r);
+    for (let i = 0; i < n; i += 1) {
+      const filtered = ma[i] * guide[i] + mb[i];
+      plane[i] += (filtered - plane[i]) * amount;
+    }
+  }
+}
+function jpegDeblock(luma2, w, h) {
+  const orig = luma2.slice();
+  for (let y = 1; y < h - 1; y += 1) {
+    for (let x = 1; x < w - 1; x += 1) {
+      if (x % 8 !== 0 && x % 8 !== 7 && y % 8 !== 0 && y % 8 !== 7) continue;
+      let acc = 0;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          acc += orig[(y + dy) * w + (x + dx)];
+        }
+      }
+      const i = y * w + x;
+      luma2[i] = 0.5 * orig[i] + 0.5 * (acc / 9);
+    }
+  }
+}
+function reduceNoiseGuided(src, spec) {
+  const { width: w, height: h, data } = src;
+  const n = w * h;
+  if (n === 0) {
+    return { data: new Uint8ClampedArray(0), width: w, height: h };
+  }
+  const s = clamp(spec.strength, 0, 10) / 10;
+  const col = clamp(spec.color, 0, 100) / 100;
+  const sh = clamp(spec.sharpen, 0, 100) / 100;
+  const keep = clamp(spec.preserve, 0, 100) / 100;
+  if (s <= 0 && col <= 0 && sh <= 0 && !spec.jpeg) {
+    return { data: new Uint8ClampedArray(data), width: w, height: h };
+  }
+  const y = new Float32Array(n);
+  const cb = new Float32Array(n);
+  const cr = new Float32Array(n);
+  for (let i = 0, p = 0; i < n; i += 1, p += 4) {
+    const r = data[p] / 255;
+    const g = data[p + 1] / 255;
+    const b = data[p + 2] / 255;
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    y[i] = l;
+    cb[i] = b - l;
+    cr[i] = r - l;
+  }
+  if (spec.jpeg) jpegDeblock(y, w, h);
+  if (s > 0) {
+    const radius = Math.min(5, Math.round(1 + clamp(spec.strength, 0, 10) * 0.4));
+    const eps = (4e-3 + 0.05 * s) ** 2 * (1.05 - keep);
+    const filtered = guidedFilterGray(y, y, w, h, radius, eps);
+    const amount = Math.sqrt(s);
+    for (let i = 0; i < n; i += 1) y[i] += (filtered[i] - y[i]) * amount;
+  }
+  if (col > 0) {
+    const radius = Math.min(9, Math.round(1 + col * 8));
+    const eps = (0.01 + 0.05 * col) ** 2;
+    guidedChroma(y, [cb, cr], w, h, radius, eps, col);
+  }
+  if (sh > 0) {
+    const blur = gaussianBlurPlane(y, w, h, 1);
+    for (let i = 0; i < n; i += 1) y[i] += (y[i] - blur[i]) * sh * 1.2;
+  }
+  const out = new Uint8ClampedArray(data.length);
+  for (let i = 0, p = 0; i < n; i += 1, p += 4) {
+    const l = y[i];
+    const r = cr[i] + l;
+    const b = cb[i] + l;
+    const g = (l - 0.299 * r - 0.114 * b) / 0.587;
+    out[p] = clamp(r * 255, 0, 255);
+    out[p + 1] = clamp(g * 255, 0, 255);
+    out[p + 2] = clamp(b * 255, 0, 255);
+    out[p + 3] = data[p + 3];
+  }
+  return { data: out, width: w, height: h };
+}
+
 // src/engine/filters/kernels.ts
 function makeBuffer(width, height) {
   return { data: new Uint8ClampedArray(width * height * 4), width, height };
@@ -310,15 +569,14 @@ function dustAndScratch(src, radius, threshold) {
   return out;
 }
 function reduceNoise(src, strength) {
-  const med = median(src, 1);
-  const k = Math.min(100, Math.max(0, strength)) / 100;
-  const out = cloneBuffer(src);
-  for (let i = 0; i < src.data.length; i += 4) {
-    for (let c = 0; c < 3; c += 1) {
-      out.data[i + c] = src.data[i + c] * (1 - k) + med.data[i + c] * k;
-    }
-  }
-  return out;
+  const k = Math.min(100, Math.max(0, strength));
+  return reduceNoiseGuided(src, {
+    strength: k / 100 * 10,
+    preserve: 35,
+    color: k * 0.55,
+    sharpen: 0,
+    jpeg: false
+  });
 }
 function surfaceBlur(src, radius, threshold) {
   const r = Math.max(1, Math.round(radius));
@@ -1399,6 +1657,22 @@ function accumulate(src, x, y, wrap, wgt, acc, tmp) {
   acc[3] += a;
   acc[4] += wgt;
 }
+function accumulateFlash(src, x, y, wgt, acc, tmp) {
+  pxAt(src, x, y, false, tmp);
+  const a = tmp[3] / 255 * wgt;
+  acc[0] += tmp[0] * a;
+  acc[1] += tmp[1] * a;
+  acc[2] += tmp[2] * a;
+  acc[3] += a;
+}
+function flushFlash(out, o, acc) {
+  const a = acc[3];
+  if (a <= 1e-4) return;
+  out[o] = acc[0] / a;
+  out[o + 1] = acc[1] / a;
+  out[o + 2] = acc[2] / a;
+  out[o + 3] = Math.min(1, a) * 255;
+}
 function flushAcc(out, o, acc) {
   const accA = acc[3];
   if (accA <= 1e-4) return;
@@ -1407,7 +1681,7 @@ function flushAcc(out, o, acc) {
   out[o + 2] = acc[2] / accA;
   out[o + 3] = accA / acc[4] * 255;
 }
-function pathBlur(src, distance, angleDeg, curvatureDeg, taperPct) {
+function pathBlur(src, distance, angleDeg, curvatureDeg, taperPct, flash = "none") {
   const { width: w, height: h } = src;
   const out = makeBuffer(w, h);
   const n = 24;
@@ -1421,13 +1695,23 @@ function pathBlur(src, distance, angleDeg, curvatureDeg, taperPct) {
       acc.fill(0);
       for (let i = 0; i < n; i += 1) {
         const t = i / (n - 1) - 0.5;
-        const wgt = 1 - Math.abs(t) * 2 * taper;
+        let wgt = 1 - Math.abs(t) * 2 * taper;
         if (wgt <= 0) continue;
+        if (flash !== "none") {
+          const u = t + 0.5;
+          const ramp = flash === "rear" ? 0.12 + 1.6 * u * u : 1.72 - 1.6 * u * u;
+          wgt *= ramp;
+          const ang2 = base + curv * t;
+          const d2 = distance * t;
+          accumulateFlash(src, x + Math.cos(ang2) * d2, y + Math.sin(ang2) * d2, wgt, acc, tmp);
+          continue;
+        }
         const ang = base + curv * t;
         const d = distance * t;
         accumulate(src, x + Math.cos(ang) * d, y + Math.sin(ang) * d, false, wgt, acc, tmp);
       }
-      flushAcc(out.data, (y * w + x) * 4, acc);
+      if (flash === "none") flushAcc(out.data, (y * w + x) * 4, acc);
+      else flushFlash(out.data, (y * w + x) * 4, acc);
     }
   }
   return out;
@@ -1566,37 +1850,6 @@ function smartBlur(src, radius, threshold, quality, mode) {
   }
   return out;
 }
-function map1(mode, x, y, w, h) {
-  if (mode === 1) {
-    return valueNoise(x / 24, y / 24, 3) - 0.5;
-  }
-  if (mode === 2) {
-    const dx = x / Math.max(1, w - 1) - 0.5;
-    const dy = y / Math.max(1, h - 1) - 0.5;
-    const d = Math.hypot(dx, dy);
-    return (Math.sin(d * Math.PI * 4) * 0.5 - 0.5) * -1;
-  }
-  const cell = 32;
-  const cx = Math.floor(x / cell);
-  const cy = Math.floor(y / cell);
-  return (cx + cy) % 2 === 0 ? 0.5 : -0.5;
-}
-function displace(src, hAmount, vAmount, mode, edge) {
-  const { width: w, height: h } = src;
-  const out = makeBuffer(w, h);
-  const wrap = edge === 1;
-  const acc = new Float32Array(5);
-  const tmp = new Float32Array(4);
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      const m = map1(mode, x, y, w, h);
-      acc.fill(0);
-      accumulate(src, x + m * hAmount, y + m * vAmount, wrap, 1, acc, tmp);
-      flushAcc(out.data, (y * w + x) * 4, acc);
-    }
-  }
-  return out;
-}
 function colorHalftone(src, size) {
   const { width: w, height: h, data } = src;
   const out = makeBuffer(w, h);
@@ -1677,6 +1930,233 @@ function hsbHsl(src, mode) {
       out.data[o + 1] = triple[1] * 255;
       out.data[o + 2] = triple[2] * 255;
       out.data[o + 3] = data[o + 3];
+    }
+  }
+  return out;
+}
+
+// src/engine/filters/glass.ts
+var maps = /* @__PURE__ */ new Map();
+var nextMapId = 1;
+function registerTextureMap(data, width, height, name = "\u7F6E\u6362\u56FE") {
+  const id = nextMapId;
+  nextMapId += 1;
+  maps.set(id, { data: new Uint8ClampedArray(data), width, height, name });
+  return id;
+}
+function getTextureMap(id) {
+  return maps.get(id);
+}
+function textureMapName(id) {
+  return maps.get(id)?.name ?? null;
+}
+function clamp2(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+function hash2(x, y, seed) {
+  let n = x * 374761393 + y * 668265263 + seed * 1442695041 | 0;
+  n = Math.imul(n ^ n >>> 13, 1274126177);
+  return ((n ^ n >>> 16) >>> 0) / 4294967295;
+}
+function smoothField(field, w, h, radius) {
+  const r = Math.max(0, Math.round(radius));
+  if (r === 0) return field;
+  const tmp = new Float32Array(field.length);
+  const out = new Float32Array(field.length);
+  const win = r * 2 + 1;
+  for (let y = 0; y < h; y += 1) {
+    let sum = 0;
+    for (let k = -r; k <= r; k += 1) sum += field[y * w + clamp2(k, 0, w - 1)];
+    for (let x = 0; x < w; x += 1) {
+      tmp[y * w + x] = sum / win;
+      sum -= field[y * w + clamp2(x - r, 0, w - 1)];
+      sum += field[y * w + clamp2(x + r + 1, 0, w - 1)];
+    }
+  }
+  for (let x = 0; x < w; x += 1) {
+    let sum = 0;
+    for (let k = -r; k <= r; k += 1) sum += tmp[clamp2(k, 0, h - 1) * w + x];
+    for (let y = 0; y < h; y += 1) {
+      out[y * w + x] = sum / win;
+      sum -= tmp[clamp2(y - r, 0, h - 1) * w + x];
+      sum += tmp[clamp2(y + r + 1, 0, h - 1) * w + x];
+    }
+  }
+  return out;
+}
+function glassField(w, h, kind, scale, mapId) {
+  const out = new Float32Array(w * h);
+  const z = 100 / Math.max(25, scale);
+  if (kind === 0) {
+    const cell = Math.max(4, Math.round(20 * z));
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const v = hash2(Math.floor(x * z / cell), Math.floor(y * z / cell), 11);
+        out[y * w + x] = v * 2 - 1;
+      }
+    }
+    return out;
+  }
+  if (kind === 1) {
+    const period = Math.max(3, 11 * z);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const u = x * z / period;
+        const v = y * z / period;
+        const weave = Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+        const n = valueNoise(x * z / 5, y * z / 5, 23) - 0.5;
+        out[y * w + x] = clamp2(weave * 0.85 + n * 0.3, -1, 1);
+      }
+    }
+    return out;
+  }
+  if (kind === 2) {
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const a = valueNoise(x * z / 26, y * z / 26, 5);
+        const b = valueNoise(x * z / 9, y * z / 9, 17);
+        const c = valueNoise(x * z / 3, y * z / 3, 31);
+        out[y * w + x] = clamp2((a - 0.5) * 1.2 + (b - 0.5) * 0.6 + (c - 0.5) * 0.25, -1, 1);
+      }
+    }
+    return out;
+  }
+  if (kind === 3) {
+    const cell = Math.max(5, Math.round(14 * z));
+    for (let y = 0; y < h; y += 1) {
+      const cy = Math.floor(y * z / cell);
+      for (let x = 0; x < w; x += 1) {
+        const cx = Math.floor(x * z / cell);
+        const px = (cx + 0.25 + hash2(cx, cy, 41) * 0.5) * cell / z;
+        const py = (cy + 0.25 + hash2(cx, cy, 43) * 0.5) * cell / z;
+        const d = Math.hypot(x - px, y - py) / (cell / z / 2);
+        out[y * w + x] = d >= 1 ? -1 : 1 - 2 * d * d;
+      }
+    }
+    return out;
+  }
+  const map = getTextureMap(mapId);
+  if (!map) return out;
+  for (let y = 0; y < h; y += 1) {
+    const my = clamp2(Math.floor(y / Math.max(1, h - 1) * (map.height - 1)), 0, map.height - 1);
+    for (let x = 0; x < w; x += 1) {
+      const mx = clamp2(Math.floor(x / Math.max(1, w - 1) * (map.width - 1)), 0, map.width - 1);
+      const o = (my * map.width + mx) * 4;
+      const luma2 = 0.299 * map.data[o] + 0.587 * map.data[o + 1] + 0.114 * map.data[o + 2];
+      out[y * w + x] = clamp2((luma2 - 128) / 128, -1, 1);
+    }
+  }
+  return out;
+}
+function warpByField(src, fx, fy, wrap) {
+  const { width: w, height: h } = src;
+  const out = makeBuffer(w, h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      const sx = x + fx[i];
+      const sy = y + fy[i];
+      const o = i * 4;
+      if (wrap) {
+        const wx = (Math.round(sx) % w + w) % w;
+        const wy = (Math.round(sy) % h + h) % h;
+        const from = (wy * w + wx) * 4;
+        out.data[o] = src.data[from];
+        out.data[o + 1] = src.data[from + 1];
+        out.data[o + 2] = src.data[from + 2];
+        out.data[o + 3] = src.data[from + 3];
+      } else {
+        sampleBilinear(src, sx, sy, out.data, o);
+      }
+    }
+  }
+  return out;
+}
+function glass(src, distortion, smoothness, texture, scale, invert, mapId) {
+  const { width: w, height: h } = src;
+  const field = glassField(w, h, texture, scale, mapId);
+  const smooth = smoothField(field, w, h, (smoothness - 1) * 0.6);
+  const sign = invert ? -1 : 1;
+  const amount = clamp2(distortion, 0, 100) / 100 * Math.min(w, h) * 0.06;
+  if (amount <= 0) return cloneBuffer(src);
+  const fx = new Float32Array(w * h);
+  const fy = new Float32Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      fx[i] = sign * smooth[i] * amount;
+      fy[i] = sign * smooth[w - 1 - x + y * w] * amount * 0.7;
+    }
+  }
+  return warpByField(src, fx, fy, false);
+}
+function reedGlass(src, spacing, distortion, smoothness, direction, jitter) {
+  const { width: w, height: h } = src;
+  const period = Math.max(4, spacing);
+  const amount = clamp2(distortion, 0, 100) / 100 * period * 0.55;
+  const rough = clamp2(jitter, 0, 100) / 100;
+  const fx = new Float32Array(w * h);
+  const fy = new Float32Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      const pos = direction === 1 ? y : direction === 2 ? (x + y) * 0.7071 : x;
+      const wave2 = Math.sin(pos / period * Math.PI * 2);
+      const fine = valueNoise(x / 7, y / 7, 67) - 0.5;
+      const v = wave2 + fine * rough;
+      if (direction === 1) {
+        fx[i] = fine * rough * amount * 0.3;
+        fy[i] = v * amount;
+      } else if (direction === 2) {
+        fx[i] = v * amount * 0.7071;
+        fy[i] = v * amount * 0.7071;
+      } else {
+        fx[i] = v * amount;
+        fy[i] = fine * rough * amount * 0.3;
+      }
+    }
+  }
+  const gx = smoothField(fx, w, h, smoothness * 0.6);
+  const gy = smoothField(fy, w, h, smoothness * 0.6);
+  return warpByField(src, gx, gy, false);
+}
+function displaceWithMap(src, hAmount, vAmount, mode, edge, mapId, fit) {
+  const { width: w, height: h } = src;
+  const out = makeBuffer(w, h);
+  const map = getTextureMap(mapId);
+  const wrap = edge === 1;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      let dx;
+      let dy;
+      if (map) {
+        const mx = fit === 0 ? Math.min(map.width - 1, Math.floor(x / Math.max(1, w - 1) * (map.width - 1))) : x % map.width;
+        const my = fit === 0 ? Math.min(map.height - 1, Math.floor(y / Math.max(1, h - 1) * (map.height - 1))) : y % map.height;
+        const o2 = (my * map.width + mx) * 4;
+        dx = (map.data[o2] - 128) / 255 * hAmount;
+        dy = (map.data[o2 + 1] - 128) / 255 * vAmount;
+      } else {
+        const cell = 32;
+        const m = mode === 1 ? valueNoise(x / 24, y / 24, 3) - 0.5 : mode === 2 ? Math.sin(
+          Math.hypot(x / Math.max(1, w - 1) - 0.5, y / Math.max(1, h - 1) - 0.5) * Math.PI * 4
+        ) * 0.5 : (Math.floor(x / cell) + Math.floor(y / cell)) % 2 === 0 ? 0.5 : -0.5;
+        dx = m * hAmount;
+        dy = m * vAmount;
+      }
+      const sx = x + dx;
+      const sy = y + dy;
+      const o = (y * w + x) * 4;
+      if (wrap) {
+        const wx = (Math.round(sx) % w + w) % w;
+        const wy = (Math.round(sy) % h + h) % h;
+        const from = (wy * w + wx) * 4;
+        out.data[o] = src.data[from];
+        out.data[o + 1] = src.data[from + 1];
+        out.data[o + 2] = src.data[from + 2];
+        out.data[o + 3] = src.data[from + 3];
+      } else {
+        sampleBilinear(src, sx, sy, out.data, o);
+      }
     }
   }
   return out;
@@ -1944,6 +2424,136 @@ function luma(d, o) {
   return 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
 }
 
+// src/engine/algos/lensDistortion.ts
+function genericProfile(focal35mm) {
+  const table = [
+    [12, -0.16, 0.04, -0.6, 0.15],
+    [16, -0.11, 0.025, -0.5, 0.12],
+    [24, -0.06, 0.012, -0.38, 0.08],
+    [35, -0.025, 4e-3, -0.28, 0.05],
+    [50, 0, 0, -0.22, 0.04],
+    [85, 0.012, 0, -0.16, 0.02],
+    [200, 0.02, 0, -0.1, 0.01]
+  ];
+  const f2 = Math.min(table[table.length - 1][0], Math.max(table[0][0], focal35mm));
+  let k = 0;
+  while (k < table.length - 2 && f2 > table[k + 1][0]) k += 1;
+  const a = table[k];
+  const b = table[k + 1];
+  const t = (Math.log(f2) - Math.log(a[0])) / (Math.log(b[0]) - Math.log(a[0]));
+  const mix = (x, y) => x + (y - x) * t;
+  return {
+    name: `\u901A\u7528\u955C\u5934 ${Math.round(focal35mm)}mm`,
+    k1: mix(a[1], b[1]),
+    k2: mix(a[2], b[2]),
+    p1: 0,
+    p2: 0,
+    vignette: [mix(a[3], b[3]), mix(a[4], b[4]), 0],
+    caRed: 0,
+    caBlue: 0
+  };
+}
+function brownConrady(x, y, k1, k2, p1, p2) {
+  const r2 = x * x + y * y;
+  const radial = 1 + k1 * r2 + k2 * r2 * r2;
+  const dx = 2 * p1 * x * y + p2 * (r2 + 2 * x * x);
+  const dy = p1 * (r2 + 2 * y * y) + 2 * p2 * x * y;
+  return [x * radial + dx, y * radial + dy];
+}
+function vignetteFalloff(profile, r) {
+  const r2 = r * r;
+  return Math.max(0.05, 1 + profile.vignette[0] * r2 + profile.vignette[1] * r2 * r2 + profile.vignette[2] * r2 ** 3);
+}
+function sample(src, x, y, out, o) {
+  const { width: w, height: h, data } = src;
+  const cx = Math.min(w - 1, Math.max(0, x));
+  const cy = Math.min(h - 1, Math.max(0, y));
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = Math.min(w - 1, x0 + 1);
+  const y1 = Math.min(h - 1, y0 + 1);
+  const fx = cx - x0;
+  const fy = cy - y0;
+  for (let c = 0; c < 4; c += 1) {
+    const p00 = data[(y0 * w + x0) * 4 + c];
+    const p10 = data[(y0 * w + x1) * 4 + c];
+    const p01 = data[(y1 * w + x0) * 4 + c];
+    const p11 = data[(y1 * w + x1) * 4 + c];
+    out[o + c] = (p00 * (1 - fx) + p10 * fx) * (1 - fy) + (p01 * (1 - fx) + p11 * fx) * fy;
+  }
+}
+function applyLensProfile(src, profile, opts = {}) {
+  const { width: w, height: h } = src;
+  const out = makeBuffer(w, h);
+  const cx = (w - 1) / 2;
+  const cy = (h - 1) / 2;
+  const R = Math.max(1, Math.hypot(cx, cy));
+  const k1 = profile.k1;
+  const k2 = profile.k2 + (opts.k2 ?? 0);
+  const p1 = profile.p1 + (opts.p1 ?? 0);
+  const p2 = profile.p2 + (opts.p2 ?? 0);
+  const ca = opts.ca ?? 0;
+  const vig = (opts.vignette ?? 0) / 100;
+  const mid = Math.min(0.98, Math.max(0.02, opts.midpoint ?? 50) / 100);
+  const undoVig = opts.undoProfileVignette ?? true;
+  const vk = opts.vertical ?? 0;
+  const hk = opts.horizontal ?? 0;
+  const hasPerspective = Math.abs(vk) > 1e-6 || Math.abs(hk) > 1e-6;
+  const angle = (opts.angle ?? 0) * Math.PI / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const invScale = 100 / Math.max(10, opts.scale ?? 100);
+  const hasRotScale = Math.abs(angle) > 1e-9 || Math.abs(invScale - 1) > 1e-6;
+  const hasCa = Math.abs(ca) > 0.01 || Math.abs(profile.caRed) > 1e-6 || Math.abs(profile.caBlue) > 1e-6;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      let nx = (x - cx) / R;
+      let ny = (y - cy) / R;
+      const r = Math.hypot(nx, ny);
+      if (hasRotScale) {
+        const rx = (nx * cosA + ny * sinA) * invScale;
+        const ry = (-nx * sinA + ny * cosA) * invScale;
+        nx = rx;
+        ny = ry;
+      }
+      if (hasPerspective) {
+        const px = vk !== 0 ? nx * (1 + vk * ny) : nx;
+        const py = hk !== 0 ? ny * (1 + hk * px) : ny;
+        nx = px;
+        ny = py;
+      }
+      const [mx, my] = brownConrady(nx, ny, k1, k2, p1, p2);
+      const sx = cx + mx * R;
+      const sy = cy + my * R;
+      const o = (y * w + x) * 4;
+      if (hasCa) {
+        const cr = 1 + profile.caRed + (r > 1e-6 ? ca / (r * R) : 0);
+        const cb = 1 + profile.caBlue - (r > 1e-6 ? ca / (r * R) : 0);
+        sample(src, cx + mx * cr * R, cy + my * cr * R, out.data, o);
+        const gm = new Uint8ClampedArray(4);
+        sample(src, sx, sy, gm, 0);
+        const bm = new Uint8ClampedArray(4);
+        sample(src, cx + mx * cb * R, cy + my * cb * R, bm, 0);
+        out.data[o + 1] = gm[1];
+        out.data[o + 2] = bm[2];
+        out.data[o + 3] = gm[3];
+      } else {
+        sample(src, sx, sy, out.data, o);
+      }
+      if (undoVig && r > 1e-6) {
+        const gain = 1 / vignetteFalloff(profile, r);
+        for (let c = 0; c < 3; c += 1) out.data[o + c] *= gain;
+      }
+      if (vig !== 0) {
+        const t = Math.max(0, (r - mid) / Math.max(0.02, 1 - mid));
+        const gain = 1 - vig * t * t;
+        for (let c = 0; c < 3; c += 1) out.data[o + c] *= gain;
+      }
+    }
+  }
+  return out;
+}
+
 // src/engine/filters/lens.ts
 function sampleChannel(src, x, y, ch) {
   const { width: w, height: h, data } = src;
@@ -1964,7 +2574,23 @@ function sampleChannel(src, x, y, ch) {
 function sampleRgba(src, x, y, out, o) {
   for (let c = 0; c < 4; c += 1) out[o + c] = sampleChannel(src, x, y, c);
 }
-function lensCorrection(src, distortion, vertical, horizontal, ca, vignette, midpoint) {
+function lensCorrection(src, distortion, vertical, horizontal, ca, vignette, midpoint, opts = {}) {
+  if ((opts.focal ?? 0) > 0) {
+    const profile = genericProfile(opts.focal);
+    profile.k1 += distortion / 100 * 0.5;
+    return applyLensProfile(src, profile, {
+      k2: opts.k2,
+      p1: opts.p1,
+      p2: opts.p2,
+      ca,
+      vignette,
+      midpoint,
+      vertical: vertical / 100 * 0.5,
+      horizontal: horizontal / 100 * 0.5,
+      angle: opts.angle,
+      scale: opts.scale
+    });
+  }
   const { width: w, height: h } = src;
   const out = makeBuffer(w, h);
   const cx = (w - 1) / 2;
@@ -1977,10 +2603,21 @@ function lensCorrection(src, distortion, vertical, horizontal, ca, vignette, mid
   const vig = vignette / 100;
   const mid = Math.min(0.98, Math.max(0.02, midpoint / 100));
   const hasCa = Math.abs(ca) > 0.01;
+  const angle = (opts.angle ?? 0) * Math.PI / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const invScale = 100 / Math.max(10, opts.scale ?? 100);
+  const hasRotScale = Math.abs(angle) > 1e-9 || Math.abs(invScale - 1) > 1e-6;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       let nx = (x - cx) / R;
       let ny = (y - cy) / R;
+      if (hasRotScale) {
+        const rx = (nx * cosA + ny * sinA) * invScale;
+        const ry = (-nx * sinA + ny * cosA) * invScale;
+        nx = rx;
+        ny = ry;
+      }
       if (vk !== 0) nx *= 1 + vk * ny;
       if (hk !== 0) ny *= 1 + hk * nx;
       if (k !== 0) {
@@ -2612,9 +3249,31 @@ var LENS_DEFS = [
       { id: "horizontal", label: "\u6C34\u5E73\u900F\u89C6", min: -100, max: 100, step: 1, def: 0, unit: "%" },
       { id: "ca", label: "\u8272\u5DEE\u6821\u6B63", min: -20, max: 20, step: 1, def: 0, unit: " \u50CF\u7D20" },
       { id: "vignette", label: "\u6655\u5F71", min: -100, max: 100, step: 1, def: 0, unit: "%" },
-      { id: "midpoint", label: "\u6655\u5F71\u4E2D\u70B9", min: 1, max: 98, step: 1, def: 50, unit: "%" }
+      { id: "midpoint", label: "\u6655\u5F71\u4E2D\u70B9", min: 1, max: 98, step: 1, def: 50, unit: "%" },
+      { id: "angle", label: "\u89D2\u5EA6", min: -180, max: 180, step: 0.5, def: 0, unit: "\xB0" },
+      { id: "scale", label: "\u6BD4\u4F8B", min: 50, max: 200, step: 1, def: 100, unit: "%" },
+      { id: "focal", label: "\u955C\u5934\u7126\u8DDD\uFF080=\u4E0D\u542F\u7528\u914D\u7F6E\u6587\u4EF6\uFF09", min: 0, max: 200, step: 1, def: 0, unit: "mm" },
+      { id: "k2", label: "\u4E8C\u9636\u5F84\u5411\u7578\u53D8", min: -100, max: 100, step: 1, def: 0 },
+      { id: "p1", label: "\u5207\u5411\u7578\u53D8 P1", min: -100, max: 100, step: 1, def: 0 },
+      { id: "p2", label: "\u5207\u5411\u7578\u53D8 P2", min: -100, max: 100, step: 1, def: 0 }
     ],
-    apply: (b, p) => lensCorrection(b, p.distortion, p.vertical, p.horizontal, p.ca, p.vignette, p.midpoint)
+    apply: (b, p) => lensCorrection(
+      b,
+      p.distortion ?? 0,
+      p.vertical ?? 0,
+      p.horizontal ?? 0,
+      p.ca ?? 0,
+      p.vignette ?? 0,
+      p.midpoint ?? 50,
+      {
+        focal: p.focal ?? 0,
+        k2: (p.k2 ?? 0) / 1e3,
+        p1: (p.p1 ?? 0) / 1e4,
+        p2: (p.p2 ?? 0) / 1e4,
+        angle: p.angle ?? 0,
+        scale: p.scale ?? 100
+      }
+    )
   },
   {
     id: "filter.adaptiveWideAngle",
@@ -2694,9 +3353,29 @@ var BLUR_GALLERY_DEFS = [
       { id: "distance", label: "\u8DEF\u5F84\u957F\u5EA6", min: 0, max: 200, step: 1, def: 40, unit: " \u50CF\u7D20" },
       { id: "angle", label: "\u8D77\u59CB\u89D2\u5EA6", min: -180, max: 180, step: 1, def: 0, unit: "\xB0" },
       { id: "curvature", label: "\u5F2F\u66F2", min: -180, max: 180, step: 1, def: 30, unit: "\xB0" },
-      { id: "taper", label: "\u4E24\u7AEF\u6E10\u9690", min: 0, max: 100, step: 1, def: 40, unit: "%" }
+      { id: "taper", label: "\u4E24\u7AEF\u6E10\u9690", min: 0, max: 100, step: 1, def: 40, unit: "%" },
+      {
+        id: "flash",
+        label: "\u95EA\u5149\u540C\u6B65",
+        min: 0,
+        max: 2,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "\u6807\u51C6", value: 0 },
+          { label: "\u524D\u5E18\u540C\u6B65\u95EA\u5149", value: 1 },
+          { label: "\u540E\u5E18\u540C\u6B65\u95EA\u5149", value: 2 }
+        ]
+      }
     ],
-    apply: (b, p) => pathBlur(b, p.distance, p.angle, p.curvature, p.taper)
+    apply: (b, p) => pathBlur(
+      b,
+      p.distance,
+      p.angle,
+      p.curvature,
+      p.taper,
+      p.flash === 1 ? "front" : p.flash === 2 ? "rear" : "none"
+    )
   },
   {
     id: "filter.blurGallery.spinBlur",
@@ -2785,22 +3464,21 @@ var BLUR_ADVANCED_DEFS = [
 var DISTORT_ADVANCED_DEFS = [
   {
     id: "filter.distort.displace",
-    label: "\u4F4D\u79FB",
+    label: "\u7F6E\u6362",
     group: "distort",
     params: [
       { id: "h", label: "\u6C34\u5E73\u6BD4\u4F8B", min: -200, max: 200, step: 1, def: 20, unit: " \u50CF\u7D20" },
       { id: "v", label: "\u5782\u76F4\u6BD4\u4F8B", min: -200, max: 200, step: 1, def: 20, unit: " \u50CF\u7D20" },
       {
-        id: "mode",
-        label: "\u4F4D\u79FB\u56FE",
+        id: "fit",
+        label: "\u7F6E\u6362\u56FE\u9002\u5E94\u65B9\u5F0F",
         min: 0,
-        max: 2,
+        max: 1,
         step: 1,
         def: 0,
         choices: [
-          { label: "\u68CB\u76D8\u683C", value: 0 },
-          { label: "\u6E4D\u6D41", value: 1 },
-          { label: "\u5F84\u5411", value: 2 }
+          { label: "\u4F38\u5C55\u4EE5\u9002\u5408", value: 0 },
+          { label: "\u62FC\u8D34", value: 1 }
         ]
       },
       {
@@ -2811,12 +3489,90 @@ var DISTORT_ADVANCED_DEFS = [
         step: 1,
         def: 0,
         choices: [
-          { label: "\u8FB9\u7F18\u5EF6\u4F38", value: 0 },
-          { label: "\u73AF\u7ED5\u91CD\u590D", value: 1 }
+          { label: "\u91CD\u590D\u8FB9\u7F18\u50CF\u7D20", value: 0 },
+          { label: "\u6298\u56DE", value: 1 }
+        ]
+      },
+      { id: "mapId", label: "\u7F6E\u6362\u56FE", min: 0, max: 9999, step: 1, def: 0, file: true },
+      {
+        id: "mode",
+        label: "\u7A0B\u5E8F\u7F6E\u6362\u56FE",
+        min: 0,
+        max: 2,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "\u68CB\u76D8\u683C", value: 0 },
+          { label: "\u6E4D\u6D41", value: 1 },
+          { label: "\u5F84\u5411", value: 2 }
         ]
       }
     ],
-    apply: (b, p) => displace(b, p.h, p.v, p.mode, p.edge)
+    apply: (b, p) => displaceWithMap(b, p.h, p.v, p.mode, p.edge, p.mapId, p.fit)
+  },
+  {
+    id: "filter.distort.glass",
+    label: "\u73BB\u7483",
+    group: "distort",
+    params: [
+      { id: "distortion", label: "\u626D\u66F2\u5EA6", min: 0, max: 100, step: 1, def: 50 },
+      { id: "smoothness", label: "\u5E73\u6ED1\u5EA6", min: 1, max: 20, step: 1, def: 5 },
+      {
+        id: "texture",
+        label: "\u7EB9\u7406",
+        min: 0,
+        max: 4,
+        step: 1,
+        def: 2,
+        choices: [
+          { label: "\u5757", value: 0 },
+          { label: "\u753B\u5E03", value: 1 },
+          { label: "\u6BDB\u9762", value: 2 },
+          { label: "\u5FAE\u6676\u4F53", value: 3 },
+          { label: "\u8F7D\u5165\u7EB9\u7406", value: 4 }
+        ]
+      },
+      { id: "scale", label: "\u7F29\u653E", min: 50, max: 200, step: 1, def: 100, unit: "%" },
+      {
+        id: "invert",
+        label: "\u53CD\u76F8",
+        min: 0,
+        max: 1,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "\u5173\u95ED", value: 0 },
+          { label: "\u53CD\u76F8\u7EB9\u7406", value: 1 }
+        ]
+      },
+      { id: "mapId", label: "\u81EA\u5B9A\u7EB9\u7406\u56FE", min: 0, max: 9999, step: 1, def: 0, file: true }
+    ],
+    apply: (b, p) => glass(b, p.distortion, p.smoothness, p.texture, p.scale, p.invert, p.mapId)
+  },
+  {
+    id: "filter.distort.reededGlass",
+    label: "\u957F\u8679\u73BB\u7483",
+    group: "distort",
+    params: [
+      { id: "spacing", label: "\u6761\u7EB9\u95F4\u8DDD", min: 4, max: 120, step: 1, def: 18, unit: " \u50CF\u7D20" },
+      { id: "distortion", label: "\u6298\u5C04\u5F3A\u5EA6", min: 0, max: 100, step: 1, def: 65 },
+      { id: "smoothness", label: "\u5E73\u6ED1\u5EA6", min: 1, max: 20, step: 1, def: 4 },
+      {
+        id: "direction",
+        label: "\u6761\u7EB9\u65B9\u5411",
+        min: 0,
+        max: 2,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "\u7AD6\u76F4\u6761\u7EB9", value: 0 },
+          { label: "\u6C34\u5E73\u6761\u7EB9", value: 1 },
+          { label: "45\xB0 \u659C\u7EB9", value: 2 }
+        ]
+      },
+      { id: "jitter", label: "\u78E8\u7802\u9897\u7C92", min: 0, max: 100, step: 1, def: 20 }
+    ],
+    apply: (b, p) => reedGlass(b, p.spacing, p.distortion, p.smoothness, p.direction, p.jitter)
   }
 ];
 var PIXELATE_ADVANCED_DEFS = [
@@ -3043,8 +3799,358 @@ var FILTER_DEFS = [
   ...VIDEO_DEFS
 ];
 
+// src/engine/algos/quantize.ts
+var clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
+function rgbToLab(r, g, b) {
+  const rl = srgbToLinear(r);
+  const gl = srgbToLinear(g);
+  const bl = srgbToLinear(b);
+  const x = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047;
+  const y = 0.2126729 * rl + 0.7151522 * gl + 0.072175 * bl;
+  const z = (0.0193339 * rl + 0.119192 * gl + 0.9503041 * bl) / 1.08883;
+  const fx = labF(x);
+  const fy = labF(y);
+  const fz = labF(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function labToRgb(l, a, b) {
+  const fy = (l + 16) / 116;
+  const fx = fy + a / 500;
+  const fz = fy - b / 200;
+  const x = labFInv(fx) * 0.95047;
+  const y = labFInv(fy);
+  const z = labFInv(fz) * 1.08883;
+  return [
+    clamp255(linearToSrgb(3.2404542 * x - 1.5371385 * y - 0.4985314 * z)),
+    clamp255(linearToSrgb(-0.969266 * x + 1.8760108 * y + 0.041556 * z)),
+    clamp255(linearToSrgb(0.0556434 * x - 0.2040259 * y + 1.0572252 * z))
+  ];
+}
+function srgbToLinear(v) {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+function linearToSrgb(v) {
+  const c = Math.max(0, Math.min(1, v));
+  return (c <= 31308e-7 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055) * 255;
+}
+function labF(t) {
+  return t > 8856e-6 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+}
+function labFInv(t) {
+  const c = t ** 3;
+  return c > 8856e-6 ? c : (t - 16 / 116) / 7.787;
+}
+function weightedCut(samples, n) {
+  let boxes = [samples];
+  while (boxes.length < n) {
+    let best = -1;
+    let bestRange = 0;
+    for (let i = 0; i < boxes.length; i += 1) {
+      const box2 = boxes[i];
+      if (box2.length < 2) continue;
+      let range = 0;
+      for (let d = 0; d < 3; d += 1) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const s of box2) {
+          if (s.v[d] < lo) lo = s.v[d];
+          if (s.v[d] > hi) hi = s.v[d];
+        }
+        range = Math.max(range, hi - lo);
+      }
+      if (range > bestRange) {
+        bestRange = range;
+        best = i;
+      }
+    }
+    if (best < 0 || bestRange <= 1e-9) break;
+    const box = boxes[best];
+    let dim = 0;
+    let widest = -Infinity;
+    for (let d = 0; d < 3; d += 1) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const s of box) {
+        if (s.v[d] < lo) lo = s.v[d];
+        if (s.v[d] > hi) hi = s.v[d];
+      }
+      if (hi - lo > widest) {
+        widest = hi - lo;
+        dim = d;
+      }
+    }
+    box.sort((a, b) => a.v[dim] - b.v[dim]);
+    let total = 0;
+    for (const s of box) total += s.weight;
+    let acc = 0;
+    let cut = 0;
+    for (; cut < box.length - 1; cut += 1) {
+      acc += box[cut].weight;
+      if (acc >= total / 2) break;
+    }
+    const left = box.slice(0, cut + 1);
+    const right = box.slice(cut + 1);
+    boxes = boxes.filter((_, i) => i !== best);
+    if (left.length) boxes.push(left);
+    if (right.length) boxes.push(right);
+  }
+  return boxes;
+}
+function centroid(box) {
+  let w = 0;
+  const v = [0, 0, 0];
+  for (const s of box) {
+    w += s.weight;
+    v[0] += s.v[0] * s.weight;
+    v[1] += s.v[1] * s.weight;
+    v[2] += s.v[2] * s.weight;
+  }
+  const d = Math.max(1e-9, w);
+  return [v[0] / d, v[1] / d, v[2] / d];
+}
+function kmeans(samples, centers, iters = 3) {
+  for (let iter = 0; iter < iters; iter += 1) {
+    const sums = centers.map(() => [0, 0, 0, 0]);
+    for (const s of samples) {
+      let best = 0;
+      let bd = Infinity;
+      for (let i = 0; i < centers.length; i += 1) {
+        const c = centers[i];
+        const d = (c[0] - s.v[0]) ** 2 + (c[1] - s.v[1]) ** 2 + (c[2] - s.v[2]) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+      const acc = sums[best];
+      acc[0] += s.v[0] * s.weight;
+      acc[1] += s.v[1] * s.weight;
+      acc[2] += s.v[2] * s.weight;
+      acc[3] += s.weight;
+    }
+    for (let i = 0; i < centers.length; i += 1) {
+      const acc = sums[i];
+      if (acc[3] <= 0) continue;
+      centers[i] = [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]];
+    }
+  }
+}
+function samplePixels(src, limit = 2e4) {
+  const { width: w, height: h, data } = src;
+  const step = Math.max(1, Math.floor(Math.sqrt(w * h / limit)));
+  const out = [];
+  for (let y = 0; y < h; y += step) {
+    for (let x = 0; x < w; x += step) {
+      const p = y * w + x;
+      if (data[p * 4 + 3] >= 8) out.push(p);
+    }
+  }
+  return out;
+}
+var WEB_LEVELS = [0, 51, 102, 153, 204, 255];
+function webSafePalette(colors = 216) {
+  const all = [];
+  for (const r of WEB_LEVELS) for (const g of WEB_LEVELS) for (const b of WEB_LEVELS) all.push([r, g, b]);
+  const n = Math.max(1, Math.min(all.length, Math.round(colors)));
+  if (n === all.length) return all;
+  return Array.from({ length: n }, (_, i) => all[Math.round(i * (all.length - 1) / (n - 1))]);
+}
+function uniformPalette(colors) {
+  const n = Math.max(1, Math.min(256, Math.round(colors)));
+  const side = Math.max(1, Math.round(Math.cbrt(n)));
+  const out = [];
+  for (let r = 0; r < side && out.length < n; r += 1) {
+    for (let g = 0; g < side && out.length < n; g += 1) {
+      for (let b = 0; b < side && out.length < n; b += 1) {
+        out.push([
+          Math.round(r * 255 / Math.max(1, side - 1)),
+          Math.round(g * 255 / Math.max(1, side - 1)),
+          Math.round(b * 255 / Math.max(1, side - 1))
+        ]);
+      }
+    }
+  }
+  return out;
+}
+function dedupe(palette) {
+  const seen = /* @__PURE__ */ new Set();
+  return palette.filter((p) => {
+    const k = `${p[0]},${p[1]},${p[2]}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+function buildPalette(src, kind, colors, forced = []) {
+  const n = Math.max(1, Math.min(256, Math.round(colors)));
+  const data = src.data;
+  const picked = samplePixels(src);
+  let palette;
+  if (kind === "web") {
+    palette = webSafePalette(n);
+  } else if (kind === "uniform") {
+    palette = uniformPalette(n);
+  } else if (kind === "exact" || picked.length <= n) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const p of picked) {
+      const i = p * 4;
+      const c = [data[i], data[i + 1], data[i + 2]];
+      const k = `${c[0]},${c[1]},${c[2]}`;
+      const prev = counts.get(k);
+      if (prev) prev.count += 1;
+      else counts.set(k, { c, count: 1 });
+    }
+    palette = [...counts.values()].sort((a, b) => b.count - a.count).slice(0, n).map((e) => e.c);
+  } else if (kind === "adaptive") {
+    const hist = /* @__PURE__ */ new Map();
+    for (const p of picked) {
+      const i = p * 4;
+      const r = data[i] >> 3;
+      const g = data[i + 1] >> 3;
+      const b = data[i + 2] >> 3;
+      const key = r << 10 | g << 5 | b;
+      const prev = hist.get(key);
+      if (prev) prev.weight += 1;
+      else hist.set(key, { c: [r * 8 + 4, g * 8 + 4, b * 8 + 4], weight: 1 });
+    }
+    const samples = [...hist.values()].map((e) => ({ v: e.c, weight: e.weight }));
+    const centers = weightedCut(samples, n).map(centroid);
+    kmeans(samples, centers);
+    palette = centers.map((c) => [clamp255(c[0]), clamp255(c[1]), clamp255(c[2])]);
+  } else {
+    const samples = picked.map((p) => {
+      const i = p * 4;
+      return { v: rgbToLab(data[i], data[i + 1], data[i + 2]), weight: 1 };
+    });
+    const centers = weightedCut(samples, n).map(centroid);
+    kmeans(samples, centers);
+    palette = centers.map((c) => labToRgb(c[0], c[1], c[2]));
+    if (kind === "selective") {
+      palette = palette.map((c) => {
+        let best = c;
+        let bd = 26 * 26;
+        for (const web of WEB_LEVELS) {
+          for (const wg of WEB_LEVELS) {
+            for (const wb of WEB_LEVELS) {
+              const d = (web - c[0]) ** 2 + (wg - c[1]) ** 2 + (wb - c[2]) ** 2;
+              if (d < bd) {
+                bd = d;
+                best = [web, wg, wb];
+              }
+            }
+          }
+        }
+        return best;
+      });
+    }
+  }
+  const out = dedupe([...forced, ...palette]).slice(0, n);
+  return out.length ? out : [[0, 0, 0]];
+}
+var BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5]
+];
+function nearestIndex(palette, r, g, b) {
+  let best = 0;
+  let bd = Infinity;
+  for (let i = 0; i < palette.length; i += 1) {
+    const p = palette[i];
+    const dr = p[0] - r;
+    const dg = p[1] - g;
+    const db = p[2] - b;
+    const d = 0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db;
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  return best;
+}
+function noiseAt(p, seed) {
+  let x = (p ^ seed) >>> 0;
+  x = x + 1831565813 >>> 0;
+  x = Math.imul(x ^ x >>> 15, x | 1);
+  x ^= x + Math.imul(x ^ x >>> 7, x | 61);
+  return ((x ^ x >>> 14) >>> 0) / 4294967296;
+}
+function quantizeRgba(src, palette, opts = {}) {
+  if (!palette.length) throw new Error("quantizeRgba: empty palette");
+  const { width: w, height: h, data } = src;
+  const dither = opts.dither ?? "none";
+  const amount = Math.max(0, Math.min(100, opts.amount ?? 100)) / 100;
+  const transparentIndex = Math.max(0, Math.min(255, opts.transparentIndex ?? 0));
+  const seed = opts.seed ?? 12345;
+  const out = {
+    data: new Uint8ClampedArray(w * h * 4),
+    width: w,
+    height: h
+  };
+  const indices = new Uint8Array(w * h);
+  const work = new Float32Array(w * h * 3);
+  for (let p = 0; p < w * h; p += 1) {
+    const i = p * 4;
+    work[p * 3] = data[i];
+    work[p * 3 + 1] = data[i + 1];
+    work[p * 3 + 2] = data[i + 2];
+  }
+  const spread = (p, x, y, k, er, eg, eb) => {
+    const nx = x + (p === 0 ? 1 : p === 1 ? -1 : p === 2 ? 0 : 1);
+    const ny = y + (p === 0 ? 0 : 1);
+    if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
+    const q = ny * w + nx;
+    work[q * 3] += er * k * amount;
+    work[q * 3 + 1] += eg * k * amount;
+    work[q * 3 + 2] += eb * k * amount;
+  };
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const p = y * w + x;
+      const o = p * 4;
+      if (data[o + 3] < 8) {
+        indices[p] = transparentIndex;
+        out.data[o + 3] = data[o + 3];
+        continue;
+      }
+      let r = work[p * 3];
+      let g = work[p * 3 + 1];
+      let b = work[p * 3 + 2];
+      if (dither === "pattern") {
+        const t = (BAYER4[y & 3][x & 3] + 0.5) / 16 - 0.5;
+        r += t * 64 * amount;
+        g += t * 64 * amount;
+        b += t * 64 * amount;
+      } else if (dither === "noise") {
+        const t = noiseAt(p, seed) - 0.5;
+        r += t * 64 * amount;
+        g += t * 64 * amount;
+        b += t * 64 * amount;
+      }
+      const idx = nearestIndex(palette, r, g, b);
+      const c = palette[idx];
+      indices[p] = idx;
+      out.data[o] = c[0];
+      out.data[o + 1] = c[1];
+      out.data[o + 2] = c[2];
+      out.data[o + 3] = data[o + 3];
+      if (dither !== "diffusion") continue;
+      const er = r - c[0];
+      const eg = g - c[1];
+      const eb = b - c[2];
+      spread(0, x, y, 7 / 16, er, eg, eb);
+      spread(1, x, y, 3 / 16, er, eg, eb);
+      spread(2, x, y, 5 / 16, er, eg, eb);
+      spread(3, x, y, 1 / 16, er, eg, eb);
+    }
+  }
+  return { buf: out, indices };
+}
+
 // src/core/colorMode.ts
-var clamp255 = (v) => v < 0 ? 0 : v > 255 ? 255 : v;
+var clamp2552 = (v) => v < 0 ? 0 : v > 255 ? 255 : v;
 function toBitmap(src, threshold, halftoneCell = 0) {
   const { width: w, height: h, data } = src;
   const out = makeBuffer(w, h);
@@ -3182,53 +4288,15 @@ function nearest(palette, r, g, b) {
   }
   return best;
 }
-function toIndexed(src, colors, dither) {
-  const palette = medianCutPalette(src, colors);
-  const { width: w, height: h, data } = src;
-  const out = makeBuffer(w, h);
-  const work = new Float32Array(w * h * 3);
-  for (let p = 0; p < w * h; p += 1) {
-    const i = p * 4;
-    work[p * 3] = data[i];
-    work[p * 3 + 1] = data[i + 1];
-    work[p * 3 + 2] = data[i + 2];
-  }
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      const p = y * w + x;
-      const o = p * 4;
-      if (data[o + 3] < 8) continue;
-      const r = work[p * 3];
-      const g = work[p * 3 + 1];
-      const b = work[p * 3 + 2];
-      const idx = nearest(palette, r, g, b);
-      const pr = palette[idx][0];
-      const pg = palette[idx][1];
-      const pb = palette[idx][2];
-      out.data[o] = pr;
-      out.data[o + 1] = pg;
-      out.data[o + 2] = pb;
-      out.data[o + 3] = data[o + 3];
-      if (!dither) continue;
-      const er = r - pr;
-      const eg = g - pg;
-      const eb = b - pb;
-      const spread = (dx, dy, k) => {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) return;
-        const np = ny * w + nx;
-        work[np * 3] += er * k;
-        work[np * 3 + 1] += eg * k;
-        work[np * 3 + 2] += eb * k;
-      };
-      spread(1, 0, 7 / 16);
-      spread(-1, 1, 3 / 16);
-      spread(0, 1, 5 / 16);
-      spread(1, 1, 1 / 16);
-    }
-  }
-  return { buf: out, palette };
+function toIndexed(src, colors, dither, opts = {}) {
+  const kind = dither === true ? "diffusion" : dither === false ? "none" : dither;
+  const palette = buildPalette(src, opts.paletteKind ?? "perceptual", colors, opts.forced);
+  const { buf } = quantizeRgba(src, palette, {
+    dither: kind,
+    amount: opts.amount ?? 100,
+    seed: 12345
+  });
+  return { buf, palette };
 }
 function applyPalette(src, palette) {
   const { width: w, height: h, data } = src;
@@ -3277,18 +4345,18 @@ function toCmyk(src, inkLimit, ucr) {
       total = limit;
     }
     void total;
-    out.data[o] = clamp255((1 - c) * (1 - k) * 255);
-    out.data[o + 1] = clamp255((1 - m) * (1 - k) * 255);
-    out.data[o + 2] = clamp255((1 - y) * (1 - k) * 255);
+    out.data[o] = clamp2552((1 - c) * (1 - k) * 255);
+    out.data[o + 1] = clamp2552((1 - m) * (1 - k) * 255);
+    out.data[o + 2] = clamp2552((1 - y) * (1 - k) * 255);
     out.data[o + 3] = data[o + 3];
   }
   return out;
 }
-function srgbToLinear(v) {
+function srgbToLinear2(v) {
   const c = v / 255;
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
-function linearToSrgb(v) {
+function linearToSrgb2(v) {
   const c = v <= 31308e-7 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
   return c * 255;
 }
@@ -3304,9 +4372,9 @@ function toLab(src, chroma) {
   const maxC = Math.max(0, chroma);
   for (let p = 0; p < w * h; p += 1) {
     const o = p * 4;
-    const rl = srgbToLinear(data[o]);
-    const gl = srgbToLinear(data[o + 1]);
-    const bl = srgbToLinear(data[o + 2]);
+    const rl = srgbToLinear2(data[o]);
+    const gl = srgbToLinear2(data[o + 1]);
+    const bl = srgbToLinear2(data[o + 2]);
     const X = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047;
     const Y = 0.2126729 * rl + 0.7151522 * gl + 0.072175 * bl;
     const Z = (0.0193339 * rl + 0.119192 * gl + 0.9503041 * bl) / 1.08883;
@@ -3331,9 +4399,9 @@ function toLab(src, chroma) {
     const r2 = 3.2404542 * X2 - 1.5371385 * Y2 - 0.4985314 * Z2;
     const g2 = -0.969266 * X2 + 1.8760108 * Y2 + 0.041556 * Z2;
     const b3 = 0.0556434 * X2 - 0.2040259 * Y2 + 1.0572252 * Z2;
-    out.data[o] = clamp255(linearToSrgb(Math.max(0, r2)));
-    out.data[o + 1] = clamp255(linearToSrgb(Math.max(0, g2)));
-    out.data[o + 2] = clamp255(linearToSrgb(Math.max(0, b3)));
+    out.data[o] = clamp2552(linearToSrgb2(Math.max(0, r2)));
+    out.data[o + 1] = clamp2552(linearToSrgb2(Math.max(0, g2)));
+    out.data[o + 2] = clamp2552(linearToSrgb2(Math.max(0, b3)));
     out.data[o + 3] = data[o + 3];
     void L;
   }
@@ -4012,6 +5080,117 @@ function hasSpan(pins) {
   return false;
 }
 
+// src/engine/algos/focusArea.ts
+var WORK_PX = 1e6;
+function clamp3(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+function cleanMask(mask, w, h) {
+  const n = w * h;
+  const minSize = Math.max(8, Math.floor(n * 2e-3));
+  const seen = new Uint8Array(n);
+  const stack = new Int32Array(n);
+  for (let seed = 0; seed < n; seed += 1) {
+    if (!mask[seed] || seen[seed]) continue;
+    let head = 0;
+    let tail = 0;
+    stack[tail++] = seed;
+    seen[seed] = 1;
+    const pixels = [];
+    while (head < tail) {
+      const i = stack[head++];
+      pixels.push(i);
+      const x = i % w;
+      const y = i / w | 0;
+      const neighbors = [
+        x > 0 ? i - 1 : -1,
+        x + 1 < w ? i + 1 : -1,
+        y > 0 ? i - w : -1,
+        y + 1 < h ? i + w : -1
+      ];
+      for (const j of neighbors) {
+        if (j < 0 || seen[j] || !mask[j]) continue;
+        seen[j] = 1;
+        stack[tail++] = j;
+      }
+    }
+    if (pixels.length >= minSize) continue;
+    for (const i of pixels) mask[i] = 0;
+  }
+}
+function focusAreaHit(d, w, h, threshold) {
+  const full = w * h;
+  if (w < 4 || h < 4 || d.length < full * 4) return null;
+  const step = Math.max(1, Math.ceil(Math.sqrt(full / WORK_PX)));
+  const ww = Math.ceil(w / step);
+  const hh = Math.ceil(h / step);
+  const n = ww * hh;
+  const guide = new Float32Array(n * 3);
+  const luma2 = new Float32Array(n);
+  for (let y = 0; y < hh; y += 1) {
+    for (let x = 0; x < ww; x += 1) {
+      const sx = Math.min(w - 1, x * step);
+      const sy = Math.min(h - 1, y * step);
+      const src = (sy * w + sx) * 4;
+      const dst = y * ww + x;
+      const r = d[src] / 255;
+      const g = d[src + 1] / 255;
+      const b = d[src + 2] / 255;
+      guide[dst * 3] = r;
+      guide[dst * 3 + 1] = g;
+      guide[dst * 3 + 2] = b;
+      luma2[dst] = 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+  }
+  const lap = new Float32Array(n);
+  const at = (x, y) => luma2[clamp3(y, 0, hh - 1) * ww + clamp3(x, 0, ww - 1)];
+  for (let y = 0; y < hh; y += 1) {
+    for (let x = 0; x < ww; x += 1) {
+      const i = y * ww + x;
+      const c = luma2[i];
+      lap[i] = Math.abs(2 * c - at(x - 1, y) - at(x + 1, y)) + Math.abs(2 * c - at(x, y - 1) - at(x, y + 1));
+    }
+  }
+  const radius = Math.max(3, Math.floor(Math.min(ww, hh) / 60));
+  const energy = boxMean(lap, ww, hh, radius);
+  const sorted = energy.slice().sort();
+  const p99Raw = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
+  const p99 = Number.isFinite(p99Raw) && p99Raw > 0 ? p99Raw : 1e-6;
+  const sharp = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) sharp[i] = Math.min(1, energy[i] / p99);
+  const range = clamp3(threshold / 100, 0, 1);
+  const t = 0.05 + 0.9 * (1 - range) ** 2;
+  const bin = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) bin[i] = sharp[i] >= t ? 1 : 0;
+  const gfRadius = Math.max(2, Math.floor(Math.min(ww, hh) / 50));
+  const smooth = guidedFilterColor(guide, bin, ww, hh, gfRadius, 0.01);
+  const workMask = new Uint8Array(n);
+  let any = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (smooth[i] >= 0.5) {
+      workMask[i] = 1;
+      any += 1;
+    }
+  }
+  if (any === 0) return null;
+  cleanMask(workMask, ww, hh);
+  const hit = new Uint8Array(full);
+  let count = 0;
+  for (let y = 0; y < h; y += 1) {
+    const wy = Math.min(hh - 1, Math.floor(y / step));
+    for (let x = 0; x < w; x += 1) {
+      const wx = Math.min(ww - 1, Math.floor(x / step));
+      const wi = wy * ww + wx;
+      if (!workMask[wi]) continue;
+      const steep = clamp3((smooth[wi] - 0.5) * 3 + 0.5, 0, 1);
+      const value = steep >= 0.5 ? 1 : 0;
+      hit[y * w + x] = value;
+      count += value;
+    }
+  }
+  return count >= 4 ? hit : null;
+}
+
 // src/core/smartSelect.ts
 function colorRangeHit(d, w, h, rgb, tolerance) {
   const tol = Math.max(0, tolerance) * tolerance * 4;
@@ -4165,26 +5344,7 @@ function skyHit(d, w, h) {
   return keep;
 }
 function focusHit(d, w, h, threshold) {
-  const lum = new Float32Array(w * h);
-  for (let p = 0; p < w * h; p += 1) {
-    const i = p * 4;
-    lum[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-  }
-  const t = Math.max(1, threshold);
-  const hit = new Uint8Array(w * h);
-  let any = 0;
-  for (let y = 1; y < h - 1; y += 1) {
-    for (let x = 1; x < w - 1; x += 1) {
-      const p = y * w + x;
-      const lap = 4 * lum[p] - lum[p - 1] - lum[p + 1] - lum[p - w] - lum[p + w];
-      if (Math.abs(lap) > t) {
-        hit[p] = 1;
-        any += 1;
-      }
-    }
-  }
-  if (any < 4) return null;
-  return hit;
+  return focusAreaHit(d, w, h, threshold);
 }
 
 // src/core/stackOps.ts
@@ -4251,9 +5411,9 @@ function bestShift(a, b, w, h, range) {
       const x1 = Math.min(w, w + dx);
       const y1 = Math.min(h, h + dy);
       if (x1 - x0 < 8 || y1 - y0 < 8) continue;
-      const sample = Math.max(1, Math.floor(Math.sqrt((x1 - x0) * (y1 - y0) / 6e3)));
-      for (let y = y0; y < y1; y += sample) {
-        for (let x = x0; x < x1; x += sample) {
+      const sample2 = Math.max(1, Math.floor(Math.sqrt((x1 - x0) * (y1 - y0) / 6e3)));
+      for (let y = y0; y < y1; y += sample2) {
+        for (let x = x0; x < x1; x += sample2) {
           sum += Math.abs(a[y * w + x] - b[(y - dy) * w + (x - dx)]);
           count += 1;
         }
@@ -4372,7 +5532,7 @@ function fromLinear(v, profile) {
   const s = c <= 31308e-7 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
   return s * 255;
 }
-var clamp2552 = (v) => v < 0 ? 0 : v > 255 ? 255 : v;
+var clamp2553 = (v) => v < 0 ? 0 : v > 255 ? 255 : v;
 function convertProfile(src, from, to) {
   const out = makeBuffer(src.width, src.height);
   if (from === to) {
@@ -4398,7 +5558,7 @@ function convertProfile(src, from, to) {
     const Y = m[3] * rl + m[4] * gl + m[5] * bl;
     const Z = m[6] * rl + m[7] * gl + m[8] * bl;
     if (to === "gray") {
-      const y = clamp2552(fromLinear(Y, "srgb"));
+      const y = clamp2553(fromLinear(Y, "srgb"));
       out.data[o] = y;
       out.data[o + 1] = y;
       out.data[o + 2] = y;
@@ -4409,9 +5569,9 @@ function convertProfile(src, from, to) {
     const rr = n[0] * X + n[1] * Y + n[2] * Z;
     const gg = n[3] * X + n[4] * Y + n[5] * Z;
     const bb = n[6] * X + n[7] * Y + n[8] * Z;
-    out.data[o] = clamp2552(fromLinear(rr, to));
-    out.data[o + 1] = clamp2552(fromLinear(gg, to));
-    out.data[o + 2] = clamp2552(fromLinear(bb, to));
+    out.data[o] = clamp2553(fromLinear(rr, to));
+    out.data[o + 1] = clamp2553(fromLinear(gg, to));
+    out.data[o + 2] = clamp2553(fromLinear(bb, to));
     out.data[o + 3] = d[o + 3];
   }
   return out;
@@ -5062,6 +6222,7 @@ export {
   convertProfile,
   countPdfPages,
   curveToTable,
+  displaceWithMap,
   encodeGif,
   encodeGifFromBuffers,
   energyMap,
@@ -5072,7 +6233,9 @@ export {
   findPhotoRegions,
   findVerticalSeam,
   focusHit,
+  getTextureMap,
   gifHeaderInfo,
+  glass,
   gradeIsNeutral,
   growHit,
   identityCube,
@@ -5088,12 +6251,15 @@ export {
   neutralGrade,
   pdfHead,
   quantizeTo8,
+  reedGlass,
+  registerTextureMap,
   removeHorizontalSeam,
   removeVerticalSeam,
   sharpnessWeights,
   skyHit,
   splitChannels,
   subjectHit,
+  textureMapName,
   toBitmap,
   toCmyk,
   toDuotone,

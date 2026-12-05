@@ -1,0 +1,131 @@
+/* 图层样式渐变编辑器：独占 .sge- 前缀，嵌在样式对话框右栏参数区。 */
+.sge {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2, var(--panel));
+}
+
+.sge-row,
+.sge-dial-row,
+.sge-stop-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sge-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs, 12px);
+  white-space: nowrap;
+}
+
+.sge-field select,
+.sge-field input[type="color"] {
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface, var(--panel));
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sge-toggle {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs, 12px);
+  white-space: nowrap;
+}
+
+.sge-toggle.is-on {
+  background: var(--accent-soft, var(--accent));
+  color: var(--text);
+}
+
+.sge-bar {
+  position: relative;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  /* 棋盘格底：透明度色标可见 */
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #bbb 25%, transparent 25%),
+    linear-gradient(-45deg, #bbb 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #bbb 75%),
+    linear-gradient(-45deg, transparent 75%, #bbb 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.sge-ramp {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+}
+
+.sge-stop {
+  position: absolute;
+  top: -3px;
+  width: 11px;
+  height: 22px;
+  margin-left: -5px;
+  padding: 0;
+  border: 2px solid var(--text);
+  border-radius: 3px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.sge-stop.is-sel {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sge-alpha {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs, 12px);
+  white-space: nowrap;
+}
+
+.sge-alpha input {
+  width: 58px;
+  padding: 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface, var(--panel));
+  color: var(--text);
+}
+
+.sge-dial {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.sge-dial-ring {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 2;
+}
+
+.sge-dial-hand {
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+}

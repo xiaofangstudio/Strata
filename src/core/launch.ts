@@ -20,7 +20,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { IMAGE_EXTENSIONS, extOf } from "../engine/image";
+import { IMAGE_EXTENSIONS, PSD_EXTENSIONS, extOf } from "../engine/image";
 import { STRATA_EXTENSION } from "../engine/project";
 
 /** 这次启动要干什么。 */
@@ -33,7 +33,7 @@ export type LaunchIntent =
   | { kind: "float"; key: string };
 
 /** Strata 能直接打开的全部扩展名（图片 + 工程）。 */
-export const OPENABLE_EXTENSIONS: string[] = [...IMAGE_EXTENSIONS, STRATA_EXTENSION];
+export const OPENABLE_EXTENSIONS: string[] = [...IMAGE_EXTENSIONS, STRATA_EXTENSION, ...PSD_EXTENSIONS];
 
 /** 内核 `launch_intent` 命令的返回结构。 */
 interface LaunchPayload {

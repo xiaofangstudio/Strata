@@ -5,7 +5,13 @@
  * 增量，重复时把增量再叠一次。「并复制」则先复制层再变换，原层保留。
  */
 import { describe, expect, it } from "vitest";
-import { repeatTransformStep, type FreeTransform, type TransformStep } from "../../src/core/transform";
+import {
+  applyFreeTransformNumeric,
+  freeTransformNumeric,
+  repeatTransformStep,
+  type FreeTransform,
+  type TransformStep,
+} from "../../src/core/transform";
 
 const base = (over: Partial<FreeTransform> = {}): FreeTransform => ({
   layerId: "L1",
@@ -84,5 +90,32 @@ describe("repeatTransformStep", () => {
     expect(t.cy).toBe(100);
     expect(t.flipH).toBe(false);
     expect(t.flipV).toBe(false);
+  });
+});
+
+
+describe("自由变换数值栏", () => {
+  it("角度在内部用弧度、界面显示度", () => {
+    const t = base({ w: 123.456, h: 80.04, angle: Math.PI / 4, flipH: true });
+    const n = freeTransformNumeric(t);
+    expect(n.w).toBe(123.5);
+    expect(n.h).toBe(80);
+    expect(n.angle).toBe(45);
+    expect(n.flipH).toBe(true);
+    expect(n.flipV).toBe(false);
+  });
+
+  it("数值输入写回浮层：角度转弧度、宽高夹到至少 1、翻转独立", () => {
+    const t = base();
+    applyFreeTransformNumeric(t, { w: 0, h: 320.55, angle: 90, flipV: true });
+    expect(t.w).toBe(1);
+    expect(t.h).toBe(320.55);
+    expect(t.angle).toBeCloseTo(Math.PI / 2, 6);
+    expect(t.flipH).toBe(false);
+    expect(t.flipV).toBe(true);
+    applyFreeTransformNumeric(t, { flipH: true, flipV: false, angle: -45 });
+    expect(t.flipH).toBe(true);
+    expect(t.flipV).toBe(false);
+    expect(t.angle).toBeCloseTo(-Math.PI / 4, 6);
   });
 });

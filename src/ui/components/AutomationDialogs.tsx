@@ -16,7 +16,7 @@ import {
   type RecipeOp,
 } from "../../core/recipe";
 import { readFileBytes, writeFileBytes } from "../../engine/image";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 
 /* ------------------------------------------------------------ 配方编辑器 */
 
@@ -176,7 +176,7 @@ export function CreateDropletDialog({ onClose, onDone }: CreateDropletProps) {
   }, [draft, onDone, onClose]);
 
   return (
-    <Modal
+    <DraggableModal id="droplet-create"
       title="创建 Droplet"
       onClose={onClose}
       width={520}
@@ -201,7 +201,7 @@ export function CreateDropletDialog({ onClose, onDone }: CreateDropletProps) {
         Droplet 是一个 {RECIPE_EXTENSION} 配方文件：双击它会以「已装载」状态打开 Strata，
         之后拖入（或选择）的每张图都按这个配方处理并导出到你指定的文件夹。
       </p>
-    </Modal>
+    </DraggableModal>
   );
 }
 
@@ -296,7 +296,7 @@ export function ScriptEventsDialog({ onClose, onDone }: ScriptEventsProps) {
   ];
 
   return (
-    <Modal title="脚本事件管理器" onClose={onClose} width={560}>
+    <DraggableModal id="script-events" title="脚本事件管理器" onClose={onClose} width={560}>
       <p className="modal-lead">
         把批处理配方挂到事件上，事件发生时自动对文档执行。配方从 Droplet
         文件里来（先用「创建 Droplet」做一个）。
@@ -327,6 +327,6 @@ export function ScriptEventsDialog({ onClose, onDone }: ScriptEventsProps) {
         说明：导出事件暂不支持（导出入口分散在多条链路上，挂错会静默吞图，宁缺毋滥）。
         配方按扁平合成执行，处理后可直接撤销一步还原。
       </p>
-    </Modal>
+    </DraggableModal>
   );
 }

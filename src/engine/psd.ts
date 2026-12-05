@@ -43,7 +43,9 @@ import { baseName, nextDocId, type StrataDoc } from "../core/document";
 import { DEFAULT_TEXT, TEXT_FAMILIES, type TextLayerState } from "../engine/text";
 import { createSurface, mustCtx } from "./surface";
 
-export const PSD_EXTENSION = "psd";
+import { PSD_EXTENSION } from "./image";
+
+export { PSD_EXTENSION };
 
 export function isPsdPath(path: string): boolean {
   return path.toLowerCase().endsWith(`.${PSD_EXTENSION}`);

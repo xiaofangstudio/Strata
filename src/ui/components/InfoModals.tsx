@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { zh } from "../../i18n";
 import { platformLabel, type AppInfo } from "../../core/appInfo";
 import BrandMark from "./BrandMark";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 
 /** 官方联系方式。仓库地址和「帮助」菜单里的 REPO_URL 保持同一个事实来源——那里也改。 */
 const SITE_URL = "https://fanggame.company";
@@ -32,7 +32,7 @@ interface Props {
 export default function InfoModals({ which, onClose, info }: Props) {
   if (which === "shortcuts") {
     return (
-      <Modal
+      <DraggableModal id="shortcuts"
         title={zh.shortcuts.title}
         onClose={onClose}
         footer={
@@ -50,7 +50,7 @@ export default function InfoModals({ which, onClose, info }: Props) {
             </li>
           ))}
         </ul>
-      </Modal>
+      </DraggableModal>
     );
   }
 
@@ -65,7 +65,7 @@ export default function InfoModals({ which, onClose, info }: Props) {
     ];
 
     return (
-      <Modal
+      <DraggableModal id="about"
         title={zh.about.title}
         onClose={onClose}
         width={520}
@@ -114,7 +114,7 @@ export default function InfoModals({ which, onClose, info }: Props) {
           </ul>
           <p className="about-disclaimer-full">{zh.about.disclaimerFull}</p>
         </section>
-      </Modal>
+      </DraggableModal>
     );
   }
 

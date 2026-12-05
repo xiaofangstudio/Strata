@@ -19,6 +19,17 @@ export interface ShapeSettings {
   stroke: boolean;
   /** 描边线宽（文档像素） */
   strokeWidth: number;
+  /** 描边类型：0=实线 1=虚线 2=点线 */
+  strokeType: number;
+  /** 描边对齐：0=居中 1=内侧 2=外侧 */
+  strokeAlign: number;
+  /** 端点：0=平头 1=圆头 2=方头 */
+  lineCap: number;
+  /** 角点：0=斜接 1=圆角 2=斜角 */
+  lineJoin: number;
+  /** 虚线长度 / 间隙（文档像素） */
+  dashLength: number;
+  gapLength: number;
   /** 柳叶笔：实心覆盖 / 空心擦除 / 模糊 */
   leafMode: LeafMode;
   /** 柳叶笔轨迹平滑强度 0..1 */
@@ -35,6 +46,12 @@ export const DEFAULT_SHAPE: ShapeSettings = {
   fill: true,
   stroke: false,
   strokeWidth: 2,
+  strokeType: 0,
+  strokeAlign: 0,
+  lineCap: 1,
+  lineJoin: 1,
+  dashLength: 12,
+  gapLength: 8,
   leafMode: "solid",
   leafSmooth: 0.5,
   leafBlur: 12,
@@ -49,6 +66,12 @@ export interface ShapePaint {
   fill: boolean;
   stroke: boolean;
   strokeWidth: number;
+  strokeType?: number;
+  strokeAlign?: number;
+  lineCap?: number;
+  lineJoin?: number;
+  dashLength?: number;
+  gapLength?: number;
   fillColor: string;
   strokeColor: string;
   /** 柳叶笔：按下后拖出的轨迹；closePath 会自动补上「终点 → 起点」那条弦 */
@@ -79,8 +102,8 @@ export function shapeBounds(s: ShapePaint): ShapeBounds {
 }
 
 /** 把形状的路径放进上下文；太小画不出东西时返回 false。 */
-function pathOf(c: CanvasRenderingContext2D, s: ShapePaint): boolean {
-  c.beginPath();
+function pathOf(c: CanvasRenderingContext2D, s: ShapePaint, reset = true): boolean {
+  if (reset) c.beginPath();
   if (s.kind === "leaf") {
     const src = s.points ?? [];
     if (src.length < 3) return false;
@@ -146,6 +169,23 @@ export function constrainEnd(s: ShapePaint, shift: boolean): { x: number; y: num
   };
 }
 
+/** 把 PS 形状描边选项（实线 / 虚线 / 点线、端点、角点）写进画布状态。 */
+function applyStrokeStyle(c: CanvasRenderingContext2D, s: ShapePaint): void {
+  const cap = s.lineCap ?? 1;
+  c.lineCap = cap === 0 ? "butt" : cap === 2 ? "square" : "round";
+  const join = s.lineJoin ?? 1;
+  c.lineJoin = join === 0 ? "miter" : join === 2 ? "bevel" : "round";
+  const type = s.strokeType ?? 0;
+  const width = Math.max(0.1, s.strokeWidth);
+  if (type === 1) {
+    c.setLineDash([Math.max(1, s.dashLength ?? 12), Math.max(1, s.gapLength ?? 8)]);
+  } else if (type === 2) {
+    c.setLineDash([Math.min(width * 0.2, 2), Math.max(2, s.gapLength ?? 8)]);
+  } else {
+    c.setLineDash([]);
+  }
+}
+
 /** 在目标画布上就地画一个形状；返回是否真的落下了像素。 */
 export function drawShape(target: HTMLCanvasElement, s: ShapePaint): boolean {
   // 柳叶笔生来就是填充工具，不受「填充 / 描边」两个复选框影响
@@ -187,10 +227,30 @@ export function drawShape(target: HTMLCanvasElement, s: ShapePaint): boolean {
   }
   if (wantsStroke) {
     c.strokeStyle = s.strokeColor;
-    c.lineWidth = s.strokeWidth;
-    c.lineJoin = "round";
-    c.lineCap = "round";
-    c.stroke();
+    const align = s.strokeAlign ?? 0;
+    // 内侧 / 外侧：先把描边加宽一倍，再用路径裁掉不要的那一半 —— 与 PS 的
+    // 「对齐：内侧 / 居中 / 外侧」语义一致；开放直线只有居中一种画法。
+    if (s.kind !== "line" && align !== 0) {
+      c.save();
+      if (align === 1) {
+        pathOf(c, s, false);
+        c.clip();
+      } else {
+        c.beginPath();
+        c.rect(0, 0, target.width, target.height);
+        pathOf(c, s, false);
+        c.clip("evenodd");
+      }
+      c.lineWidth = s.strokeWidth * 2;
+      applyStrokeStyle(c, s);
+      pathOf(c, s);
+      c.stroke();
+      c.restore();
+    } else {
+      c.lineWidth = s.strokeWidth;
+      applyStrokeStyle(c, s);
+      c.stroke();
+    }
   }
   c.restore();
   return true;

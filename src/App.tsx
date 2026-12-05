@@ -32,6 +32,15 @@ import {
   readLaunchIntent,
   type LaunchIntent,
 } from "./core/launch";
+import {
+  fetchLatestRelease,
+  isNewerVersion,
+  markChecked,
+  shouldAutoCheck,
+  type UpdateInfo,
+} from "./core/updateCheck";
+import { APP_VERSION } from "./core/appVersion";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 /** 把 #rrggbb 解析成 0–255 的 RGB（磨砂色传给 Tauri Acrylic 用）。 */
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -67,6 +76,27 @@ export default function App() {
   const [bootPath, setBootPath] = useState<string | null>(null);
   /** 带文件启动但没打开成功时的原因。 */
   const [bootError, setBootError] = useState<string | null>(null);
+  /** 启动时扫描仓库：有新版本就横幅提示（同一版本关掉后不再打扰） */
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState("");
+  const [updatePos, setUpdatePos] = useState<{ x: number; y: number } | null>(null);
+  const updateDragRef = useRef<{ sx: number; sy: number; x: number; y: number; w: number; h: number } | null>(null);
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!shouldAutoCheck()) return;
+    let alive = true;
+    void (async () => {
+      const info = await fetchLatestRelease();
+      markChecked();
+      if (alive && info && isNewerVersion(info.version, APP_VERSION)) {
+        setUpdateInfo(info);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
   /** 已装载的 Droplet 配方（双击 .strata-droplet 触发）。 */
   const [droplet, setDroplet] = useState<Recipe | null>(null);
   /** 原生解码提示：CR3 只取到内嵌预览、显影失败降级等，必须让用户看见。 */
@@ -632,12 +662,71 @@ export default function App() {
     </>
   );
 
+  const updateBanner =
+    updateInfo && updateDismissed !== updateInfo.version ? (
+      <div
+        ref={bannerRef}
+        className="update-banner"
+        role="status"
+        style={updatePos ? { left: updatePos.x, top: updatePos.y, transform: "none" } : undefined}
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          const r = bannerRef.current?.getBoundingClientRect();
+          if (!r) return;
+          updateDragRef.current = {
+            sx: e.clientX,
+            sy: e.clientY,
+            x: r.left,
+            y: r.top,
+            w: r.width,
+            h: r.height,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = updateDragRef.current;
+          if (!d) return;
+          const x = Math.max(0, Math.min(window.innerWidth - d.w, d.x + e.clientX - d.sx));
+          const y = Math.max(0, Math.min(window.innerHeight - d.h, d.y + e.clientY - d.sy));
+          setUpdatePos({ x, y });
+        }}
+        onPointerUp={() => {
+          updateDragRef.current = null;
+        }}
+        onPointerCancel={() => {
+          updateDragRef.current = null;
+        }}
+      >
+        <span className="update-banner-text">
+          {zh.dialog.updateAvailable.replace("{version}", updateInfo.version)}
+        </span>
+        <button
+          type="button"
+          className="update-banner-btn"
+          onClick={() => {
+            openUrl(updateInfo.url).catch(() => window.open(updateInfo.url, "_blank"));
+          }}
+        >
+          {zh.dialog.updateOpen}
+        </button>
+        <button
+          type="button"
+          className="update-banner-close"
+          aria-label={zh.dialog.close}
+          onClick={() => setUpdateDismissed(updateInfo.version)}
+        >
+          ×
+        </button>
+      </div>
+    ) : null;
+
   if (doc) {
     const stack = stacks.current.get(doc.id);
     return (
       <>
         {bgLayer}
         {recoveryBanner}
+        {updateBanner}
         <EditorShell
           docs={docs}
           doc={doc}
@@ -672,6 +761,7 @@ export default function App() {
     return (
       <>
         {bgLayer}
+        {updateBanner}
         <BootScreen
           error={bootError}
           path={launch?.kind === "file" ? launch.path : null}

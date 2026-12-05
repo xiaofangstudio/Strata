@@ -5,7 +5,7 @@
  * 中每帧重算预览（useMemo 直推 onPreview，不进历史），确定才落盘一条历史。
  * 列表按 模糊 / 锐化 / 杂色 / 像素化 分组，全部读 FilterDef 注册表。
  */
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FILTER_DEFS,
   filterDef,
@@ -14,6 +14,7 @@ import {
   type FilterGroup,
 } from "../../engine/filters/defs";
 import { applyFilterToLayer } from "../../core/filterOps";
+import { registerTextureMap, textureMapName } from "../../engine/filters/glass";
 import type { StrataDoc } from "../../core/document";
 import { zh } from "../../i18n";
 import { useBaseComposite, useComposedPreview } from "../hooks/useComposedPreview";
@@ -152,7 +153,35 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
 
   const def: FilterDef = filterDef(id) ?? FILTER_DEFS[0];
 
-  const preview = useMemo(() => previewFilter(base, def, params), [base, def, params]);
+  /** 置换 / 玻璃的「载入纹理」：文件 → ImageData → 模块级纹理表 → 参数 id。 */
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileParamRef = useRef<string | null>(null);
+  const [mapVersion, setMapVersion] = useState(0);
+  const [mapError, setMapError] = useState("");
+
+  const loadTexture = useCallback(async (paramId: string, file: File | undefined) => {
+    if (!file) return;
+    setMapError("");
+    try {
+      const bmp = await createImageBitmap(file);
+      const cv = document.createElement("canvas");
+      cv.width = bmp.width;
+      cv.height = bmp.height;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      if (!ctx) throw new Error("no 2d context");
+      ctx.drawImage(bmp, 0, 0);
+      const img = ctx.getImageData(0, 0, cv.width, cv.height);
+      bmp.close();
+      const mapId = registerTextureMap(img.data, cv.width, cv.height, file.name);
+      setFx((prev) => ({ ...prev, params: { ...prev.params, [paramId]: mapId } }));
+      setMapVersion((v) => v + 1);
+    } catch {
+      // 解码不了就明确报错，绝不让「载入」按钮变成看起来点了却没反应的假入口
+      setMapError(zh.dialog.filterMapLoadFailed);
+    }
+  }, [setFx]);
+
+  const preview = useMemo(() => previewFilter(base, def, params), [base, def, params, mapVersion]);
   const usable = preview !== base;
 
   const previewRef = useRef(onPreview);
@@ -269,6 +298,39 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
             <p className="fg-hint">{zh.dialog.filterHint}</p>
             {def.params.map((p) => {
               const v = params[p.id] ?? p.def;
+              if (p.file) {
+                const name = v > 0 ? textureMapName(v) : null;
+                return (
+                  <div className="fg-field fg-file-field" key={p.id}>
+                    <span className="fg-field-head"><b>{p.label}</b></span>
+                    <div className="fg-file-row">
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          fileParamRef.current = p.id;
+                          fileInputRef.current?.click();
+                        }}
+                      >
+                        {zh.dialog.filterLoadMap}
+                      </button>
+                      {name && (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={() =>
+                            setFx((prev) => ({ ...prev, params: { ...prev.params, [p.id]: 0 } }))
+                          }
+                        >
+                          {zh.dialog.filterClearMap}
+                        </button>
+                      )}
+                    </div>
+                    <span className="fg-file-name">{name ?? zh.dialog.filterNoMap}</span>
+                    {mapError && <span className="fg-file-error">{mapError}</span>}
+                  </div>
+                );
+              }
               return (
                 <label className="fg-field" key={p.id}>
                   <span className="fg-field-head">
@@ -321,6 +383,18 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
           </div>
         </div>
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const paramId = fileParamRef.current;
+          fileParamRef.current = null;
+          void loadTexture(paramId ?? "", e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
     </DraggableModal>
   );
 }

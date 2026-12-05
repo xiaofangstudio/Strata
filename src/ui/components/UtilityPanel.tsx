@@ -36,7 +36,7 @@ import {
 import type { OnionSettings } from "../../core/onionSkin";
 import { TEXT_FAMILIES } from "../../engine/text";
 import { zh } from "../../i18n";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import "./UtilityPanel.css";
 
 export type PanelKind =
@@ -763,7 +763,7 @@ export default function UtilityPanel({
   };
 
   return (
-    <Modal
+    <DraggableModal id="utility-panel"
       title={TITLES[kind]}
       onClose={onClose}
       width={kind === "modifierKeys" ? 560 : 460}
@@ -774,6 +774,6 @@ export default function UtilityPanel({
       }
     >
       <div className="util-panel">{body()}</div>
-    </Modal>
+    </DraggableModal>
   );
 }

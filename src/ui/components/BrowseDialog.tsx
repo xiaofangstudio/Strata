@@ -14,7 +14,7 @@ import { openFileToDoc } from "../../engine/openFile";
 import { isOpenablePath } from "../../core/launch";
 import { useRecentFiles } from "../../stores/recent";
 import type { StrataDoc } from "../../core/document";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import BrandMark from "./BrandMark";
 import "./BrowseDialog.css";
 
@@ -120,7 +120,7 @@ export default function BrowseDialog({ onClose, onOpenDoc }: Props) {
   const files = (entries ?? []).filter((e) => !e.isDir);
 
   return (
-    <Modal title="浏览（Bridge 式文件夹浏览）" onClose={onClose} width={860} height={640}>
+    <DraggableModal id="browse" title="浏览（Bridge 式文件夹浏览）" onClose={onClose} width={860} height={640}>
       <div className="browse">
         <div className="browse-bar">
           <button type="button" className="btn-ghost btn-sm" onClick={() => void pickFolder()}>
@@ -208,6 +208,6 @@ export default function BrowseDialog({ onClose, onOpenDoc }: Props) {
           </div>
         )}
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }

@@ -13,7 +13,7 @@ import {
   type BrushTexture,
   type BrushTip,
 } from "../../engine/paint";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import { Check, SegGroup, Slider, resetBrush } from "./controls";
 import "./BrushSettingsPanel.css";
 
@@ -270,7 +270,7 @@ export default function BrushSettingsPanel({
   const textureOff = brush.texture === "none" || brush.textureDepth === 0;
 
   return (
-    <Modal
+    <DraggableModal id="brush-settings"
       title={bp.title}
       width={640}
       onClose={onClose}
@@ -382,6 +382,6 @@ export default function BrushSettingsPanel({
 
         <p className="bsp-foot-note">{bp.note}</p>
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }

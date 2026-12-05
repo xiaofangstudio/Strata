@@ -27,6 +27,7 @@ import {
   type CurvePoint,
 } from "../engine/filters";
 import type { TextLayerState } from "../engine/text";
+import type { StyleGradientStop } from "./styleGradient";
 import {
   GRADE_PARAMS,
   gradeChannelLuts,
@@ -1611,6 +1612,36 @@ export interface LayerStyle {
   bevelDir?: 0 | 1;
   /** 投影 / 内阴影 / 发光的杂色 0–100：把效果透明度抖成颗粒 */
   noise?: number;
+  /** 渐变叠加 / 渐变发光：真实色标（颜色 + 不透明度） */
+  gradientStops?: StyleGradientStop[];
+  /** 渐变类型：0=实底 1=杂色 */
+  gradientType?: number;
+  /** 渐变平滑度 0–100 */
+  gradientSmooth?: number;
+  /** 渐变缩放 10–200（%） */
+  gradientScale?: number;
+  /** 反向渐变 */
+  gradientReverse?: boolean;
+  /** 与图层对齐：false 时按整张画布铺 */
+  gradientAlign?: boolean;
+  /** 发光源：0=颜色 1=渐变（PS 内发光 / 外发光的单选） */
+  gradientSource?: number;
+  /** 发光方法：0=柔和 1=精确 */
+  glowMethod?: number;
+  /** 发光源位置：0=居中 1=边缘 */
+  glowSource?: number;
+  /** 等高线范围 1–100（默认 100） */
+  contourRange?: number;
+  /** 等高线抖动 0–100 */
+  contourJitter?: number;
+  /** 角度是否跟随「全局光」；取消勾选后该样式保留自己的角度 */
+  useGlobalLight?: boolean;
+  /** 等高线输出反相（光泽截图里的「反相」） */
+  contourInvert?: boolean;
+  /** 图层挖空投影：投影不透过本层半透明像素 */
+  knockout?: boolean;
+  /** 等高线选「自定」时的控制点（x/y 0–1，按 x 升序）；缺省按线性 */
+  contourPts?: { x: number; y: number }[];
 }
 
 export function styleDef(id: StyleId): StyleDef {
@@ -1639,7 +1670,11 @@ export function newLayerStyle(id: StyleId): LayerStyle {
 }
 
 export function cloneStyle(s: LayerStyle): LayerStyle {
-  return { ...s };
+  return {
+    ...s,
+    gradientStops: s.gradientStops?.map((st) => ({ ...st })),
+    contourPts: s.contourPts?.map((p) => ({ ...p })),
+  };
 }
 
 /**

@@ -41,6 +41,10 @@ export const IMAGE_EXTENSIONS = [
   "raw",
 ];
 
+/** PSD 扩展名（轻量常量：启动 / 过滤器要用，不能把 ag-psd 拉进首屏）。 */
+export const PSD_EXTENSION = "psd";
+export const PSD_EXTENSIONS: readonly string[] = [PSD_EXTENSION];
+
 /** 走 Rust 侧 HEIC 解码器的扩展名。 */
 export const HEIC_EXTENSIONS: readonly string[] = ["heic", "heif", "hif"];
 /** 走 Rust 侧 RAW 显影器的扩展名。 */

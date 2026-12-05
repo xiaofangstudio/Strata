@@ -18,6 +18,7 @@ describe("能直接打开的文件类型", () => {
       expect(isOpenablePath(`D:/照片/测试.${ext}`)).toBe(true);
     }
     expect(isOpenablePath("D:/工程/未命名.strata")).toBe(true);
+    expect(isOpenablePath("D:/工程/设计稿.psd")).toBe(true);
   });
 
   it("大小写不影响判定", () => {
@@ -26,7 +27,7 @@ describe("能直接打开的文件类型", () => {
   });
 
   it("不支持的类型一律拒绝", () => {
-    for (const ext of ["txt", "exe", "docx", "mp4", "psd"]) {
+    for (const ext of ["txt", "exe", "docx", "mp4"]) {
       expect(isOpenablePath(`D:/文件/测试.${ext}`)).toBe(false);
     }
     expect(isOpenablePath("D:/文件/没有扩展名")).toBe(false);
@@ -36,6 +37,7 @@ describe("能直接打开的文件类型", () => {
     expect(OPENABLE_EXTENSIONS).toContain("png");
     expect(OPENABLE_EXTENSIONS).toContain("jpeg");
     expect(OPENABLE_EXTENSIONS).toContain("strata");
+    expect(OPENABLE_EXTENSIONS).toContain("psd");
   });
 });
 

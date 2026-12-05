@@ -692,3 +692,61 @@ body.is-tuning .menu-pop {
   stroke: var(--accent, #6098ff);
   stroke-width: 1.5;
 }
+
+/* ---- 图层样式浮窗：底部按钮 / 样式预设小窗 / 自定等高线 ---- */
+.lsw-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.lsw-footer-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lsw-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 200px;
+}
+
+.lsw-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.lsw-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lsw-preset-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lsw-contour-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lsw-curve-pt {
+  fill: var(--accent, #4d8dff);
+  stroke: var(--surface, #fff);
+  stroke-width: 1;
+}

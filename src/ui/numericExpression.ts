@@ -178,3 +178,15 @@ export function parseNumericExpression(raw: string, opts: NumericParseOptions): 
   const clamped = Math.min(max, Math.max(min, value));
   return { ok: true, value: clamped };
 }
+
+/**
+ * Shift 擦洗的「十步进」吸附：把目标值吸附到 snap 的整数倍（snap 从 0 起算）。
+ *
+ * 语义对齐用户口径：按住 Shift 拖标签，数值就是 10、20、30 这样跳，
+ * 不再是 PS 那套「Shift 精调十分之一」。snap 由调用方按 step×10 传入，
+ * 小步长参数（0.01）自动得到 0.1 的吸附，不会卡死在小范围字段上。
+ */
+export function snapToStepMultiple(target: number, snap: number): number {
+  if (!Number.isFinite(target) || !Number.isFinite(snap) || snap <= 0) return target;
+  return Math.round(target / snap) * snap;
+}

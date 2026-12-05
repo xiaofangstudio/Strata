@@ -15,6 +15,7 @@ import {
   type RecipeOp,
 } from "../../core/recipe";
 import { openFileToDoc } from "../../engine/openFile";
+import { PSD_EXTENSIONS } from "../../engine/image";
 import { encodePng, writeFileBytes } from "../../engine/image";
 import { isOpenablePath } from "../../core/launch";
 import BrandMark from "./BrandMark";
@@ -107,8 +108,8 @@ export default function DropletRunner({ recipe, onClose }: Props) {
         multiple: true,
         filters: [
           {
-            name: "图片",
-            extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
+            name: "图片 / PSD",
+            extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", ...PSD_EXTENSIONS],
           },
         ],
       });

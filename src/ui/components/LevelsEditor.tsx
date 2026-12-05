@@ -33,7 +33,7 @@ import {
 import { readFileBytes, writeFileBytes } from "../../engine/image";
 import { zh } from "../../i18n";
 import ColorChip from "./ColorChip";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import { computeHistogram, type HistStats } from "./HistogramPanel";
 
 type DragKey = "black" | "white" | "gamma" | "outBlack" | "outWhite";
@@ -474,11 +474,10 @@ export default function LevelsEditor({
       {notice && <p className="lv-notice">{notice}</p>}
 
       {optionsOpen && (
-        <Modal
+        <DraggableModal id="levels-options"
           title={zh.dialog.lvOptionsTitle}
           onClose={() => setOptionsOpen(false)}
           width={420}
-          zIndex={150}
           footer={
             <>
               <button
@@ -567,7 +566,7 @@ export default function LevelsEditor({
               </div>
             ))}
           </div>
-        </Modal>
+        </DraggableModal>
       )}
     </div>
   );

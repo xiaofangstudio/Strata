@@ -17,7 +17,7 @@ import { resetPrefs, setPrefs, usePrefs } from "../../stores/prefs";
 import type { ThemeMode } from "../../stores/theme";
 import { TOOLS, TOOL_GROUPS, type ToolId } from "../../tools/catalog";
 import type { BrushSettings } from "../../engine/paint";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import ToolIcon from "./ToolIcon";
 import "./Preferences.css";
 import RangeInput from "./RangeInput";
@@ -206,7 +206,7 @@ export default function Preferences({
   };
 
   return (
-    <Modal
+    <DraggableModal id="preferences"
       title={zh.preferences.title}
       onClose={onClose}
       width={760}
@@ -1109,6 +1109,6 @@ export default function Preferences({
           )}
         </div>
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }

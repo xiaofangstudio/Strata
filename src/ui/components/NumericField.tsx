@@ -10,7 +10,7 @@
  */
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { zh } from "../../i18n";
-import { parseNumericExpression } from "../numericExpression";
+import { parseNumericExpression, snapToStepMultiple } from "../numericExpression";
 import "./NumericField.css";
 
 interface Props {
@@ -77,9 +77,11 @@ export default function NumericField({
     const dx = e.clientX - s.x;
     if (Math.abs(dx) < 2) return;
     s.moved = true;
-    // 按住 Shift 精调（十分之一），Alt 粗调（十倍）——与 PS 的擦洗手势一致
-    const gain = e.shiftKey ? 0.1 : e.altKey ? 10 : sensitivity;
-    const next = clamp(s.start + dx * step * gain);
+    // Shift = 十步进（吸附到 step×10 的整数倍），Alt = 十倍粗调
+    const target = s.start + dx * step * sensitivity;
+    const next = e.shiftKey
+      ? clamp(snapToStepMultiple(target, step * 10))
+      : clamp(e.altKey ? s.start + dx * step * sensitivity * 10 : target);
     if (next !== value) onChangeRef.current(next);
   };
   const onLabelUp = () => {

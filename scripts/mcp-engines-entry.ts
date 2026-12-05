@@ -13,6 +13,16 @@
 export { FILTER_DEFS, filterDef, filterParams } from "../src/engine/filters/defs";
 export type { FilterDef, FilterGroup, FilterParam } from "../src/engine/filters/defs";
 
+/* 玻璃 / 长虹玻璃 / 外部置换图（教程截图里的折射参数） */
+export {
+  displaceWithMap,
+  getTextureMap,
+  glass,
+  reedGlass,
+  registerTextureMap,
+  textureMapName,
+} from "../src/engine/filters/glass";
+
 /* 颜色模式：位图 / 双色调 / 索引 / CMYK / Lab / 多通道 */
 export {
   applyPalette,

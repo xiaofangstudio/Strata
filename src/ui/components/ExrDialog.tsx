@@ -13,7 +13,7 @@ import { createLayer } from "../../core/layer";
 import { DEFAULT_DPI } from "../../core/presets";
 import { mustCtx } from "../../engine/surface";
 import type { StrataDoc } from "../../core/document";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 
 interface ExrPartInfo {
   name: string;
@@ -97,7 +97,7 @@ export default function ExrDialog({ path, onClose, onOpenDoc }: Props) {
   }, [parts, picked, path, onOpenDoc]);
 
   return (
-    <Modal
+    <DraggableModal id="exr-parts"
       title="打开 EXR（选择部件）"
       onClose={onClose}
       width={520}
@@ -138,7 +138,7 @@ export default function ExrDialog({ path, onClose, onOpenDoc }: Props) {
           </div>
         </>
       )}
-    </Modal>
+    </DraggableModal>
   );
 }
 

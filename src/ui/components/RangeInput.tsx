@@ -132,6 +132,15 @@ export default function RangeInput({
       onPointerCancel={end}
       onLostPointerCapture={end}
       onKeyDown={(e) => {
+        // Shift + 方向键 = 十步进（大格跳），与数值擦洗的 Shift 口径一致
+        if (e.shiftKey && e.key.startsWith("Arrow")) {
+          e.preventDefault();
+          const dir = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : -1;
+          const next = Math.min(max, Math.max(min, local + dir * step * 10));
+          pendingRef.current = null;
+          onChangeRef.current(next);
+          return;
+        }
         // 键盘调完立刻结算：方向键是离散步进，不需要按帧合并
         const v = Number((e.target as HTMLInputElement).value);
         pendingRef.current = null;

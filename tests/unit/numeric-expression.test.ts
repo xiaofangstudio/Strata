@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseNumericExpression } from "../../src/ui/numericExpression";
+import { parseNumericExpression, snapToStepMultiple } from "../../src/ui/numericExpression";
 
 const o = (current?: number) => ({ min: 0, max: 200, current, dpi: 96 });
 
@@ -63,5 +63,23 @@ describe("parseNumericExpression — 专业数值框表达式", () => {
   it("没有任何 eval 注入面：JS 关键字与方括号全部拒绝", () => {
     expect(parseNumericExpression("alert(1)", o(50)).ok).toBe(false);
     expect(parseNumericExpression("window[0]", o(50)).ok).toBe(false);
+  });
+});
+
+
+describe("snapToStepMultiple — Shift 十步进吸附", () => {
+  it("step=1 时按 10 的倍数吸附，round 而非 floor", () => {
+    expect(snapToStepMultiple(23, 10)).toBe(20);
+    expect(snapToStepMultiple(26, 10)).toBe(30);
+    expect(snapToStepMultiple(-8, 10)).toBe(-10);
+    expect(snapToStepMultiple(0, 10)).toBe(0);
+  });
+
+  it("小步长参数自动换算（step=0.01 → 0.1 吸附），坏输入原样返回", () => {
+    expect(snapToStepMultiple(0.534, 0.1)).toBeCloseTo(0.5, 10);
+    expect(snapToStepMultiple(1.27, 0.1)).toBeCloseTo(1.3, 10);
+    expect(snapToStepMultiple(12, 0)).toBe(12);
+    expect(snapToStepMultiple(12, NaN)).toBe(12);
+    expect(snapToStepMultiple(NaN, 10)).toBeNaN();
   });
 });

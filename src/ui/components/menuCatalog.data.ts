@@ -580,6 +580,8 @@ export const RAW: RawRow[] = [
   ["Filter/Blur Gallery", "Path Blur…", "", "filter.blurGallery.pathBlur"],
   ["Filter/Blur Gallery", "Spin Blur…", "", "filter.blurGallery.spinBlur"],
   ["Filter/Distort", "Displace…", "", "filter.distort.displace"],
+  ["Filter/Distort", "Glass…", "", "filter.distort.glass"],
+  ["Filter/Distort", "Reeded Glass…", "", "filter.distort.reededGlass"],
   ["Filter/Distort", "Pinch…", "", "filter.distort.pinch"],
   ["Filter/Distort", "Polar Coordinates…", "", "filter.distort.polarCoordinates"],
   ["Filter/Distort", "Ripple…", "", "filter.distort.ripple"],

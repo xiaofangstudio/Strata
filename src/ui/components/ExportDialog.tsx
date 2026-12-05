@@ -6,7 +6,7 @@
  * 必须在编码之前决定 —— 所以在自己的窗里先定参数，确定后才弹系统框。
  */
 import { useState } from "react";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import RangeInput from "./RangeInput";
 import { EXPORT_FORMATS, formatSpec, type ExportFormat } from "../../engine/exportImage";
 import "./ExportDialog.css";
@@ -41,7 +41,7 @@ export default function ExportDialog({
   const depthLost = docDepth === 16 && format !== "tiff16";
 
   return (
-    <Modal
+    <DraggableModal id="export-image"
       title="导出图片"
       onClose={onCancel}
       width={420}
@@ -133,6 +133,6 @@ export default function ExportDialog({
           </p>
         )}
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }

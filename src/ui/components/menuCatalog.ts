@@ -255,6 +255,8 @@ const LABEL_ZH: Record<string, string> = {
   "Disable Smart Filters": "停用智能滤镜",
   "Discretionary Ligatures": "自由连字",
   "Displace…": "置换…",
+  "Glass…": "玻璃…",
+  "Reeded Glass…": "长虹玻璃…",
   Distort: "扭曲",
   "Document Bounds": "文档边界",
   "Drop Shadow…": "投影…",

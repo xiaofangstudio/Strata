@@ -10,7 +10,7 @@ import { zh } from "../../i18n";
 import ColorChip from "./ColorChip";
 import PatternPresetPicker from "./PatternPresetPicker";
 import { Check } from "./controls";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import "./FillDialog.css";
 
 export type FillContent = "foreground" | "background" | "pattern" | "white" | "black" | "gray";
@@ -54,7 +54,7 @@ export default function FillDialog({ value, onChange, onCancel, onConfirm }: Pro
   const needsColor = value.content === "foreground" || value.content === "background";
 
   return (
-    <Modal
+    <DraggableModal id="fill"
       title={zh.dialog.fillTitle}
       onClose={onCancel}
       width={430}
@@ -157,6 +157,6 @@ export default function FillDialog({ value, onChange, onCancel, onConfirm }: Pro
           hint={zh.dialog.fillPreserveHint}
         />
       </fieldset>
-    </Modal>
+    </DraggableModal>
   );
 }

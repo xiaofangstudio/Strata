@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { zh } from "../../i18n";
 import type { Anchor } from "../../core/layerOps";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import "./ImageSizeDialog.css";
 
 /** 九宫格锚点的行序 / 列序，与 PS 的「定位」方块一致。 */
@@ -67,7 +67,7 @@ export default function ImageSizeDialog({ mode, width, height, onApply, onClose 
   const title = isImage ? zh.dialog.imageSizeTitle : zh.dialog.canvasSizeTitle;
 
   return (
-    <Modal
+    <DraggableModal id="image-size"
       title={title}
       onClose={onClose}
       width={420}
@@ -143,6 +143,6 @@ export default function ImageSizeDialog({ mode, width, height, onApply, onClose 
       )}
 
       {err && <div className="isz-err">{err}</div>}
-    </Modal>
+    </DraggableModal>
   );
 }

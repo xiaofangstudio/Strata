@@ -24,6 +24,7 @@ import {
 } from "../core/brushImport";
 import {
   IMAGE_EXTENSIONS,
+  PSD_EXTENSIONS,
   encodePng,
   loadImage,
   decodeImage,
@@ -139,6 +140,7 @@ import {
   updateLayer,
   addGradientFillLayer,
   addPatternFillLayer,
+  applyGlobalLightToStyles,
   backgroundFromLayer,
   bakeStyledLayer,
   clearClipboard,
@@ -161,8 +163,10 @@ import {
 import { setupRetouch } from "../core/retouchSetup";
 import {
   applyFreeTransform,
+  applyFreeTransformNumeric,
   flipDocument,
   flipLayer,
+  freeTransformNumeric,
   freeTransformSurface,
   initialFreeTransform,
   repeatTransformStep,
@@ -171,6 +175,7 @@ import {
   rotateLayerQuarter,
   transformCorners,
   type FreeTransform,
+  type FreeTransformNumeric,
 } from "../core/transform";
 import {
   focusMask,
@@ -301,6 +306,7 @@ import {
   STYLE_DEFS,
   STROKE_POSITIONS,
   adjustDef,
+  cloneStyle,
   newAdjustState,
   styleDef,
   type AdjustId,
@@ -311,7 +317,19 @@ import {
   createLayer,
   createMask,
 } from "../core/layer";
-import { CONTOUR_PRESETS, contourMap, isContourActive } from "../engine/contour";
+import { CONTOUR_PRESETS, contourMapEx, isContourActive } from "../engine/contour";
+import {
+  deleteContourPreset,
+  deleteStylePreset,
+  loadContourPresets,
+  loadStylePresets,
+  saveContourPreset,
+  saveStyleDefault,
+  saveStylePreset,
+  styleDefaultOf,
+  type ContourPresetItem,
+  type StylePreset,
+} from "../core/stylePresets";
 import { PATTERN_PRESETS } from "../core/patternPresets";
 import { moveReadoutText } from "../core/moveReadout";
 import {
@@ -424,6 +442,8 @@ import {
 import { clearStoredRecent } from "../stores/recent";
 import { useRecentFiles } from "../stores/recent";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { APP_VERSION } from "../core/appVersion";
+import { fetchLatestRelease, isNewerVersion } from "../core/updateCheck";
 import AppMenuBar, { type MenuEntry, type MenuGroup } from "./components/AppMenuBar";
 import ContextMenu, { type ContextMenuState } from "./components/ContextMenu";
 import {
@@ -460,9 +480,9 @@ import ImageSizeDialog from "./components/ImageSizeDialog";
 import ExportDialog from "./components/ExportDialog";
 import { encodeCanvas, formatSpec, suggestFileName, type ExportFormat } from "../engine/exportImage";
 import { sendImageToGroma } from "../engine/handoff";
-import Modal from "./components/Modal";
 import DraggableModal from "./components/DraggableModal";
 import NumericField from "./components/NumericField";
+import StyleGradientEditor from "./components/StyleGradientEditor";
 import ColorChip from "./components/ColorChip";
 import FillDialog, { type FillDialogValue } from "./components/FillDialog";
 import SmartSourceDialog from "./components/SmartSourceDialog";
@@ -683,6 +703,53 @@ function preset(id: AdjustId, params: Record<string, number> = {}): AdjustState 
 /** 项目主页与问题反馈地址（帮助菜单用真实链接，不摆假入口）。 */
 const REPO_URL = "https://github.com/xiaofangstudio/starta";
 const ISSUES_URL = `${REPO_URL}/issues`;
+
+/**
+ * 变换数值栏里的数字输入：输入过程中保留原始文本（负号 / 小数点都能打），
+ * 只在失焦或 Enter 时提交，避免边打字边被夹到 1 或 0 的黏手感。
+ */
+function TransformNumber({
+  value,
+  min,
+  onCommit,
+}: {
+  value: number;
+  min?: number;
+  onCommit: (v: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(String(value));
+  }, [value]);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={text}
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        focused.current = false;
+        const n = Number(text);
+        if (text.trim() !== "" && Number.isFinite(n)) {
+          onCommit(min !== undefined ? Math.max(min, n) : n);
+        } else {
+          setText(String(value));
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          setText(String(value));
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
 
 export default function EditorShell({
   docs,
@@ -1024,6 +1091,26 @@ export default function EditorShell({
   const [styleExpanded, setStyleExpanded] = useState<Set<string>>(() => new Set());
   const [styleAngle, setStyleAngle] = useState("120");
   const [styleScale, setStyleScale] = useState("100");
+  /** 图层样式库：命名预设 + 各效果的「设置为默认值」（落 localStorage） */
+  const [stylePresetOpen, setStylePresetOpen] = useState(false);
+  const [stylePresetName, setStylePresetName] = useState("");
+  const [stylePresets, setStylePresets] = useState<StylePreset[]>([]);
+  const [contourPresets, setContourPresets] = useState<ContourPresetItem[]>([]);
+
+  /** 自定等高线编辑：拖动中的色标序号 + 载入预设的名称 */
+  const contourDragRef = useRef<number | null>(null);
+  const [contourLoadName, setContourLoadName] = useState("");
+
+  const refreshStylePresets = useCallback(() => {
+    setStylePresets(loadStylePresets());
+    setContourPresets(loadContourPresets());
+  }, []);
+
+  const openStylePresetDialog = useCallback(() => {
+    refreshStylePresets();
+    setStylePresetName("");
+    setStylePresetOpen(true);
+  }, [refreshStylePresets]);
   /** 文字面板停在哪一页 */
   const [textPanel, setTextPanel] = useState<TextPanelTab | null>(null);
   /** 弯曲文字对话框 */
@@ -1331,6 +1418,18 @@ export default function EditorShell({
   } | null>(null);
   /** 是否处于自由变换态（浮层画手柄框、Enter 应用 / Esc 取消） */
   const [freeActive, setFreeActive] = useState(false);
+  /** 自由变换的数值栏：属性面板里的宽 / 高 / 角度 / 翻转，改完立即反映到浮层 */
+  const [freeNumeric, setFreeNumeric] = useState<FreeTransformNumeric | null>(null);
+
+  /** 把浮层里的精确数值同步到数值栏（松手时调用，拖动全程不重渲染整壳）。 */
+  const syncFreeNumeric = useCallback(() => {
+    const t = freeTRef.current;
+    if (!t) {
+      setFreeNumeric(null);
+      return;
+    }
+    setFreeNumeric(freeTransformNumeric(t));
+  }, []);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 1:1 的合成结果（文档原生分辨率）。屏幕呈递与取色都读它，不读显示画布。 */
@@ -3736,6 +3835,12 @@ export default function EditorShell({
           fill: shape.fill,
           stroke: shape.stroke,
           strokeWidth: shape.strokeWidth,
+          strokeType: shape.strokeType,
+          strokeAlign: shape.strokeAlign,
+          lineCap: shape.lineCap,
+          lineJoin: shape.lineJoin,
+          dashLength: shape.dashLength,
+          gapLength: shape.gapLength,
           starPoints: shape.starPoints,
           starInner: shape.starInner,
           fillColor: fg,
@@ -4048,6 +4153,18 @@ export default function EditorShell({
             h = Math.max(1, Math.abs(l.y - ay));
             cly = (ay + l.y) / 2;
           }
+          // Shift = 等比缩放：角点手柄时以宽为准推高（或以高为准推宽，取指针位移更明显的方向），
+          // 对侧手柄仍是锚点；边缘手柄只动一维，Shift 不参与。
+          if (e.shiftKey && lx !== 0 && ly !== 0) {
+            const ratio = s.h / Math.max(1, s.w);
+            if (Math.abs(l.x - ax) >= Math.abs(l.y - ay)) {
+              h = Math.max(1, w * ratio);
+            } else {
+              w = Math.max(1, h / ratio);
+            }
+            clx = (ax + (ax + lx * w)) / 2;
+            cly = (ay + (ay + ly * h)) / 2;
+          }
           const cc = freeWorld(s, { x: clx, y: cly });
           freeTRef.current = { ...s, w, h, cx: cc.x, cy: cc.y };
         }
@@ -4317,6 +4434,7 @@ export default function EditorShell({
     // 自由变换：松手只是结束这一次拖拽，变换本身还挂在浮层上，等 Enter 才落库
     if (freeDragRef.current) {
       freeDragRef.current = null;
+      syncFreeNumeric();
       return;
     }
 
@@ -4559,7 +4677,7 @@ export default function EditorShell({
       }
       render();
     }
-  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, gradientDither, gradientBlend, gradientOpacity, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask]);
+  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, gradientDither, gradientBlend, gradientOpacity, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask, syncFreeNumeric]);
 
   /* ------------------------------------------------------------ 标尺拖参考线 */
 
@@ -4684,6 +4802,18 @@ export default function EditorShell({
 
   /* -------------------------------------------------------------- 自由变换 */
 
+  /** 属性面板式输入：直接改浮层几何并立即重画，Enter / Esc 的语义不变。 */
+  const updateFreeNumeric = useCallback(
+    (patch: Partial<FreeTransformNumeric>) => {
+      const t = freeTRef.current;
+      if (!t) return;
+      applyFreeTransformNumeric(t, patch);
+      syncFreeNumeric();
+      render();
+    },
+    [render, syncFreeNumeric],
+  );
+
   /**
    * 进入自由变换（Ctrl+T）。
    *
@@ -4701,10 +4831,11 @@ export default function EditorShell({
     freeDragRef.current = null;
     setError("");
     setFreeActive(true);
+    syncFreeNumeric();
     // 单选框锁死，省得拖手柄时还去点别的工具；变换没结束前只认 Enter / Esc
     setToast(zh.hint.transformHint);
     render();
-  }, [doc, render]);
+  }, [doc, render, syncFreeNumeric]);
 
   /** 把当前自由变换烘进图层，落一步历史。返回是否真的应用了。 */
   const commitFreeTransform = useCallback(() => {
@@ -4724,6 +4855,7 @@ export default function EditorShell({
     freeTRef.current = null;
     freeDragRef.current = null;
     setFreeActive(false);
+    setFreeNumeric(null);
     const next = applyFreeTransform(doc, t);
     if (next !== doc) onCommit(next, zh.hint.transformed);
     setToast(zh.hint.transformApplied);
@@ -4736,6 +4868,7 @@ export default function EditorShell({
     freeTRef.current = null;
     freeDragRef.current = null;
     setFreeActive(false);
+    setFreeNumeric(null);
     setToast(zh.hint.transformCanceled);
     render();
     return true;
@@ -5164,7 +5297,7 @@ export default function EditorShell({
         filters: [
           {
             name: "图片 / 工程 / PSD",
-            extensions: [...IMAGE_EXTENSIONS, STRATA_EXTENSION, "psd"],
+            extensions: [...IMAGE_EXTENSIONS, STRATA_EXTENSION, ...PSD_EXTENSIONS],
           },
         ],
       });
@@ -10877,6 +11010,25 @@ export default function EditorShell({
       { kind: "sep" },
       { kind: "item", label: "Strata 项目主页", onSelect: () => void openUrl(REPO_URL) },
       { kind: "item", label: "报告问题…", onSelect: () => void openUrl(ISSUES_URL) },
+      {
+        kind: "item",
+        label: zh.menu.checkUpdates,
+        onSelect: () => {
+          void (async () => {
+            const info = await fetchLatestRelease();
+            if (!info) {
+              setToast(zh.dialog.updateCheckFail);
+              return;
+            }
+            if (isNewerVersion(info.version, APP_VERSION)) {
+              setToast(zh.dialog.updateAvailable.replace("{version}", info.version));
+              void openUrl(info.url).catch(() => window.open(info.url, "_blank"));
+            } else {
+              setToast(zh.dialog.updateLatest.replace("{version}", APP_VERSION));
+            }
+          })();
+        },
+      },
       { kind: "sep" },
       { kind: "item", label: zh.menu.about, onSelect: () => setModal("about") },
     ]);
@@ -11677,6 +11829,52 @@ export default function EditorShell({
               setPolyPts([...polyPts, p]);
             }}
           >
+            {freeActive && freeNumeric && (
+              <div
+                className="ft-numeric"
+                onPointerDown={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                <span className="ft-numeric-title">{zh.hint.transformNumeric}</span>
+                <label>
+                  {zh.hint.transformW}
+                  <TransformNumber
+                    value={freeNumeric.w}
+                    min={1}
+                    onCommit={(v) => updateFreeNumeric({ w: v })}
+                  />
+                </label>
+                <label>
+                  {zh.hint.transformH}
+                  <TransformNumber
+                    value={freeNumeric.h}
+                    min={1}
+                    onCommit={(v) => updateFreeNumeric({ h: v })}
+                  />
+                </label>
+                <label>
+                  {zh.hint.transformAngle}
+                  <TransformNumber
+                    value={freeNumeric.angle}
+                    onCommit={(v) => updateFreeNumeric({ angle: v })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  aria-pressed={freeNumeric.flipH}
+                  onClick={() => updateFreeNumeric({ flipH: !freeNumeric.flipH })}
+                >
+                  {zh.hint.transformFlipH}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={freeNumeric.flipV}
+                  onClick={() => updateFreeNumeric({ flipV: !freeNumeric.flipV })}
+                >
+                  {zh.hint.transformFlipV}
+                </button>
+              </div>
+            )}
             <div
               ref={stageRef}
               className="editor-stage"
@@ -12269,7 +12467,8 @@ export default function EditorShell({
       )}
       {/* 新建参考线：方向 + 位置，位置以文档像素计 */}
       {guideDialog && (
-        <Modal
+        <DraggableModal
+          id="new-guide"
           title={zh.dialog.newGuideTitle}
           onClose={() => setGuideDialog(null)}
           width={400}
@@ -12332,7 +12531,7 @@ export default function EditorShell({
               </span>
             </label>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 图像 > 图像旋转 > 任意角度：真预览 + 插值的参数窗口 */}
       {rotateDialog && (
@@ -12358,7 +12557,8 @@ export default function EditorShell({
       )}
       {/* 文件 > 导出 > 存储为 Web 所用格式 */}
       {webOpts && (
-        <Modal
+        <DraggableModal
+          id="export-web"
           title="存储为 Web 所用格式"
           onClose={() => setWebOpts(null)}
           width={440}
@@ -12416,11 +12616,12 @@ export default function EditorShell({
             输出尺寸：{Math.round(docW * webOpts.scale)} × {Math.round(docH * webOpts.scale)} px
             （质量只对 JPG / WebP 有效）
           </p>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 文件 > 导出 > 渲染视频（帧序列 → GIF 动图） */}
       {renderVideo && (
-        <Modal
+        <DraggableModal
+          id="export-gif"
           title="渲染视频（导出 GIF 动图）"
           onClose={() => setRenderVideo(null)}
           width={440}
@@ -12471,7 +12672,7 @@ export default function EditorShell({
             把视频图层的每一帧按图层栈合成后导出为 GIF 动图（循环播放）。
             GIF 没有半透明与 HDR，透明区按白底导出；大图会被压到最长边上限再编码。
           </p>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 文件 > 脚本 > 浏览（Bridge 式文件夹浏览） */}
       {browseOpen && (
@@ -12490,7 +12691,8 @@ export default function EditorShell({
       )}
       {/* 编辑 > 检查拼写（文本层的排版与错拼检查） */}
       {proofread && (
-        <Modal
+        <DraggableModal
+          id="spell-check"
           title="检查拼写"
           onClose={() => setProofread(null)}
           width={520}
@@ -12543,11 +12745,12 @@ export default function EditorShell({
               </tbody>
             </table>
           )}
-        </Modal>
+        </DraggableModal>
       )}
       {/* 文件 > 脚本 > 统计 */}
       {statsDialog && (
-        <Modal
+        <DraggableModal
+          id="doc-stats"
           title="统计"
           onClose={() => setStatsDialog(null)}
           width={420}
@@ -12580,11 +12783,12 @@ export default function EditorShell({
               </tr>
             </tbody>
           </table>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 视图 > 32 位预览选项 */}
       {preview32Dialog && (
-        <Modal
+        <DraggableModal
+          id="preview-32bit"
           title="32 位预览选项"
           onClose={() => setPreview32Dialog(false)}
           width={440}
@@ -12653,12 +12857,13 @@ export default function EditorShell({
               关闭补偿
             </button>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
 
       {/* 视图 > 显示 > 显示额外内容选项 */}
       {extrasDialog && (
-        <Modal
+        <DraggableModal
+          id="extras-options"
           title="显示额外内容选项"
           onClose={() => setExtrasDialog(false)}
           width={420}
@@ -12685,11 +12890,12 @@ export default function EditorShell({
               {label}
             </label>
           ))}
-        </Modal>
+        </DraggableModal>
       )}
       {/* 文件 > 文件简介 */}
       {infoDialog && (
-        <Modal
+        <DraggableModal
+          id="file-info"
           title="文件简介"
           onClose={() => setInfoDialog(null)}
           width={460}
@@ -12728,7 +12934,7 @@ export default function EditorShell({
           <p className="isz-hint">
             作者 / 描述这类元数据目前只随工程保存标题 —— 不做的字段不摆在界面上。
           </p>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 辅助面板（信息 / 测量 / 注释 / 色板 / 样式 / 图案 / 调整 / 渐变 / 复合 / 时间轴…） */}
       {utilPanel && (
@@ -12778,7 +12984,8 @@ export default function EditorShell({
       )}
       {/* 文字 > 弯曲文字 */}
       {warpTextDialog && (
-        <Modal
+        <DraggableModal
+          id="text-warp"
           title="弯曲文字"
           onClose={() => setWarpTextDialog(null)}
           width={420}
@@ -12846,11 +13053,12 @@ export default function EditorShell({
               <span className="field-unit">%</span>
             </span>
           </label>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 图层样式：混合选项 / 全局光 / 缩放效果 */}
       {styleDialog && styleDialog !== "blend" && (
-        <Modal
+        <DraggableModal
+          id="style-light-scale"
           title={
             styleDialog === "light" ? "全局光" : "缩放效果"
           }
@@ -12867,12 +13075,9 @@ export default function EditorShell({
                 onClick={() => {
                   const layers = doc.layers.map((l) => {
                     if (!l.styles?.length) return l;
-                    const styles = l.styles.map((st) => {
-                      if (styleDialog === "light") {
-                        // 全局光：所有带角度的样式统一到同一个光源方向
-                        const angle = Number.parseFloat(styleAngle) || 0;
-                        return "angle" in st ? { ...st, angle } : st;
-                      }
+                    const styles = styleDialog === "light"
+                      ? applyGlobalLightToStyles(l.styles, Number.parseFloat(styleAngle) || 0)
+                      : l.styles.map((st) => {
                       const k = Math.max(1, Number.parseFloat(styleScale) || 100) / 100;
                       return {
                         ...st,
@@ -12936,7 +13141,7 @@ export default function EditorShell({
               </label>
             </>
           )}
-        </Modal>
+        </DraggableModal>
       )}
       {/* 图层样式（PS 双击图层打开的独立浮窗：左列表 + 右参数，可拖可缩不压画布） */}
       {styleDialog === "blend" && (() => {
@@ -12951,6 +13156,8 @@ export default function EditorShell({
           : null;
         const selDef = selId ? styleDef(selId) : null;
         const selInstances = selId ? instancesOf(selId) : [];
+        const selInstances0 = selInstances[0];
+        const selDef0 = selDef;
         const toggleExpand = (id: string) => {
           setStyleExpanded((prev) => {
             const next = new Set(prev);
@@ -12969,10 +13176,41 @@ export default function EditorShell({
             minHeight={320}
             onClose={() => setStyleDialog(null)}
             footer={
+            <div className="lsw-footer">
+              <div className="lsw-footer-left">
+                {styleSel.kind === "style" && selInstances0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => {
+                        saveStyleDefault(selInstances0.s);
+                        setToast(`${selDef0?.label ?? ""} ${zh.dialog.styleSetDefault}`);
+                      }}
+                    >
+                      {zh.dialog.styleSetDefault}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => {
+                        const def = styleDefaultOf(selInstances0.s.id);
+                        onCommit(updateLayerStyleAt(doc, selInstances0.i, def), zh.dialog.styleResetDefault);
+                      }}
+                    >
+                      {zh.dialog.styleResetDefault}
+                    </button>
+                  </>
+                )}
+                <button type="button" className="btn-ghost btn-sm" onClick={openStylePresetDialog}>
+                  {zh.dialog.styleNewPreset}
+                </button>
+              </div>
               <button type="button" className="btn-primary btn-sm" onClick={() => setStyleDialog(null)}>
                 {zh.preferences.done}
               </button>
-            }
+            </div>
+          }
           >
             <div className="lsw-wrap">
               {/* 左栏：样式列表（PS 同款顺序） */}
@@ -13239,6 +13477,21 @@ export default function EditorShell({
                               />
                             </>
                           )}
+                          {selDef.offset && (
+                            <label className="ly-style-field">
+                              <span>{zh.dialog.styleUseGlobalLight}</span>
+                              <input
+                                type="checkbox"
+                                checked={s.useGlobalLight !== false}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { useGlobalLight: e.target.checked }),
+                                    `${selDef.label}${zh.dialog.styleUseGlobalLight}`,
+                                  )
+                                }
+                              />
+                            </label>
+                          )}
                           {selDef.position && (
                             <label className="ly-style-field">
                               <span>位置</span>
@@ -13296,6 +13549,36 @@ export default function EditorShell({
                               onChange={(v) => onCommit(updateLayerStyleAt(doc, i, { noise: v }), `${selDef.label}杂色`)}
                             />
                           )}
+                          {s.id === "satin" && (
+                            <label className="ly-style-field">
+                              <span>{zh.dialog.styleContourInvert}</span>
+                              <input
+                                type="checkbox"
+                                checked={s.contourInvert ?? false}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { contourInvert: e.target.checked }),
+                                    `${selDef.label}${zh.dialog.styleContourInvert}`,
+                                  )
+                                }
+                              />
+                            </label>
+                          )}
+                          {s.id === "dropshadow" && (
+                            <label className="ly-style-field">
+                              <span>{zh.dialog.styleKnockout}</span>
+                              <input
+                                type="checkbox"
+                                checked={s.knockout !== false}
+                                onChange={(e) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { knockout: e.target.checked }),
+                                    zh.dialog.styleKnockout,
+                                  )
+                                }
+                              />
+                            </label>
+                          )}
                           {selDef.contour && (
                             <label className="ly-style-field">
                               <span>等高线</span>
@@ -13315,6 +13598,127 @@ export default function EditorShell({
                                 ))}
                               </select>
                             </label>
+                          )}
+                          {s.id === "gradientoverlay" && (
+                            <StyleGradientEditor
+                              stops={s.gradientStops ?? []}
+                              type={s.gradientType ?? 0}
+                              smooth={s.gradientSmooth ?? 100}
+                              reverse={s.gradientReverse ?? false}
+                              align={s.gradientAlign ?? true}
+                              angle={s.angle}
+                              scale={s.gradientScale ?? 100}
+                              onChange={(patch) => {
+                                const mapped: Partial<typeof s> = {};
+                                if (patch.gradientStops !== undefined) mapped.gradientStops = patch.gradientStops;
+                                if (patch.gradientType !== undefined) mapped.gradientType = patch.gradientType;
+                                if (patch.gradientSmooth !== undefined) mapped.gradientSmooth = patch.gradientSmooth;
+                                if (patch.gradientReverse !== undefined) mapped.gradientReverse = patch.gradientReverse;
+                                if (patch.gradientAlign !== undefined) mapped.gradientAlign = patch.gradientAlign;
+                                if (patch.gradientScale !== undefined) mapped.gradientScale = patch.gradientScale;
+                                if (patch.gradientAngle !== undefined) mapped.angle = patch.gradientAngle;
+                                onCommit(updateLayerStyleAt(doc, i, mapped), "渐变叠加参数");
+                              }}
+                            />
+                          )}
+                          {(s.id === "innerglow" || s.id === "outerglow") && (
+                            <>
+                              <label className="ly-style-field">
+                                <span>{zh.dialog.styleGlowMethod}</span>
+                                <select
+                                  value={s.glowMethod ?? 0}
+                                  onChange={(e) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { glowMethod: Number(e.target.value) }),
+                                      `${selDef.label}${zh.dialog.styleGlowMethod}`,
+                                    )
+                                  }
+                                >
+                                  <option value={0}>{zh.dialog.styleGlowSofter}</option>
+                                  <option value={1}>{zh.dialog.styleGlowPrecise}</option>
+                                </select>
+                              </label>
+                              <label className="ly-style-field">
+                                <span>{zh.dialog.styleGlowColor}</span>
+                                <select
+                                  value={s.gradientSource ?? 0}
+                                  onChange={(e) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { gradientSource: Number(e.target.value) }),
+                                      `${selDef.label}${zh.dialog.styleGlowGradient}`,
+                                    )
+                                  }
+                                >
+                                  <option value={0}>{zh.dialog.styleGlowColor}</option>
+                                  <option value={1}>{zh.dialog.styleGlowGradient}</option>
+                                </select>
+                              </label>
+                              {s.gradientSource === 1 && (
+                                <>
+                                  <label className="ly-style-field">
+                                    <span>{zh.dialog.styleGlowFromCenter}</span>
+                                    <select
+                                      value={s.glowSource ?? 0}
+                                      onChange={(e) =>
+                                        onCommit(
+                                          updateLayerStyleAt(doc, i, { glowSource: Number(e.target.value) }),
+                                          `${selDef.label}${zh.dialog.styleGlowFromCenter}`,
+                                        )
+                                      }
+                                    >
+                                      <option value={0}>{zh.dialog.styleGlowFromCenter}</option>
+                                      <option value={1}>{zh.dialog.styleGlowFromEdge}</option>
+                                    </select>
+                                  </label>
+                                  <StyleGradientEditor
+                                    stops={s.gradientStops ?? []}
+                                    type={s.gradientType ?? 0}
+                                    smooth={s.gradientSmooth ?? 100}
+                                    reverse={s.gradientReverse ?? false}
+                                    align={s.gradientAlign ?? true}
+                                    angle={s.angle}
+                                    scale={s.gradientScale ?? 100}
+                                    onChange={(patch) => {
+                                      const mapped: Partial<typeof s> = {};
+                                      if (patch.gradientStops !== undefined) mapped.gradientStops = patch.gradientStops;
+                                      if (patch.gradientType !== undefined) mapped.gradientType = patch.gradientType;
+                                      if (patch.gradientSmooth !== undefined) mapped.gradientSmooth = patch.gradientSmooth;
+                                      if (patch.gradientReverse !== undefined) mapped.gradientReverse = patch.gradientReverse;
+                                      if (patch.gradientAlign !== undefined) mapped.gradientAlign = patch.gradientAlign;
+                                      if (patch.gradientScale !== undefined) mapped.gradientScale = patch.gradientScale;
+                                      if (patch.gradientAngle !== undefined) mapped.angle = patch.gradientAngle;
+                                      onCommit(updateLayerStyleAt(doc, i, mapped), `${selDef.label}${zh.dialog.styleGlowGradient}`);
+                                    }}
+                                  />
+                                </>
+                              )}
+                              <NumericField
+                                label={zh.dialog.styleContourRange}
+                                value={s.contourRange ?? 100}
+                                min={1}
+                                max={100}
+                                step={1}
+                                onChange={(v) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { contourRange: v }),
+                                    `${selDef.label}${zh.dialog.styleContourRange}`,
+                                  )
+                                }
+                              />
+                              <NumericField
+                                label={zh.dialog.styleContourJitter}
+                                value={s.contourJitter ?? 0}
+                                min={0}
+                                max={100}
+                                step={1}
+                                onChange={(v) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { contourJitter: v }),
+                                    `${selDef.label}${zh.dialog.styleContourJitter}`,
+                                  )
+                                }
+                              />
+                            </>
                           )}
                           {s.id === "patternoverlay" && (
                             <label className="ly-style-field">
@@ -13348,45 +13752,181 @@ export default function EditorShell({
                       <span className="lsw-sub-title">{selDef.label} → 等高线</span>
                       {selInstances.length === 0 && <span className="isz-hint">先点 + 添加一个 {selDef.label}</span>}
                     </div>
-                    {selInstances.length > 0 && (
-                      <>
-                        <svg className="lsw-curve" viewBox="0 0 100 64" aria-label="等高线曲线">
-                          <line x1="0" y1="32" x2="100" y2="32" className="lsw-curve-mid" />
-                          <polyline
-                            className="lsw-curve-path"
-                            points={Array.from({ length: 41 }, (_, k) => {
-                              const t = k / 40;
-                              return `${(t * 100).toFixed(1)},${(63 - contourMap(t, selInstances[0].s.contour) * 63).toFixed(1)}`;
-                            }).join(" ")}
-                          />
-                        </svg>
-                        <label className="ly-style-field">
-                          <span>曲线</span>
-                          <select
-                            value={selInstances[0].s.contour ?? "linear"}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              const layers = doc.layers.map((l) => {
-                                if (l.id !== cur.id) return l;
-                                return {
-                                  ...l,
-                                  styles: (l.styles ?? []).map((st) =>
-                                    st.id === selDef.id ? { ...st, contour: v } : { ...st },
-                                  ),
-                                };
+                    {selInstances.length > 0 && (() => {
+                      const cs = selInstances[0].s;
+                      const userOn = cs.contour === "user";
+                      const pts = userOn
+                        ? (cs.contourPts ?? [{ x: 0, y: 1 }, { x: 1, y: 0 }])
+                        : null;
+                      const mapT = (t: number) =>
+                        contourMapEx(t, cs.contour, userOn ? pts ?? undefined : undefined);
+                      const setAll = (patch: { contour?: string; contourPts?: { x: number; y: number }[] }) => {
+                        const layers = doc.layers.map((l) => {
+                          if (l.id !== cur.id) return l;
+                          return {
+                            ...l,
+                            styles: (l.styles ?? []).map((st) =>
+                              st.id === selDef.id ? { ...st, ...patch } : { ...st },
+                            ),
+                          };
+                        });
+                        onCommit({ ...doc, layers, dirty: true }, `${selDef.label}等高线`);
+                      };
+                      const svgAt = (e: ReactPointerEvent<SVGSVGElement>) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const px = ((e.clientX - rect.left) / (rect.width || 1)) * 100;
+                        const py = ((e.clientY - rect.top) / (rect.height || 1)) * 64;
+                        return {
+                          x: Math.max(0, Math.min(1, px / 100)),
+                          y: Math.max(0, Math.min(1, 1 - py / 64)),
+                        };
+                      };
+                      return (
+                        <>
+                          <svg
+                            className="lsw-curve"
+                            viewBox="0 0 100 64"
+                            aria-label="等高线曲线"
+                            style={userOn ? { cursor: "crosshair", touchAction: "none" } : undefined}
+                            onPointerDown={(e) => {
+                              if (!userOn) return;
+                              const at = svgAt(e);
+                              const list = pts ?? [];
+                              let found = -1;
+                              let best = 0.1;
+                              list.forEach((p, i) => {
+                                const d = Math.hypot(p.x - at.x, p.y - at.y);
+                                if (d < best) {
+                                  best = d;
+                                  found = i;
+                                }
                               });
-                              onCommit({ ...doc, layers, dirty: true }, `${selDef.label}等高线`);
+                              if (found < 0) {
+                                const fresh = [...list, { x: at.x, y: at.y }].sort((a, b) => a.x - b.x);
+                                found = fresh.findIndex((q) => q.x === at.x && q.y === at.y);
+                                setAll({ contourPts: fresh });
+                                return;
+                              }
+                              contourDragRef.current = found;
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                            }}
+                            onPointerMove={(e) => {
+                              if (!userOn || contourDragRef.current === null) return;
+                              const idx = contourDragRef.current;
+                              const at = svgAt(e);
+                              const next = (pts ?? []).map((q, i) =>
+                                i === idx
+                                  ? { x: i === 0 ? 0 : i === (pts ?? []).length - 1 ? 1 : at.x, y: at.y }
+                                  : q,
+                              );
+                              setAll({ contourPts: next });
+                            }}
+                            onPointerUp={() => {
+                              contourDragRef.current = null;
+                            }}
+                            onPointerCancel={() => {
+                              contourDragRef.current = null;
                             }}
                           >
-                            {CONTOUR_PRESETS.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </>
-                    )}
+                            <line x1="0" y1="32" x2="100" y2="32" className="lsw-curve-mid" />
+                            <polyline
+                              className="lsw-curve-path"
+                              points={Array.from({ length: 41 }, (_, k) => {
+                                const t = k / 40;
+                                return `${(t * 100).toFixed(1)},${(63 - mapT(t) * 63).toFixed(1)}`;
+                              }).join(" ")}
+                            />
+                            {userOn &&
+                              (pts ?? []).map((p, i) => (
+                                <circle
+                                  key={`${i}-${p.x}`}
+                                  cx={(p.x * 100).toFixed(1)}
+                                  cy={(63 - p.y * 63).toFixed(1)}
+                                  r="2.6"
+                                  className="lsw-curve-pt"
+                                />
+                              ))}
+                          </svg>
+                          <label className="ly-style-field">
+                            <span>曲线</span>
+                            <select
+                              value={cs.contour ?? "linear"}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === "user") {
+                                  setAll({ contour: "user", contourPts: [{ x: 0, y: 1 }, { x: 1, y: 0 }] });
+                                  return;
+                                }
+                                setAll({ contour: v });
+                              }}
+                            >
+                              {CONTOUR_PRESETS.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.label}
+                                </option>
+                              ))}
+                              <option value="user">{zh.dialog.contourCustom}</option>
+                            </select>
+                          </label>
+                          {userOn && (
+                            <div className="lsw-contour-tools">
+                              <button
+                                type="button"
+                                className="btn-ghost btn-xs"
+                                onClick={() => setAll({ contourPts: [{ x: 0, y: 1 }, { x: 1, y: 0 }] })}
+                              >
+                                {zh.dialog.contourNew}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost btn-xs"
+                                onClick={() => {
+                                  const name = window.prompt(zh.dialog.stylePresetName, "");
+                                  if (!name || !pts) return;
+                                  if (saveContourPreset(name, pts)) refreshStylePresets();
+                                }}
+                              >
+                                {zh.dialog.contourSave}
+                              </button>
+                              {contourPresets.length > 0 && (
+                                <>
+                                  <select
+                                    className="opt-select"
+                                    value={contourLoadName}
+                                    aria-label={zh.dialog.contourLoad}
+                                    onChange={(e) => {
+                                      setContourLoadName(e.target.value);
+                                      const hit = contourPresets.find((x) => x.name === e.target.value);
+                                      if (hit) setAll({ contourPts: hit.pts });
+                                    }}
+                                  >
+                                    <option value="">{zh.dialog.contourLoad}</option>
+                                    {contourPresets.map((cp) => (
+                                      <option key={cp.name} value={cp.name}>
+                                        {cp.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-xs"
+                                    disabled={!contourLoadName}
+                                    onClick={() => {
+                                      if (!contourLoadName) return;
+                                      deleteContourPreset(contourLoadName);
+                                      setContourLoadName("");
+                                      refreshStylePresets();
+                                    }}
+                                  >
+                                    {zh.dialog.stylePresetDelete}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
                 {/* 纹理子项面板：图案选择（调制浮雕剖面） */}
@@ -13431,9 +13971,90 @@ export default function EditorShell({
         );
       })()}
 
+      {/* 样式预设：新建样式… 打开的小窗（存 / 套 / 删当前层的整串样式） */}
+      {stylePresetOpen && (
+        <DraggableModal
+          id="style-presets"
+          title={zh.dialog.stylePresetTitle}
+          onClose={() => setStylePresetOpen(false)}
+          width={420}
+          footer={
+            <button type="button" className="btn-primary btn-sm" onClick={() => setStylePresetOpen(false)}>
+              {zh.preferences.done}
+            </button>
+          }
+        >
+          <div className="lsw-preset">
+            <label className="field">
+              <span className="field-label">{zh.dialog.stylePresetName}</span>
+              <span className="field-input">
+                <input
+                  value={stylePresetName}
+                  onChange={(e) => setStylePresetName(e.target.value)}
+                  placeholder={zh.dialog.stylePresetName}
+                />
+              </span>
+            </label>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => {
+                const cur = activeLayer(doc);
+                if (!cur) return;
+                if (!saveStylePreset(stylePresetName, cur.styles ?? [])) {
+                  setError(zh.dialog.stylePresetName);
+                  return;
+                }
+                refreshStylePresets();
+                setStylePresetName("");
+                setToast(zh.dialog.stylePresetTitle);
+              }}
+            >
+              {zh.dialog.styleNewPreset}
+            </button>
+            {stylePresets.length === 0 && (
+              <p className="isz-hint">{zh.dialog.stylePresetEmpty}</p>
+            )}
+            <div className="lsw-preset-list">
+              {stylePresets.map((preset) => (
+                <div key={preset.name} className="lsw-preset-row">
+                  <span className="lsw-preset-name">{preset.name}</span>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    onClick={() => {
+                      const cur = activeLayer(doc);
+                      if (!cur) return;
+                      onCommit(
+                        updateLayer(doc, cur.id, { styles: preset.styles.map(cloneStyle) }),
+                        `${zh.dialog.stylePresetTitle} · ${preset.name}`,
+                      );
+                      setStylePresetOpen(false);
+                    }}
+                  >
+                    {zh.dialog.stylePresetApply}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    onClick={() => {
+                      deleteStylePreset(preset.name);
+                      refreshStylePresets();
+                    }}
+                  >
+                    {zh.dialog.stylePresetDelete}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </DraggableModal>
+      )}
+
       {/* 编辑 > 菜单：选择显示哪些顶级菜单 */}
       {menusDialog && (
-        <Modal
+        <DraggableModal
+          id="menus"
           title="菜单"
           onClose={() => setMenusDialog(false)}
           width={420}
@@ -13474,11 +14095,12 @@ export default function EditorShell({
               </label>
             );
           })}
-        </Modal>
+        </DraggableModal>
       )}
       {/* 编辑 > 色彩设置 / 指定配置文件 / 转换为配置文件 */}
       {profileDialog && (
-        <Modal
+        <DraggableModal
+          id="profile"
           title={
             profileDialog === "assign"
               ? "指定配置文件"
@@ -13582,11 +14204,12 @@ export default function EditorShell({
             </>
           )}
           <p className="isz-note">当前文档：{PROFILE_LABELS[doc.profile ?? "srgb"]}</p>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 编辑 > 查找和替换文字（作用于图层名） */}
       {findDialog && (
-        <Modal
+        <DraggableModal
+          id="find-replace"
           title="查找和替换文字"
           onClose={() => setFindDialog(null)}
           width={460}
@@ -13650,11 +14273,12 @@ export default function EditorShell({
               </span>
             </label>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 编辑 > 预设 > 导出 / 导入 */}
       {presetDialog && (
-        <Modal
+        <DraggableModal
+          id="prefs-io"
           title="导出 / 导入预设"
           onClose={() => setPresetDialog(false)}
           width={440}
@@ -13688,11 +14312,12 @@ export default function EditorShell({
               从文件导入…
             </button>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 编辑 > 渐隐：把上一步的强度调低 */}
       {fadeDialog !== null && (
-        <Modal
+        <DraggableModal
+          id="fade"
           title="渐隐"
           onClose={() => setFadeDialog(null)}
           width={400}
@@ -13739,11 +14364,12 @@ export default function EditorShell({
               </span>
             </label>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 选择 > 查找图层 */}
       {findQuery !== null && (
-        <Modal
+        <DraggableModal
+          id="find-layer"
           title="查找图层"
           onClose={() => setFindQuery(null)}
           width={420}
@@ -13794,7 +14420,7 @@ export default function EditorShell({
               />
             </span>
           </label>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 滤镜 > 灭点：把四点围出的平面拉正 */}
       {vpDialog && (() => {
@@ -13817,7 +14443,8 @@ export default function EditorShell({
               : "平面无效：四角要构成凸四边形、顺序不能交叉";
         }
         return (
-        <Modal
+        <DraggableModal
+          id="vanishing-point"
           title="灭点（平面校正）"
           onClose={() => setVpDialog(null)}
           width={520}
@@ -13930,12 +14557,13 @@ export default function EditorShell({
           {planeHint && (
             <div className={`vp-plane-hint vp-plane-hint--${planeTone}`}>{planeHint}</div>
           )}
-        </Modal>
+        </DraggableModal>
         );
       })()}
       {/* 编辑 > 内容识别缩放（接缝雕刻） */}
       {casDialog && (
-        <Modal
+        <DraggableModal
+          id="content-aware-scale"
           title="内容识别缩放"
           onClose={() => setCasDialog(null)}
           width={420}
@@ -14015,11 +14643,12 @@ export default function EditorShell({
               </span>
             </label>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 编辑 > 变换 > 斜切 / 透视 / 扭曲 / 变形（四点） */}
       {quadDialog && (
-        <Modal
+        <DraggableModal
+          id="quad-transform"
           title={
             quadDialog.mode === "skew"
               ? "斜切"
@@ -14110,7 +14739,7 @@ export default function EditorShell({
               </label>
             </div>
           ))}
-        </Modal>
+        </DraggableModal>
       )}
       {/* 编辑 > 填充：内容 / 图案 / 混合模式 / 不透明度 / 保留透明区域 */}
       {fillDialog && (
@@ -14143,7 +14772,8 @@ export default function EditorShell({
       })()}
       {/* 编辑 > 描边：宽度 / 颜色 / 位置 / 不透明度 */}
       {strokeDialog && (
-        <Modal
+        <DraggableModal
+          id="layer-stroke"
           title={zh.dialog.strokeTitle}
           onClose={() => setStrokeDialog(null)}
           width={430}
@@ -14233,11 +14863,12 @@ export default function EditorShell({
               </div>
             </div>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 图层 > 重命名图层 */}
       {renameDialog && (
-        <Modal
+        <DraggableModal
+          id="rename-layer"
           title={zh.dialog.renameTitle}
           onClose={() => setRenameDialog(null)}
           width={420}
@@ -14272,11 +14903,12 @@ export default function EditorShell({
               />
             </span>
           </label>
-        </Modal>
+        </DraggableModal>
       )}
       {/* 新建参考线版面：列 / 行 / 间距 / 边距，一次铺满整张画布 */}
       {layoutDialog && (
-        <Modal
+        <DraggableModal
+          id="layout-dialog"
           title={zh.dialog.layoutTitle}
           onClose={() => setLayoutDialog(null)}
           width={460}
@@ -14387,7 +15019,7 @@ export default function EditorShell({
               </div>
             </div>
           </div>
-        </Modal>
+        </DraggableModal>
       )}
       {exportOpen && (
         <ExportDialog
@@ -14621,7 +15253,8 @@ export default function EditorShell({
         />
       )}
       {pendingPlugin && (
-        <Modal
+        <DraggableModal
+          id="plugin-confirm"
           title={String(zh.plugin.confirmTitle)}
           width={520}
           onClose={() => setPendingPlugin(null)}
@@ -14653,7 +15286,7 @@ export default function EditorShell({
               <li key={entry.key}>{entry.label}</li>
             ))}
           </ul>
-        </Modal>
+        </DraggableModal>
       )}
       {error && <div className="editor-errorbar">{error}</div>}
       {toast && <div className="toast">{toast}</div>}

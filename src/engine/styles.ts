@@ -19,6 +19,12 @@ import { createSurface, mustCtx } from "./surface";
 import { svgFilter } from "./filters";
 import { blendInto } from "./blend";
 import { patternTileFor } from "./patternTiles";
+import {
+  DEFAULT_STYLE_GRADIENT,
+  normalizeStyleStops,
+  styleStopCss,
+  styleGradientEnds,
+} from "../core/styleGradient";
 
 /**
  * 图案亮度 → alpha 蒙版：图案越亮 alpha 越高。
@@ -214,6 +220,73 @@ function strokeMarkup(radius: number, color: string, position: number): string {
  * @param eff 图层轮廓（已含蒙版与剪贴）
  * @param above true 表示画在图层像素之上，false 表示画在其下
  */
+/** 图层实际不透明范围：用于「与图层对齐」的渐变边界。 */
+function alphaBounds(src: HTMLCanvasElement, w: number, h: number): { x: number; y: number; w: number; h: number } | null {
+  const data = mustCtx(src).getImageData(0, 0, w, h).data;
+  let x0 = w;
+  let y0 = h;
+  let x1 = 0;
+  let y1 = 0;
+  let found = false;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      if (data[(y * w + x) * 4 + 3] <= 0) continue;
+      found = true;
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (!found) return null;
+  return { x: x0, y: y0, w: Math.max(1, x1 - x0 + 1), h: Math.max(1, y1 - y0 + 1) };
+}
+
+/** 渐变叠加的完整规格（角度 / 缩放 / 反向 / 色标 / 对齐边界），供渲染与测试共用。 */
+export function gradientOverlaySpec(
+  s: LayerStyle,
+  eff: HTMLCanvasElement,
+  w: number,
+  h: number,
+): { ends: { x0: number; y0: number; x1: number; y1: number }; stops: { at: number; css: string }[] } {
+  const stops = normalizeStyleStops(s.gradientStops ?? DEFAULT_STYLE_GRADIENT);
+  const ordered = s.gradientReverse ? [...stops].reverse() : stops;
+  let box = { x: 0, y: 0, w, h };
+  if (s.gradientAlign !== false) {
+    const ab = alphaBounds(eff, w, h);
+    if (ab) box = ab;
+  }
+  const ends = styleGradientEnds(s.angle, box.x, box.y, box.w, box.h, s.gradientScale ?? 100);
+  return {
+    ends,
+    stops: ordered.map((st, i) => ({
+      at: ordered.length === 1 ? 0 : i / (ordered.length - 1),
+      css: styleStopCss(st),
+    })),
+  };
+}
+
+/** 把多色标渐变填进画布并按轮廓裁切；radial 用于「发光源：边缘/中心」。 */
+function fillGradientClipped(
+  dst: HTMLCanvasElement,
+  s: LayerStyle,
+  eff: HTMLCanvasElement,
+  w: number,
+  h: number,
+): void {
+  const c = mustCtx(dst);
+  const spec = gradientOverlaySpec(s, eff, w, h);
+  const stops = s.glowSource === 1 ? [...spec.stops].reverse() : spec.stops;
+  const r = Math.max(1, (Math.hypot(w, h) / 2) * Math.max(0.1, (s.gradientScale ?? 100) / 100));
+  const grad = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, r);
+  for (const st of stops) grad.addColorStop(Math.max(0, Math.min(1, st.at)), st.css);
+  c.fillStyle = grad;
+  c.fillRect(0, 0, w, h);
+  c.globalCompositeOperation = "destination-in";
+  c.drawImage(eff, 0, 0);
+  c.globalCompositeOperation = "source-over";
+}
+
 function drawStyle(
   ctx: CanvasRenderingContext2D,
   layer: StrataLayer,
@@ -239,8 +312,16 @@ function drawStyle(
     case "dropshadow": {
       const buf = slot(1, w, h);
       tint(buf, eff, s.color);
-      applyContour(buf, s.contour);
+      applyContour(buf, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
       applyNoise(buf, s.noise);
+      if (s.knockout !== false) {
+        // 图层挖空投影：本层像素（含半透明）下方不再透出阴影
+        const bc = mustCtx(buf);
+        bc.save();
+        bc.globalCompositeOperation = "destination-out";
+        bc.drawImage(eff, 0, 0);
+        bc.restore();
+      }
       const [dx, dy] = offsetOf(s.angle, s.distance);
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -252,13 +333,15 @@ function drawStyle(
     }
     case "outerglow": {
       const buf = slot(1, w, h);
-      tint(buf, eff, s.color);
-      applyContour(buf, s.contour);
-      applyNoise(buf, s.noise);
+      if (s.gradientSource === 1) fillGradientClipped(buf, s, eff, w, h);
+      else tint(buf, eff, s.color);
+      applyContour(buf, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
+      applyNoise(buf, s.contourJitter ?? s.noise);
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.globalCompositeOperation = blend;
-      ctx.filter = s.size > 0 ? `blur(${s.size}px)` : "none";
+      const blur = s.size * (s.glowMethod === 1 ? 0.6 : 1);
+      ctx.filter = blur > 0 ? `blur(${blur}px)` : "none";
       ctx.drawImage(buf, 0, 0);
       ctx.restore();
       break;
@@ -276,7 +359,17 @@ function drawStyle(
       // 轮廓之外的整体填色 → 模糊（内阴影再偏移）→ 裁回轮廓内
       const outside = slot(1, w, h);
       const oc = mustCtx(outside);
-      oc.fillStyle = s.color;
+      if (s.id === "innerglow" && s.gradientSource === 1) {
+        // 渐变内发光：先铺满径向渐变，再挖掉图层内部；「边缘」时色标反向。
+        const spec = gradientOverlaySpec(s, eff, w, h);
+        const stops = s.glowSource === 1 ? [...spec.stops].reverse() : spec.stops;
+        const r = Math.max(1, (Math.hypot(w, h) / 2) * Math.max(0.1, (s.gradientScale ?? 100) / 100));
+        const grad = oc.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, r);
+        for (const st of stops) grad.addColorStop(Math.max(0, Math.min(1, st.at)), st.css);
+        oc.fillStyle = grad;
+      } else {
+        oc.fillStyle = s.color;
+      }
       oc.fillRect(0, 0, w, h);
       oc.globalCompositeOperation = "destination-out";
       oc.drawImage(eff, 0, 0);
@@ -285,11 +378,12 @@ function drawStyle(
       const out = slot(2, w, h);
       const ouc = mustCtx(out);
       const [dx, dy] = s.id === "innershadow" ? offsetOf(s.angle, s.distance) : [0, 0];
-      ouc.filter = s.size > 0 ? `blur(${s.size}px)` : "none";
+      const blur = s.size * (s.glowMethod === 1 ? 0.6 : 1);
+      ouc.filter = blur > 0 ? `blur(${blur}px)` : "none";
       ouc.drawImage(outside, dx, dy);
       ouc.filter = "none";
-      applyContour(out, s.contour);
-      applyNoise(out, s.noise);
+      applyContour(out, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
+      applyNoise(out, s.contourJitter ?? s.noise);
       ouc.globalCompositeOperation = "destination-in";
       ouc.drawImage(eff, 0, 0);
       ouc.globalCompositeOperation = "source-over";
@@ -313,12 +407,13 @@ function drawStyle(
       break;
     }
     case "gradientoverlay": {
-      // 用颜色到透明的线性渐变铺满轮廓
+      // 真·多色标渐变：角度 / 反向 / 缩放 / 与图层对齐都要生效，
+      // 色标同时带不透明度（PS 渐变编辑器上下两条标尺的等价表达）。
       const buf = slot(1, w, h);
       const bc = mustCtx(buf);
-      const g = bc.createLinearGradient(0, 0, w, h);
-      g.addColorStop(0, s.color);
-      g.addColorStop(1, "rgba(0,0,0,0)");
+      const spec = gradientOverlaySpec(s, eff, w, h);
+      const g = bc.createLinearGradient(spec.ends.x0, spec.ends.y0, spec.ends.x1, spec.ends.y1);
+      for (const stop of spec.stops) g.addColorStop(stop.at, stop.css);
       bc.fillStyle = g;
       bc.fillRect(0, 0, w, h);
       bc.globalCompositeOperation = "destination-in";
@@ -366,8 +461,8 @@ function drawStyle(
       const sh = slot(2, w, h);
       tint(sh, eff, s.color);
       // 等高线子项：重映射浮雕明暗剖面（与投影等高线同一套曲线）
-      applyContour(hi, s.contour);
-      applyContour(sh, s.contour);
+      applyContour(hi, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
+      applyContour(sh, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
       // 纹理子项：用图案亮度调制浮雕剖面 —— 亮处浮雕强、暗处浮雕弱
       if (s.textureId) {
         const tile = patternTileFor(s.textureId, 48);
@@ -415,8 +510,8 @@ function drawStyle(
       ouc.filter = s.size > 0 ? `blur(${s.size}px)` : "none";
       ouc.drawImage(outside, dx, dy);
       ouc.filter = "none";
-      applyContour(out, s.contour);
-      applyNoise(out, s.noise);
+      applyContour(out, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
+      applyNoise(out, s.contourJitter ?? s.noise);
       ouc.globalCompositeOperation = "destination-in";
       ouc.drawImage(eff, 0, 0);
       ouc.globalCompositeOperation = "source-over";

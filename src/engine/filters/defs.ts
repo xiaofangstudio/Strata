@@ -62,7 +62,6 @@ import {
 } from "./kernels";
 import {
   colorHalftone,
-  displace,
   fieldBlur,
   hsbHsl,
   irisBlur,
@@ -73,6 +72,7 @@ import {
   spinBlur,
   tiltShift,
 } from "./gallery";
+import { displaceWithMap, glass, reedGlass } from "./glass";
 import { flame, lensFlare, lightingEffects, pictureFrame, tree } from "./renderFx";
 import { adaptiveWideAngle, lensCorrection } from "./lens";
 
@@ -89,6 +89,8 @@ export interface FilterParam {
   dec?: number;
   /** 离散选项（径向模糊的「旋转/缩放」等），有此项时弹窗渲染 <select> */
   choices?: readonly { label: string; value: number }[];
+  /** 外置纹理 / 置换图 id：弹窗渲染「载入文件」按钮，不渲染滑块 */
+  file?: boolean;
 }
 
 export type FilterGroup =
@@ -951,22 +953,21 @@ const BLUR_ADVANCED_DEFS: FilterDef[] = [
 const DISTORT_ADVANCED_DEFS: FilterDef[] = [
   {
     id: "filter.distort.displace",
-    label: "位移",
+    label: "置换",
     group: "distort",
     params: [
       { id: "h", label: "水平比例", min: -200, max: 200, step: 1, def: 20, unit: " 像素" },
       { id: "v", label: "垂直比例", min: -200, max: 200, step: 1, def: 20, unit: " 像素" },
       {
-        id: "mode",
-        label: "位移图",
+        id: "fit",
+        label: "置换图适应方式",
         min: 0,
-        max: 2,
+        max: 1,
         step: 1,
         def: 0,
         choices: [
-          { label: "棋盘格", value: 0 },
-          { label: "湍流", value: 1 },
-          { label: "径向", value: 2 },
+          { label: "伸展以适合", value: 0 },
+          { label: "拼贴", value: 1 },
         ],
       },
       {
@@ -977,12 +978,91 @@ const DISTORT_ADVANCED_DEFS: FilterDef[] = [
         step: 1,
         def: 0,
         choices: [
-          { label: "边缘延伸", value: 0 },
-          { label: "环绕重复", value: 1 },
+          { label: "重复边缘像素", value: 0 },
+          { label: "折回", value: 1 },
+        ],
+      },
+      { id: "mapId", label: "置换图", min: 0, max: 9999, step: 1, def: 0, file: true },
+      {
+        id: "mode",
+        label: "程序置换图",
+        min: 0,
+        max: 2,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "棋盘格", value: 0 },
+          { label: "湍流", value: 1 },
+          { label: "径向", value: 2 },
         ],
       },
     ],
-    apply: (b, p) => displace(b, p.h, p.v, p.mode, p.edge),
+    apply: (b, p) => displaceWithMap(b, p.h, p.v, p.mode, p.edge, p.mapId, p.fit),
+  },
+  {
+    id: "filter.distort.glass",
+    label: "玻璃",
+    group: "distort",
+    params: [
+      { id: "distortion", label: "扭曲度", min: 0, max: 100, step: 1, def: 50 },
+      { id: "smoothness", label: "平滑度", min: 1, max: 20, step: 1, def: 5 },
+      {
+        id: "texture",
+        label: "纹理",
+        min: 0,
+        max: 4,
+        step: 1,
+        def: 2,
+        choices: [
+          { label: "块", value: 0 },
+          { label: "画布", value: 1 },
+          { label: "毛面", value: 2 },
+          { label: "微晶体", value: 3 },
+          { label: "载入纹理", value: 4 },
+        ],
+      },
+      { id: "scale", label: "缩放", min: 50, max: 200, step: 1, def: 100, unit: "%" },
+      {
+        id: "invert",
+        label: "反相",
+        min: 0,
+        max: 1,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "关闭", value: 0 },
+          { label: "反相纹理", value: 1 },
+        ],
+      },
+      { id: "mapId", label: "自定纹理图", min: 0, max: 9999, step: 1, def: 0, file: true },
+    ],
+    apply: (b, p) =>
+      glass(b, p.distortion, p.smoothness, p.texture, p.scale, p.invert, p.mapId),
+  },
+  {
+    id: "filter.distort.reededGlass",
+    label: "长虹玻璃",
+    group: "distort",
+    params: [
+      { id: "spacing", label: "条纹间距", min: 4, max: 120, step: 1, def: 18, unit: " 像素" },
+      { id: "distortion", label: "折射强度", min: 0, max: 100, step: 1, def: 65 },
+      { id: "smoothness", label: "平滑度", min: 1, max: 20, step: 1, def: 4 },
+      {
+        id: "direction",
+        label: "条纹方向",
+        min: 0,
+        max: 2,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "竖直条纹", value: 0 },
+          { label: "水平条纹", value: 1 },
+          { label: "45° 斜纹", value: 2 },
+        ],
+      },
+      { id: "jitter", label: "磨砂颗粒", min: 0, max: 100, step: 1, def: 20 },
+    ],
+    apply: (b, p) => reedGlass(b, p.spacing, p.distortion, p.smoothness, p.direction, p.jitter),
   },
 ];
 

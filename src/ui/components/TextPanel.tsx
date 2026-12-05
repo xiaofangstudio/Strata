@@ -23,7 +23,7 @@ import {
   type WarpStyle,
 } from "../../engine/text";
 import { zh } from "../../i18n";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 import RangeInput from "./RangeInput";
 import "./Preferences.css";
 
@@ -97,7 +97,7 @@ export default function TextPanel({ tab, doc, onApply, onClose }: Props) {
   const s = isText ? layer.text.settings : null;
 
   return (
-    <Modal
+    <DraggableModal id="text-panel"
       title="文字"
       onClose={onClose}
       width={620}
@@ -444,6 +444,6 @@ export default function TextPanel({ tab, doc, onApply, onClose }: Props) {
           )}
         </div>
       </div>
-    </Modal>
+    </DraggableModal>
   );
 }

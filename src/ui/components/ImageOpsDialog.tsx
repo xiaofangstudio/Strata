@@ -22,7 +22,7 @@ import {
 import { zh } from "../../i18n";
 import { splitFrequency } from "../../core/frequencySeparation";
 import type { DitherKind, PaletteKind } from "../../engine/algos/quantize";
-import Modal from "./Modal";
+import DraggableModal from "./DraggableModal";
 
 export type ImageOpsKind =
   | "bitmap"
@@ -283,7 +283,7 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
   const readOnly = kind === "recordMeasurements";
 
   return (
-    <Modal
+    <DraggableModal id="image-ops"
       title={TITLES[kind]}
       onClose={onClose}
       width={kind === "colorTable" || kind === "recordMeasurements" ? 560 : 440}
@@ -748,6 +748,6 @@ export default function ImageOpsDialog({ kind, doc, onApply, onToast, onClose }:
           </p>
         </>
       )}
-    </Modal>
+    </DraggableModal>
   );
 }

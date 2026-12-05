@@ -241,6 +241,38 @@ export interface FreeTransform {
   flipV: boolean;
 }
 
+/** 自由变换数值栏里的精确参数（角度以度为单位，与属性面板一致）。 */
+export interface FreeTransformNumeric {
+  w: number;
+  h: number;
+  angle: number;
+  flipH: boolean;
+  flipV: boolean;
+}
+
+/** 从浮层状态读数值栏：内部角度是弧度，界面显示度。 */
+export function freeTransformNumeric(t: FreeTransform): FreeTransformNumeric {
+  return {
+    w: Math.round(t.w * 10) / 10,
+    h: Math.round(t.h * 10) / 10,
+    angle: Math.round((t.angle * 180) / Math.PI),
+    flipH: t.flipH,
+    flipV: t.flipV,
+  };
+}
+
+/** 把数值栏的编辑写回浮层。宽高至少 1px，角度度→弧度。 */
+export function applyFreeTransformNumeric(
+  t: FreeTransform,
+  patch: Partial<FreeTransformNumeric>,
+): void {
+  if (patch.w !== undefined) t.w = Math.max(1, patch.w);
+  if (patch.h !== undefined) t.h = Math.max(1, patch.h);
+  if (patch.angle !== undefined) t.angle = (patch.angle * Math.PI) / 180;
+  if (patch.flipH !== undefined) t.flipH = patch.flipH;
+  if (patch.flipV !== undefined) t.flipV = patch.flipV;
+}
+
 /**
  * 一次「再次变换」记录的增量：相对初始尺寸的缩放、角度增量、翻转切换。
  *

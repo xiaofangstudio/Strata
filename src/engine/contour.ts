@@ -56,6 +56,41 @@ function lutOf(id: string): Float32Array {
   return lut;
 }
 
+/** 自定等高线的一个控制点（x/y 都是 0–1，按 x 升序）。 */
+export interface ContourPoint {
+  x: number;
+  y: number;
+}
+
+/** 自定等高线：按 x 升序的折线插值，越界夹取到端点。 */
+export function contourMapPoints(t: number, pts: readonly ContourPoint[] | undefined): number {
+  if (!pts || pts.length < 2) return t;
+  const list = [...pts].sort((a, b) => a.x - b.x);
+  const v = Math.min(1, Math.max(0, t));
+  if (v <= list[0].x) return Math.min(1, Math.max(0, list[0].y));
+  if (v >= list[list.length - 1].x) return Math.min(1, Math.max(0, list[list.length - 1].y));
+  for (let i = 0; i < list.length - 1; i += 1) {
+    const lo = list[i];
+    const hi = list[i + 1];
+    if (v >= lo.x && v <= hi.x) {
+      const span = hi.x - lo.x;
+      const f = span <= 0 ? 0 : (v - lo.x) / span;
+      return Math.min(1, Math.max(0, lo.y + (hi.y - lo.y) * f));
+    }
+  }
+  return v;
+}
+
+/** 查曲线：预设或自定点都走这里；未知输入按线性。 */
+export function contourMapEx(
+  t: number,
+  preset: string | undefined,
+  pts?: readonly ContourPoint[] | undefined,
+): number {
+  if (preset === "user") return contourMapPoints(t, pts);
+  return contourMap(t, preset);
+}
+
 /** 查曲线：t ∈ [0,1] → 重映射后的不透明度。未知预设按线性。 */
 export function contourMap(t: number, preset: string | undefined): number {
   if (!preset || preset === "linear") return t;
@@ -79,7 +114,13 @@ export function isContourActive(preset: string | undefined): boolean {
  * 输入是「模糊 / 偏移之前」的剖面图；投影这类带偏移的效果
  * 应该在偏移前调用，让曲线跟着轮廓而不是跟着屏幕位置。
  */
-export function applyContour(cv: HTMLCanvasElement, preset: string | undefined): void {
+export function applyContour(
+  cv: HTMLCanvasElement,
+  preset: string | undefined,
+  range = 100,
+  invert = false,
+  pts?: readonly ContourPoint[],
+): void {
   if (!isContourActive(preset)) return;
   const ctx = cv.getContext("2d");
   if (!ctx) return;
@@ -88,7 +129,9 @@ export function applyContour(cv: HTMLCanvasElement, preset: string | undefined):
   for (let i = 0; i < d.length; i += 4) {
     const a = d[i + 3];
     if (a === 0) continue;
-    d[i + 3] = Math.round(contourMap(a / 255, preset) * 255);
+    const t = Math.max(0, Math.min(1, 0.5 + ((a / 255 - 0.5) * 100) / Math.max(1, range)));
+    const mapped = contourMapEx(t, preset, pts);
+    d[i + 3] = Math.round((invert ? 1 - mapped : mapped) * 255);
   }
   ctx.putImageData(img, 0, 0);
 }

@@ -43,3 +43,35 @@
   flex-direction: column;
   gap: var(--sp-4);
 }
+
+/* 外部纹理 / 置换图选择：只占参数栏一行，按钮与文件名分开排 */
+.fg-file-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fg-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fg-file-row .btn-ghost {
+  white-space: nowrap;
+  padding: 4px 10px;
+  font-size: var(--fs-xs, 12px);
+}
+
+.fg-file-name {
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-dim, var(--text-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fg-file-error {
+  font-size: var(--fs-xs, 12px);
+  color: var(--danger, #ef5350);
+}

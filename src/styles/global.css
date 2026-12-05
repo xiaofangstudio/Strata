@@ -742,3 +742,305 @@ body.is-scrubbing {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+
+/* ---- 更新横幅：启动扫描仓库发现新版本时置顶提示 ---- */
+.update-banner {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.update-banner:active {
+  cursor: grabbing;
+}
+.update-banner button {
+  cursor: pointer;
+}
+.update-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 8px 12px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.4));
+  border-radius: 10px;
+  background: var(--surface-raised, var(--panel, #1f2330));
+  color: var(--text, #e8eaed);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+
+.update-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-banner-btn {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.4));
+  border-radius: 6px;
+  background: var(--accent-weak, rgba(96, 152, 255, 0.2));
+  color: inherit;
+  white-space: nowrap;
+}
+
+.update-banner-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim, #8a8f98);
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------- 浮层内容基元（原 Modal.css 迁移：快捷键 / 关于 / 提示行） ---------- */
+.modal-lead {
+  margin-bottom: var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.keys-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+.kbd {
+  flex: none;
+  min-width: 132px;
+  padding: 3px var(--sp-3);
+  font-family: var(--font-num);
+  font-size: var(--fs-xs);
+  text-align: center;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--r-xs);
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+.about-name {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+}
+
+.about-studio {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs-sm);
+}
+
+.fact {
+  display: contents;
+}
+
+.fact dt {
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.fact dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.about-noai {
+  padding: var(--sp-3) var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--r-sm);
+}
+
+/* ---------- 关于页：免责声明 ---------- */
+
+.about-disclaimer {
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.about-disclaimer-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.about-disclaimer ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.about-disclaimer li {
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.about-disclaimer-full {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ---------- 弹窗细节：标题降一档、留白收一档 ---------- */
+
+/*
+  标题从 16 收到 15：弹窗里真正要看的是内容，标题喊太响会把视线先拽过去。
+  字距 +0.01em 是给中文的一点呼吸，不改变观感重量。
+*/
+/* 头尾留白从 16/24 收到 14/20：同样的窗高能多放一行内容 */
+/* 关闭按钮：无框、悬停才显形 —— 平时不该跟标题抢位置 */
+.modal-x {
+  border-radius: var(--r-xs);
+}
+
+/*
+  拖动滑块时，把遮罩的虚化与压暗撤掉。
+  ——调滤镜/调色参数本质是"看着画面调"，背景一糊一暗就只能盲调。
+  只在滑块按下那一刻生效（body.is-tuning 由 App 统一挂），
+  松开立刻恢复，所以平时的弹窗依然是"浮在暗背景上"的层感。
+*/
+body.is-tuning .modal-mask {
+  backdrop-filter: none;
+  background: rgba(0, 0, 0, 0.06);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+/* ---------- 关于：联系我们 ---------- */
+
+.about-contact {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+
+.about-contact-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.about-crows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.about-crow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 左列索引：定宽对齐，一眼扫到类别 */
+.about-ck {
+  flex: none;
+  width: 52px;
+  font-size: 11px;
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+
+.about-cvs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+/* 链接：做成"安静的可点物"，悬停才亮，不用蓝色下划线 */
+.about-cl {
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  word-break: break-all;
+  border-bottom: 1px dashed transparent;
+  transition:
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.about-cl:hover {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+/* QQ 号：等宽数字 + 复位按钮同行 */
+.about-cq {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.04em;
+}
+
+.about-copy {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  white-space: nowrap;
+  transition:
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+
+.about-copy:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+/* 复制成功：短暂变强调色，让"已发生"这件事被看见 */
+.about-copy.is-done {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}

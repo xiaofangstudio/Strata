@@ -55,6 +55,21 @@ export async function openFileToDoc(path: string): Promise<OpenedFile> {
     return { doc: decoded, thumb: thumb || undefined, ...meta };
   }
 
+  // PSD：与 .strata 同级对待 —— 这里的统一入口是开始页 / 双击启动 / Browse /
+  // Droplet 共用的路径，以前只有编辑器内「文件 > 打开」认识 PSD，
+  // 其余入口都把它当普通图片然后报「不支持」。
+  const { isPsdPath, decodePsdToDoc } = await import("./psd");
+  if (isPsdPath(path)) {
+    const bytes = await readFileBytes(path);
+    const decoded = decodePsdToDoc(bytes, baseName(path), path);
+    const surface = createSurface(decoded.width, decoded.height);
+    composeDoc(decoded, surface);
+    const preview = await createImageBitmap(surface);
+    const thumb = await makeThumbnail(preview);
+    preview.close();
+    return { doc: decoded, thumb: thumb || undefined, ...meta };
+  }
+
   const bitmap = await loadImage(path);
   const thumb = await makeThumbnail(bitmap);
   const doc = docFromBitmap(bitmap, baseName(path), path);
