@@ -75,6 +75,11 @@ export type LayerPatch = Partial<
     | "clip"
     | "styles"
     | "blendIf"
+    | "transparencyShape"
+    | "layerMaskHidesEffects"
+    | "blendInterior"
+    | "blendClipped"
+    | "knockoutMode"
     | "channelMask"
     | "smart"
     | "parent"
@@ -759,7 +764,6 @@ export function addLayerStyle(doc: StrataDoc, id: StyleId): StrataDoc {
   return updateLayer(doc, cur.id, { styles: [...list.map(cloneStyle), newLayerStyle(id)] });
 }
 
-/** 按实例下标改样式参数（同一样式可能有多个实例，PS 同款）。 */
 /** 全局光：只改勾选「使用全局光」的样式角度，未勾选的保留自身角度。 */
 export function applyGlobalLightToStyles(
   styles: readonly LayerStyle[],
@@ -770,6 +774,7 @@ export function applyGlobalLightToStyles(
   );
 }
 
+/** 按实例下标改样式参数（同一样式可能有多个实例，PS 同款）。 */
 export function updateLayerStyleAt(
   doc: StrataDoc,
   index: number,

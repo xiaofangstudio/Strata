@@ -75,3 +75,28 @@ describe("EditorShell 菜单 resolver 结构", () => {
     }
   });
 });
+
+describe("菜单目录 action 全覆盖（防假入口）", () => {
+  it("每个非空 action id 要么有显式 resolver case，要么是已注册滤镜 id", () => {
+    const catalogSrc = readFileSync(
+      path.resolve(here, "../../src/ui/components/menuCatalog.data.ts"),
+      "utf8",
+    );
+    const filtersSrc = readFileSync(
+      path.resolve(here, "../../src/engine/filters/defs.ts"),
+      "utf8",
+    );
+    // 菜单行形如 ["菜单/路径", "标题", "快捷键", "action.id"]
+    const actionIds = [...catalogSrc.matchAll(/\[\s*"[^"]+",\s*"[^"]*",\s*"[^"]*",\s*"([^"]+)"\s*\]/g)]
+      .map((m) => m[1])
+      .filter((id) => id && id !== "---");
+    const caseLabels = new Set(allCaseLabels(shellSrc));
+    // 滤镜 id 通过 resolver 的 default 分支 filterDef(id) 处理
+    const filterIds = new Set([...filtersSrc.matchAll(/id:\s*"(filter\.[^"]+)"/g)].map((m) => m[1]));
+    const unresolved = actionIds.filter((id) => !caseLabels.has(id) && !filterIds.has(id));
+    expect(
+      unresolved,
+      `菜单显示但 resolver 无处理的假入口: ${unresolved.join(", ")}`,
+    ).toEqual([]);
+  });
+});

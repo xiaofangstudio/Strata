@@ -9,7 +9,7 @@
  * 合成结果落在调用方给的画布上，也就是画布视图与导出共用同一段代码 ——
  * 屏幕上看到的和导出的必然一致。
  */
-import { adjustFilter, blendOp, type StrataLayer } from "../core/layer";
+import { adjustFilter, blendOp, type BlendId, type StrataLayer } from "../core/layer";
 import type { StrataDoc } from "../core/document";
 import { mustCtx } from "./surface";
 import { windowBounds } from "../core/gradeWindow";
@@ -61,6 +61,21 @@ function maskBuffer(w: number, h: number): HTMLCanvasElement {
  * 组再多也不会重复分配；不嵌套时池里只会有 1 张。
  */
 const groupBufs: HTMLCanvasElement[] = [];
+
+/** 挖空用的层级起始快照池（按深度复用；浅挖空=本层快照，深挖空=全局栈底快照）。 */
+const knockoutBufs: HTMLCanvasElement[] = [];
+let globalBaseBuf: HTMLCanvasElement | null = null;
+
+function knockoutBuffer(depth: number, w: number, h: number): HTMLCanvasElement {
+  let c = knockoutBufs[depth];
+  if (!c) {
+    c = document.createElement("canvas");
+    knockoutBufs[depth] = c;
+  }
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  return c;
+}
 
 function groupBuffer(depth: number, w: number, h: number): HTMLCanvasElement {
   let c = groupBufs[depth];
@@ -254,6 +269,20 @@ export function composeDoc(
     ? doc.layers.map((l, i) => (override.index === i ? override.layer : l))
     : doc.layers;
 
+  // 深挖空要穿透到全局栈底：快照最底层的像素（背景层），不是空白透明。
+  // PS 深挖空 = 挖到背景图层；没有背景层时才落到透明。
+  if (!globalBaseBuf) globalBaseBuf = document.createElement("canvas");
+  if (globalBaseBuf.width !== target.width) globalBaseBuf.width = target.width;
+  if (globalBaseBuf.height !== target.height) globalBaseBuf.height = target.height;
+  const gbc = mustCtx(globalBaseBuf);
+  gbc.clearRect(0, 0, target.width, target.height);
+  const bottom = list[0];
+  if (bottom && bottom.kind === "pixel" && bottom.visible) {
+    gbc.globalAlpha = Math.max(0, Math.min(1, bottom.opacity / 100));
+    gbc.drawImage(bottom.surface, 0, 0);
+    gbc.globalAlpha = 1;
+  }
+
   paintStack(ctx, list, target.width, target.height, null, 0);
 
   // 顺手把已经删掉的图层留下的 SVG 滤镜清掉 —— 图层一多，这里不回收就会越堆越多
@@ -268,6 +297,40 @@ export function composeDoc(
  * 才把它的整棵子树渲进缓冲，再当作「组的像素」画一次 —— 因此组内子层既不必
  * 在这里单独出现，次序也不会乱。parent = null 表示顶层。
  */
+/**
+ * 挖空：在本层形状区域把“夹在挖空目标与本层之间”的已合成内容挖掉，露出底层。
+ * 浅挖空 = 挖到本层级起始状态（组底 / 栈底）；深挖空 = 挖到全局栈底。
+ * 必须在画本层之前调用：先把底层快照用本层形状裁出来，清掉本形状区的中间层，
+ * 贴回底层，随后本层再用自己的混合模式 / 不透明度叠上去。
+ */
+function applyKnockout(
+  ctx: CanvasRenderingContext2D,
+  layer: StrataLayer,
+  localBase: HTMLCanvasElement,
+  w: number,
+  h: number,
+): void {
+  const mode = layer.knockoutMode ?? "none";
+  if (mode === "none" || !layer.visible || layer.opacity <= 0) return;
+  const bottomSrc = mode === "deep" && globalBaseBuf ? globalBaseBuf : localBase;
+  // 本层不透明形状 = 挖空窗口
+  const shape = clipBaseOf(layer, w, h);
+  const tmp = knockoutBuffer(99, w, h);
+  const tc = mustCtx(tmp);
+  tc.clearRect(0, 0, w, h);
+  tc.drawImage(bottomSrc, 0, 0);
+  tc.globalCompositeOperation = "destination-in";
+  tc.drawImage(shape, 0, 0);
+  tc.globalCompositeOperation = "source-over";
+  // 清掉形状区（中间层消失），再把底层内容贴回该区
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.drawImage(shape, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.drawImage(tmp, 0, 0);
+  ctx.restore();
+}
+
 function paintStack(
   ctx: CanvasRenderingContext2D,
   layers: StrataLayer[],
@@ -276,8 +339,16 @@ function paintStack(
   parent: string | null,
   depth: number,
 ): void {
-  // 剪贴基底：最近一个「非剪贴」层的轮廓，供其上的剪贴层裁切
+  // 层级起始快照：供浅挖空穿透用
+  const localBase = knockoutBuffer(depth, width, height);
+  {
+    const lc = mustCtx(localBase);
+    lc.clearRect(0, 0, width, height);
+    lc.drawImage(ctx.canvas, 0, 0);
+  }
+  // 剪贴基底：最近一个「非剪贴」层的轮廓 + 混合模式（供剪贴层继承）
   let base: HTMLCanvasElement | null = null;
+  let baseBlend: BlendId = "normal";
 
   for (const l of layers) {
     // 只画本层级的：别的层级由各自的父级递归带走
@@ -298,14 +369,31 @@ function paintStack(
       // 浅拷贝换掉 surface，组的混合 / 不透明度 / 蒙版 / 样式就此零成本生效
       const eff: StrataLayer = { ...l, surface: buf };
       const clip = l.clip ? base : null;
-      paintStyledLayer(ctx, eff, clip);
-      if (!l.clip) base = clipBaseOf(eff, width, height);
+      applyKnockout(ctx, eff, localBase, width, height);
+      const drawn: StrataLayer =
+        l.clip && l.blendClipped !== false && baseBlend !== l.blend
+          ? { ...eff, blend: baseBlend }
+          : eff;
+      paintStyledLayer(ctx, drawn, clip);
+      if (!l.clip) {
+        base = clipBaseOf(eff, width, height);
+        baseBlend = l.blend;
+      }
       continue;
     }
 
     const clip = l.clip ? base : null;
-    paintStyledLayer(ctx, l, clip);
-    if (!l.clip) base = clipBaseOf(l, width, height);
+    applyKnockout(ctx, l, localBase, width, height);
+    // 「将剪切图层混合成组」缺省开：剪贴层用基底的混合模式，保留剪贴组的整体外观
+    const drawn: StrataLayer =
+      l.clip && l.blendClipped !== false && baseBlend !== l.blend
+        ? { ...l, blend: baseBlend }
+        : l;
+    paintStyledLayer(ctx, drawn, clip);
+    if (!l.clip) {
+      base = clipBaseOf(l, width, height);
+      baseBlend = l.blend;
+    }
   }
 }
 

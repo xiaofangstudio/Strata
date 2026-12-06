@@ -7,6 +7,7 @@
  */
 import { useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  STYLE_GRADIENT_SHAPES,
   normalizeStyleStops,
   sampleStyleGradient,
   styleStopCss,
@@ -19,6 +20,7 @@ import "./StyleGradientEditor.css";
 export interface StyleGradientPatch {
   gradientStops: StyleGradientStop[];
   gradientType: number;
+  gradientShape: string;
   gradientSmooth: number;
   gradientReverse: boolean;
   gradientAlign: boolean;
@@ -29,6 +31,7 @@ export interface StyleGradientPatch {
 interface Props {
   stops: StyleGradientStop[];
   type: number;
+  shape: string;
   smooth: number;
   reverse: boolean;
   align: boolean;
@@ -37,9 +40,18 @@ interface Props {
   onChange: (patch: Partial<StyleGradientPatch>) => void;
 }
 
+const SHAPE_LABELS: Record<string, () => string> = {
+  linear: () => zh.dialog.styleGradShapeLinear,
+  radial: () => zh.dialog.styleGradShapeRadial,
+  angle: () => zh.dialog.styleGradShapeAngle,
+  reflected: () => zh.dialog.styleGradShapeReflected,
+  diamond: () => zh.dialog.styleGradShapeDiamond,
+};
+
 export default function StyleGradientEditor({
   stops: raw,
   type,
+  shape,
   smooth,
   reverse,
   align,
@@ -149,6 +161,19 @@ export default function StyleGradientEditor({
           >
             <option value={0}>{zh.dialog.styleGradSolid}</option>
             <option value={1}>{zh.dialog.styleGradNoise}</option>
+          </select>
+        </label>
+        <label className="sge-field">
+          <span>{zh.dialog.styleGradShape}</span>
+          <select
+            value={shape || "linear"}
+            onChange={(e) => onChange({ gradientShape: e.target.value })}
+          >
+            {STYLE_GRADIENT_SHAPES.map((sh) => (
+              <option key={sh} value={sh}>
+                {(SHAPE_LABELS[sh] ?? SHAPE_LABELS.linear)()}
+              </option>
+            ))}
           </select>
         </label>
         <button

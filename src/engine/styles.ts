@@ -11,7 +11,7 @@
  * 渲染顺序对齐 PS：投影、外发光在下；图层像素居中；内阴影、内发光、
  * 颜色叠加、描边在上。
  */
-import { blendOp, isSoftBlend, type LayerStyle, type StrataLayer } from "../core/layer";
+import { blendOp, isSoftBlend, type BlendId, type LayerStyle, type StrataLayer } from "../core/layer";
 import { filterChannelData, normalizeChannelMask } from "../core/channelMask";
 import { applyContour, applyNoise } from "./contour";
 import { blendIfActive, blendIfWeight, luma01 } from "./blendIf";
@@ -21,7 +21,10 @@ import { blendInto } from "./blend";
 import { patternTileFor } from "./patternTiles";
 import {
   DEFAULT_STYLE_GRADIENT,
+  gradientNoiseAt,
+  gradientShapeT,
   normalizeStyleStops,
+  sampleStyleGradient,
   styleStopCss,
   styleGradientEnds,
 } from "../core/styleGradient";
@@ -30,21 +33,43 @@ import {
  * 图案亮度 → alpha 蒙版：图案越亮 alpha 越高。
  * 浮雕纹理子项用它调制高光/阴影剖面，得到随图案起伏的浮雕感。
  */
-function textureLumaMask(tile: HTMLCanvasElement, w: number, h: number): HTMLCanvasElement {
+/** 纹理亮度 → 浮雕剖面 alpha（深度 / 反相的真值口径，可单测）。 */
+export function textureAlpha(luma: number, depth = 100, invert = false): number {
+  const l = Math.max(0, Math.min(1, Number.isFinite(luma) ? luma : 0));
+  const v = invert ? 1 - l : l;
+  const strength = Math.max(0, Math.min(10, Number.isFinite(depth) ? depth / 100 : 1));
+  return Math.round(Math.min(1, v * strength) * 255);
+}
+
+function textureLumaMask(
+  tile: HTMLCanvasElement,
+  w: number,
+  h: number,
+  scale = 100,
+  invert = false,
+  depth = 100,
+): HTMLCanvasElement {
   const mask = createSurface(Math.max(1, w), Math.max(1, h));
   const mc = mustCtx(mask);
-  const pat = mc.createPattern(tile, "repeat");
+  // 纹理缩放：先按百分比把图案块放大/缩小，再平铺（真改纹理密度）
+  const k = Math.max(0.1, Math.min(10, scale / 100));
+  const scaled = createSurface(
+    Math.max(1, Math.round(tile.width * k)),
+    Math.max(1, Math.round(tile.height * k)),
+  );
+  mustCtx(scaled).drawImage(tile, 0, 0, scaled.width, scaled.height);
+  const pat = mc.createPattern(scaled, "repeat");
   mc.fillStyle = pat ?? "#808080";
   mc.fillRect(0, 0, w, h);
   const img = mc.getImageData(0, 0, w, h);
   const d = img.data;
   for (let i = 0; i < d.length; i += 4) {
-    // Rec.601 亮度，只留灰度当 alpha
+    // Rec.601 亮度，只留灰度当 alpha；反相把亮暗对调
     const l = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
     d[i] = 255;
     d[i + 1] = 255;
     d[i + 2] = 255;
-    d[i + 3] = Math.round(l * 255);
+    d[i + 3] = textureAlpha(l, depth, invert);
   }
   mc.putImageData(img, 0, 0);
   return mask;
@@ -212,6 +237,28 @@ function strokeMarkup(radius: number, color: string, position: number): string {
   );
 }
 
+/* ---------------------------------------------------------------- 阴影扩展 */
+
+/**
+ * 投影 / 内阴影的「扩展」（spread）规格。
+ * PS 语义：在模糊之前把阴影蒙版按 spread% 向外膨胀，让阴影更实心。
+ * 半径按模糊尺寸（size）缩放：spread=0 不膨胀，spread=100 膨胀到接近模糊半径。
+ * 渲染与测试共用同一口径。
+ */
+export function shadowSpreadSpec(s: LayerStyle): { radius: number; dilate: boolean } {
+  const spread = Math.max(0, Math.min(100, Number.isFinite(s.spread) ? s.spread : 0));
+  return {
+    radius: Math.max(0, (s.size || 0) * (spread / 100)),
+    dilate: spread > 0 && (s.size || 0) > 0,
+  };
+}
+
+/** 阴影蒙版膨胀滤镜：feMorphology 对彩色图逐通道取最大值，向外撑开 radius 像素并保留原色。 */
+function shadowSpreadMarkup(radius: number): string {
+  const r = Math.max(1, Math.round(radius));
+  return `<feMorphology in="SourceGraphic" operator="dilate" radius="${r}"/>`;
+}
+
 /* ---------------------------------------------------------------- 单样式 */
 
 /**
@@ -248,7 +295,14 @@ export function gradientOverlaySpec(
   eff: HTMLCanvasElement,
   w: number,
   h: number,
-): { ends: { x0: number; y0: number; x1: number; y1: number }; stops: { at: number; css: string }[] } {
+): {
+  ends: { x0: number; y0: number; x1: number; y1: number };
+  stops: { at: number; css: string }[];
+  box: { x: number; y: number; w: number; h: number };
+  shape: string;
+  angle: number;
+  scale: number;
+} {
   const stops = normalizeStyleStops(s.gradientStops ?? DEFAULT_STYLE_GRADIENT);
   const ordered = s.gradientReverse ? [...stops].reverse() : stops;
   let box = { x: 0, y: 0, w, h };
@@ -263,7 +317,51 @@ export function gradientOverlaySpec(
       at: ordered.length === 1 ? 0 : i / (ordered.length - 1),
       css: styleStopCss(st),
     })),
+    box,
+    shape: s.gradientShape ?? "linear",
+    angle: Number.isFinite(s.angle) ? s.angle : 0,
+    scale: Number.isFinite(s.gradientScale) ? s.gradientScale ?? 100 : 100,
   };
+}
+
+/**
+ * 按渐变样式把多色标画进画布（逐像素采样）。
+ * 线性仍走 CanvasGradient 更快，这里处理径向 / 角度 / 对称 / 菱形四种解析形状。
+ */
+function fillGradientShape(
+  dst: HTMLCanvasElement,
+  s: LayerStyle,
+  eff: HTMLCanvasElement,
+  w: number,
+  h: number,
+): void {
+  const c = mustCtx(dst);
+  const spec = gradientOverlaySpec(s, eff, w, h);
+  const stops = normalizeStyleStops(s.gradientStops ?? DEFAULT_STYLE_GRADIENT);
+  const ordered = s.gradientReverse ? [...stops].reverse() : stops;
+  const img = c.createImageData(w, h);
+  const data = img.data;
+  const { x, y, w: bw, h: bh } = spec.box;
+  const noisy = (s.gradientType ?? 0) === 1;
+  const smooth = s.gradientSmooth ?? 100;
+  for (let py = 0; py < h; py += 1) {
+    for (let px = 0; px < w; px += 1) {
+      const u = bw > 0 ? (px - x) / bw : 0;
+      const v = bh > 0 ? (py - y) / bh : 0;
+      let t = gradientShapeT(spec.shape, spec.angle, u, v, spec.scale);
+      if (noisy) t = gradientNoiseAt(px, py, t, smooth);
+      const [r, g, b, a] = sampleStyleGradient(ordered, t);
+      const o = (py * w + px) * 4;
+      data[o] = r;
+      data[o + 1] = g;
+      data[o + 2] = b;
+      data[o + 3] = a;
+    }
+  }
+  c.putImageData(img, 0, 0);
+  c.globalCompositeOperation = "destination-in";
+  c.drawImage(eff, 0, 0);
+  c.globalCompositeOperation = "source-over";
 }
 
 /** 把多色标渐变填进画布并按轮廓裁切；radial 用于「发光源：边缘/中心」。 */
@@ -287,6 +385,107 @@ function fillGradientClipped(
   c.globalCompositeOperation = "source-over";
 }
 
+/** 斜面浮雕的完整规格（样式 / 方法 / 深度 / 模糊），渲染与测试共用。 */
+export function bevelSpec(s: LayerStyle): {
+  style: number;
+  method: number;
+  depth: number;
+  blur: number;
+  strength: number;
+  /** 光源高度角 0–90（PS「高度」，缺省 30） */
+  altitude: number;
+  /** 水平偏移系数：cos(高度)，高度越低（光越贴地）偏移越大；带 0.15 下限 */
+  offsetScale: number;
+} {
+  const style = Math.max(0, Math.min(4, Math.round(s.bevelStyle ?? 0)));
+  const method = Math.max(0, Math.min(2, Math.round(s.bevelMethod ?? 0)));
+  const depth = Math.max(0.5, Math.min(10, (s.bevelDepth ?? 100) / 100));
+  const size = Math.max(0, s.size);
+  const blur = size * (method === 1 ? 0.35 : method === 2 ? 1.8 : 1) + Math.max(0, s.softness ?? 0);
+  const altitude = Math.max(0, Math.min(90, Number.isFinite(s.altitude) ? s.altitude ?? 30 : 30));
+  const offsetScale = 0.15 + 0.85 * Math.cos((altitude * Math.PI) / 180);
+  return { style, method, depth, blur, strength: Math.min(1, 0.8 * depth), altitude, offsetScale };
+}
+
+/**
+ * 斜面浮雕的高光 / 阴影独立规格（颜色 + 混合模式 + 不透明度）。
+ * 对齐 PS 截图里的两组控件；缺省高光白色 / screen / 100，阴影跟随样式色 / multiply / 100。
+ * 渲染与测试共用同一口径。
+ */
+export function bevelHiShSpec(s: LayerStyle): {
+  hiColor: string;
+  hiBlend: ReturnType<typeof blendOp>;
+  hiAlpha: number;
+  shColor: string;
+  shBlend: ReturnType<typeof blendOp>;
+  shAlpha: number;
+} {
+  const clamp = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v / 100 : 1));
+  return {
+    hiColor: s.hiColor || "#ffffff",
+    hiBlend: blendOp(s.hiBlend ?? "screen"),
+    hiAlpha: clamp(s.hiOpacity ?? 100),
+    shColor: s.shColor || s.color,
+    shBlend: blendOp(s.shBlend ?? "multiply"),
+    shAlpha: clamp(s.shOpacity ?? 100),
+  };
+}
+
+/** 按浮雕样式决定明暗剖面裁在轮廓内 / 外 / 不裁。ringMask 仅「描边浮雕」(style=4) 传入。 */
+function bevelSurface(
+  dst: HTMLCanvasElement,
+  eff: HTMLCanvasElement,
+  color: string,
+  style: number,
+  w: number,
+  h: number,
+  ringMask?: HTMLCanvasElement,
+): void {
+  const c = mustCtx(dst);
+  c.fillStyle = color;
+  c.fillRect(0, 0, w, h);
+  if (style === 0 || style === 3) {
+    c.save();
+    c.globalCompositeOperation = "destination-in";
+    c.drawImage(eff, 0, 0);
+    c.restore();
+  } else if (style === 1) {
+    c.save();
+    c.globalCompositeOperation = "destination-out";
+    c.drawImage(eff, 0, 0);
+    c.restore();
+  } else if (style === 4 && ringMask) {
+    // 描边浮雕：明暗剖面只沿描边宽度那圈环带出现
+    c.save();
+    c.globalCompositeOperation = "destination-in";
+    c.drawImage(ringMask, 0, 0);
+    c.restore();
+  }
+  // style === 2 浮雕效果：明暗剖面横跨整幅画布，不裁切
+}
+
+/** 描边浮雕的环带蒙版：轮廓膨胀 minus 轮廓腐蚀 = 宽度 s 的一圈环。 */
+function bevelRingMask(
+  eff: HTMLCanvasElement,
+  layerId: string,
+  size: number,
+  w: number,
+  h: number,
+): HTMLCanvasElement {
+  const mask = slot(6, w, h);
+  const mc = mustCtx(mask);
+  const radius = Math.max(1, Math.round(size / 2));
+  const sig = `bevel-ring|${radius}`;
+  // 膨胀环 - 腐蚀环：借 strokeMarkup 的离散阈值，颜色用白
+  const markup = strokeMarkup(radius, "#ffffff", 2);
+  const url = svgFilter(`bevel-ring-${layerId}`, sig, markup, 0.5);
+  mc.clearRect(0, 0, w, h);
+  mc.filter = url;
+  mc.drawImage(eff, 0, 0);
+  mc.filter = "none";
+  return mask;
+}
+
 function drawStyle(
   ctx: CanvasRenderingContext2D,
   layer: StrataLayer,
@@ -297,7 +496,7 @@ function drawStyle(
 ): void {
   const alpha = Math.max(0, Math.min(1, s.opacity / 100));
   if (alpha <= 0) return;
-  const blend = blendOp(s.blend);
+  const blend = blendOp(styleBlendOf(layer, s));
 
   const commit = (src: CanvasRenderingContext2D | HTMLCanvasElement) => {
     ctx.save();
@@ -322,12 +521,24 @@ function drawStyle(
         bc.drawImage(eff, 0, 0);
         bc.restore();
       }
+      // 扩展（spread）：模糊前先把彩色阴影蒙版向外膨胀
+      let drawn: CanvasImageSource = buf;
+      const spr = shadowSpreadSpec(s);
+      if (spr.dilate) {
+        const wide = slot(3, w, h);
+        const wc = mustCtx(wide);
+        const url = svgFilter(`spr-${layer.id}`, `spread|${spr.radius}`, shadowSpreadMarkup(spr.radius), 0.5);
+        wc.filter = url;
+        wc.drawImage(buf, 0, 0);
+        wc.filter = "none";
+        drawn = wide;
+      }
       const [dx, dy] = offsetOf(s.angle, s.distance);
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.globalCompositeOperation = blend;
       ctx.filter = s.size > 0 ? `blur(${s.size}px)` : "none";
-      ctx.drawImage(buf, dx, dy);
+      ctx.drawImage(drawn, dx, dy);
       ctx.restore();
       break;
     }
@@ -378,9 +589,23 @@ function drawStyle(
       const out = slot(2, w, h);
       const ouc = mustCtx(out);
       const [dx, dy] = s.id === "innershadow" ? offsetOf(s.angle, s.distance) : [0, 0];
+      // 内阴影的「扩展 / 阻塞」：模糊前把轮廓外填色区向外膨胀，裁回轮廓内后阴影更宽
+      let source: CanvasImageSource = outside;
+      if (s.id === "innershadow") {
+        const spr = shadowSpreadSpec(s);
+        if (spr.dilate) {
+          const wide = slot(3, w, h);
+          const wc = mustCtx(wide);
+          const url = svgFilter(`spr-${layer.id}`, `spread|${spr.radius}`, shadowSpreadMarkup(spr.radius), 0.5);
+          wc.filter = url;
+          wc.drawImage(outside, 0, 0);
+          wc.filter = "none";
+          source = wide;
+        }
+      }
       const blur = s.size * (s.glowMethod === 1 ? 0.6 : 1);
       ouc.filter = blur > 0 ? `blur(${blur}px)` : "none";
-      ouc.drawImage(outside, dx, dy);
+      ouc.drawImage(source, dx, dy);
       ouc.filter = "none";
       applyContour(out, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
       applyNoise(out, s.contourJitter ?? s.noise);
@@ -394,31 +619,61 @@ function drawStyle(
       if (s.size <= 0) break;
       const pos = Math.max(0, Math.min(2, s.position));
       const radius = pos === 2 ? s.size / 2 : s.size;
+      const fillType = Math.max(0, Math.min(2, Math.round(s.strokeFill ?? 0)));
       const id = `sfx-${layer.id}`;
-      const markup = strokeMarkup(radius, s.color, pos);
+      // 渐变 / 图案描边：SVG 滤镜先做白色描边蒙版，再用真实渐变 / 图案填进去
+      const markup = strokeMarkup(radius, fillType === 0 ? s.color : "#ffffff", pos);
       const margin = Math.max(0.1, Math.min(0.5, 0.06 + radius / Math.min(w, h)));
-      const url = svgFilter(id, `stroke|${radius}|${s.color}|${pos}`, markup, margin);
+      const url = svgFilter(id, `stroke|${radius}|${fillType}|${s.color}|${pos}`, markup, margin);
       const buf = slot(2, w, h);
       const bc = mustCtx(buf);
-      bc.filter = url;
-      bc.drawImage(eff, 0, 0);
-      bc.filter = "none";
+      if (fillType === 0) {
+        bc.filter = url;
+        bc.drawImage(eff, 0, 0);
+        bc.filter = "none";
+      } else {
+        const mask = slot(3, w, h);
+        const mc = mustCtx(mask);
+        mc.filter = url;
+        mc.drawImage(eff, 0, 0);
+        mc.filter = "none";
+        if (fillType === 1) {
+          const spec = gradientOverlaySpec(s, eff, w, h);
+          const grad = bc.createLinearGradient(spec.ends.x0, spec.ends.y0, spec.ends.x1, spec.ends.y1);
+          for (const st of spec.stops) grad.addColorStop(st.at, st.css);
+          bc.fillStyle = grad;
+        } else {
+          bc.fillStyle = bc.createPattern(patternTileFor(s.patternId ?? "builtin:checker", 48), "repeat") ?? s.color;
+        }
+        bc.fillRect(0, 0, w, h);
+        bc.save();
+        bc.globalCompositeOperation = "destination-in";
+        bc.drawImage(mask, 0, 0);
+        bc.restore();
+      }
       commit(buf);
       break;
     }
     case "gradientoverlay": {
-      // 真·多色标渐变：角度 / 反向 / 缩放 / 与图层对齐都要生效，
+      // 真·多色标渐变：角度 / 反向 / 缩放 / 与图层对齐 / 样式都要生效，
       // 色标同时带不透明度（PS 渐变编辑器上下两条标尺的等价表达）。
       const buf = slot(1, w, h);
-      const bc = mustCtx(buf);
-      const spec = gradientOverlaySpec(s, eff, w, h);
-      const g = bc.createLinearGradient(spec.ends.x0, spec.ends.y0, spec.ends.x1, spec.ends.y1);
-      for (const stop of spec.stops) g.addColorStop(stop.at, stop.css);
-      bc.fillStyle = g;
-      bc.fillRect(0, 0, w, h);
-      bc.globalCompositeOperation = "destination-in";
-      bc.drawImage(eff, 0, 0);
-      bc.globalCompositeOperation = "source-over";
+      const shape = s.gradientShape ?? "linear";
+      const noisy = (s.gradientType ?? 0) === 1;
+      if (shape !== "linear" || noisy) {
+        // 径向 / 角度 / 对称 / 菱形，或杂色渐变：按解析式逐像素取色
+        fillGradientShape(buf, s, eff, w, h);
+      } else {
+        const bc = mustCtx(buf);
+        const spec = gradientOverlaySpec(s, eff, w, h);
+        const g = bc.createLinearGradient(spec.ends.x0, spec.ends.y0, spec.ends.x1, spec.ends.y1);
+        for (const stop of spec.stops) g.addColorStop(stop.at, stop.css);
+        bc.fillStyle = g;
+        bc.fillRect(0, 0, w, h);
+        bc.globalCompositeOperation = "destination-in";
+        bc.drawImage(eff, 0, 0);
+        bc.globalCompositeOperation = "source-over";
+      }
       commit(buf);
       break;
     }
@@ -453,20 +708,27 @@ function drawStyle(
     }
     case "bevelemboss": {
       // 高光朝光源、暗部背光，两侧都裁在轮廓内 → 浮雕感
-      const [dx, dy] = offsetOf(s.angle, Math.max(1, s.distance));
-      // 方向子项：下（凹）时高光/阴影对调偏移方向
-      const dir = s.bevelDir === 1 ? -1 : 1;
+      // 方向子项：下（凹）时高光/阴影对调偏移方向；枕状浮雕再翻一次
+      const spec = bevelSpec(s);
+      // 高度角控制水平投影长度：光越贴地偏移越大（cos），垂直照射偏移最小
+      const [dx, dy] = offsetOf(s.angle, Math.max(1, s.distance) * spec.offsetScale);
+      const dir = (s.bevelDir === 1 ? -1 : 1) * (spec.style === 3 ? -1 : 1);
+      const hs = bevelHiShSpec(s);
+      // 描边浮雕：先算一圈环带蒙版，明暗剖面只落在这圈上
+      const ring = spec.style === 4 ? bevelRingMask(eff, layer.id, Math.max(1, s.size), w, h) : undefined;
       const hi = slot(1, w, h);
-      tint(hi, eff, "#ffffff");
+      bevelSurface(hi, eff, hs.hiColor, spec.style, w, h, ring);
       const sh = slot(2, w, h);
-      tint(sh, eff, s.color);
+      bevelSurface(sh, eff, hs.shColor, spec.style, w, h, ring);
       // 等高线子项：重映射浮雕明暗剖面（与投影等高线同一套曲线）
-      applyContour(hi, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
+      // 光泽等高线单独重映射高光剖面（PS 斜面子项），缺省跟随普通等高线
+      const gloss = s.glossContour ?? s.contour;
+      applyContour(hi, gloss, s.contourRange ?? 100, s.contourInvert ?? false, gloss === "user" ? s.contourPts : undefined);
       applyContour(sh, s.contour, s.contourRange ?? 100, s.contourInvert ?? false, s.contour === "user" ? s.contourPts : undefined);
       // 纹理子项：用图案亮度调制浮雕剖面 —— 亮处浮雕强、暗处浮雕弱
       if (s.textureId) {
         const tile = patternTileFor(s.textureId, 48);
-        const mask = textureLumaMask(tile, w, h);
+        const mask = textureLumaMask(tile, w, h, s.textureScale ?? 100, s.textureInvert ?? false, s.textureDepth ?? 100);
         for (const buf of [hi, sh]) {
           const bc = mustCtx(buf);
           bc.save();
@@ -475,20 +737,17 @@ function drawStyle(
           bc.restore();
         }
       }
-      // 软化子项：在大小模糊之上再叠一次高斯
-      const blurParts: string[] = [];
-      if (s.size > 0) blurParts.push(`blur(${s.size}px)`);
-      if ((s.softness ?? 0) > 0) blurParts.push(`blur(${s.softness}px)`);
-      const blur = blurParts.length > 0 ? blurParts.join(" ") : "none";
+      // 方法 / 大小 / 软化统一在 bevelSpec 里换算成一次高斯模糊
+      const blur = spec.blur > 0 ? `blur(${spec.blur}px)` : "none";
       ctx.save();
-      ctx.globalAlpha = alpha * 0.8;
-      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = alpha * spec.strength * hs.hiAlpha;
+      ctx.globalCompositeOperation = hs.hiBlend;
       ctx.filter = blur;
       ctx.drawImage(hi, dx * dir, dy * dir);
       ctx.restore();
       ctx.save();
-      ctx.globalAlpha = alpha * 0.8;
-      ctx.globalCompositeOperation = "multiply";
+      ctx.globalAlpha = alpha * spec.strength * hs.shAlpha;
+      ctx.globalCompositeOperation = hs.shBlend;
       ctx.filter = blur;
       ctx.drawImage(sh, -dx * dir, -dy * dir);
       ctx.restore();
@@ -522,6 +781,39 @@ function drawStyle(
 }
 
 /* ---------------------------------------------------------------- 整层 */
+
+/**
+ * 高级混合中「样式用轮廓」的规格（渲染与测试共用）。
+ *
+ * 对齐 PS 混合选项：
+ *  - 透明形状图层开（缺省）：样式只作用在图层不透明区域；
+ *    关掉后样式铺满整个图层（含透明区）。
+ *  - 图层蒙版隐藏效果开（缺省）：蒙版同时遮像素与样式；
+ *    关掉后蒙版只遮像素，样式仍按未遮蒙版的轮廓绘制。
+ */
+export function effectShapeSpec(layer: Pick<StrataLayer, "transparencyShape" | "layerMaskHidesEffects">): {
+  transparentShape: boolean;
+  maskHidesEffects: boolean;
+} {
+  return {
+    transparentShape: layer.transparencyShape !== false,
+    maskHidesEffects: layer.layerMaskHidesEffects !== false,
+  };
+}
+
+/** PS「修改不透明像素」的内部效果：勾选「将内部效果混合成组」后跟随图层混合模式。 */
+export const INTERIOR_STYLE_IDS: readonly string[] = [
+  "innershadow", "innerglow", "satin", "coloroverlay", "gradientoverlay", "patternoverlay", "stroke",
+];
+
+/** 某条样式实际使用的混合模式 id（渲染与测试共用）。 */
+export function styleBlendOf(
+  layer: Pick<StrataLayer, "blend" | "blendInterior">,
+  s: Pick<LayerStyle, "id" | "blend">,
+): BlendId {
+  if (layer.blendInterior && INTERIOR_STYLE_IDS.includes(s.id)) return layer.blend;
+  return s.blend;
+}
 
 /**
  * 把一个像素图层（含样式与剪贴）画到目标画布上。
@@ -611,9 +903,47 @@ export function paintStyledLayer(
     src = out;
   }
 
+  /**
+   * 样式轮廓：缺省等于像素轮廓 src（零行为变化）。
+   * 关闭「透明形状图层」或「图层蒙版隐藏效果」时另造 5 号槽轮廓：
+   *  - 关闭透明形状：从整幅不透明矩形起步，样式铺到透明区；
+   *  - 关闭蒙版隐藏：起步时不吃蒙版；
+   *  剪贴基底始终生效；Blend If 的 alpha 权重通过 src 再裁一次。
+   */
+  const shapeSpec = effectShapeSpec(layer);
+  let styleShape = src;
+  if (!shapeSpec.transparentShape || !shapeSpec.maskHidesEffects) {
+    const ss = slot(5, w, h);
+    const sc = mustCtx(ss);
+    sc.clearRect(0, 0, w, h);
+    if (shapeSpec.transparentShape) {
+      sc.drawImage(channelSurface(layer), 0, 0);
+    } else {
+      sc.fillStyle = "#ffffff";
+      sc.fillRect(0, 0, w, h);
+    }
+    if (shapeSpec.maskHidesEffects && layer.maskActive && layer.mask) {
+      sc.globalCompositeOperation = "destination-in";
+      sc.drawImage(layer.mask, 0, 0);
+      sc.globalCompositeOperation = "source-over";
+    }
+    if (clipShape) {
+      sc.globalCompositeOperation = "destination-in";
+      sc.drawImage(clipShape, 0, 0);
+      sc.globalCompositeOperation = "source-over";
+    }
+    if (src !== eff) {
+      // 叠回 Blend If 的逐像素 alpha 权重
+      sc.globalCompositeOperation = "destination-in";
+      sc.drawImage(src, 0, 0);
+      sc.globalCompositeOperation = "source-over";
+    }
+    styleShape = ss;
+  }
+
   const below = ["dropshadow", "outerglow"];
   for (const s of styles) {
-    if (below.includes(s.id)) drawStyle(ctx, layer, src, s, w, h);
+    if (below.includes(s.id)) drawStyle(ctx, layer, styleShape, s, w, h);
   }
 
   ctx.save();
@@ -630,7 +960,7 @@ export function paintStyledLayer(
   }
 
   for (const s of styles) {
-    if (!below.includes(s.id)) drawStyle(ctx, layer, src, s, w, h);
+    if (!below.includes(s.id)) drawStyle(ctx, layer, styleShape, s, w, h);
   }
 }
 

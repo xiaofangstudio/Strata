@@ -552,6 +552,37 @@ body.is-tuning .menu-pop {
   color: var(--text-dim, #8a8f98);
   font-size: 11px;
 }
+/* 斜面浮雕：高光 / 阴影两组独立模式·颜色·不透明度 */
+.ly-style-params .lsw-hs-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-weak, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+  margin-top: 4px;
+}
+.ly-style-params .lsw-hs-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #d7d9de);
+}
+/* 混合选项：高级混合（透明形状 / 蒙版隐藏效果） */
+.lsw-advanced {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--line-weak, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+}
+.lsw-adv-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #d7d9de);
+}
 
 /* ---- 图层样式浮窗（PS 双栏：左样式列表 / 右参数区） ---- */
 .lsw-wrap {

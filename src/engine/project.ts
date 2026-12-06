@@ -54,6 +54,16 @@ interface FileLayer {
   styles?: LayerStyle[];
   /** Blend If 双半三角；没开时省略 */
   blendIf?: BlendIfState;
+  /** 透明形状图层关闭时落 false；缺省（开）省略 */
+  transparencyShape?: boolean;
+  /** 图层蒙版隐藏效果关闭时落 false；缺省（开）省略 */
+  layerMaskHidesEffects?: boolean;
+  /** 将内部效果混合成组，开启时落 true */
+  blendInterior?: boolean;
+  /** 将剪切图层混合成组，关闭时落 false；缺省（开）省略 */
+  blendClipped?: boolean;
+  /** 挖空 none/shallow/deep，非 none 时落盘 */
+  knockoutMode?: "none" | "shallow" | "deep";
   /** 混合选项里勾选的 RGB 通道；三通道全开时省略 */
   channelMask?: string;
   /**
@@ -239,6 +249,11 @@ export async function encodeProject(doc: StrataDoc): Promise<Uint8Array> {
     if (l.clip) fl.clip = true;
     if (l.styles && l.styles.length) fl.styles = l.styles;
     if (l.blendIf?.enabled) fl.blendIf = { ...l.blendIf };
+    if (l.transparencyShape === false) fl.transparencyShape = false;
+    if (l.layerMaskHidesEffects === false) fl.layerMaskHidesEffects = false;
+    if (l.blendInterior) fl.blendInterior = true;
+    if (l.blendClipped === false) fl.blendClipped = false;
+    if (l.knockoutMode && l.knockoutMode !== "none") fl.knockoutMode = l.knockoutMode;
     const cm = normalizeChannelMask(l.channelMask);
     if (cm) fl.channelMask = cm;
     // 组也想记下自己属于哪个上层组：存下标，读回时再换成新 id
@@ -320,6 +335,11 @@ export async function decodeProject(bytes: Uint8Array): Promise<StrataDoc> {
       clip: !!fl.clip,
       styles: fl.styles ? fl.styles.map(cloneStyle) : [],
       blendIf: sanitizeBlendIf(fl.blendIf),
+      transparencyShape: fl.transparencyShape === false ? false : true,
+      layerMaskHidesEffects: fl.layerMaskHidesEffects === false ? false : true,
+      blendInterior: fl.blendInterior === true,
+      blendClipped: fl.blendClipped === false ? false : true,
+      knockoutMode: fl.knockoutMode ?? "none",
       channelMask: normalizeChannelMask(fl.channelMask),
       smart: fl.smart,
       smartRaw: fl.smartRaw,

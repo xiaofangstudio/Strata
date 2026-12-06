@@ -6,6 +6,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   DEFAULT_STYLE_GRADIENT,
+  STYLE_GRADIENT_SHAPES,
+  gradientNoiseAt,
+  gradientShapeT,
   normalizeStyleStops,
   sampleStyleGradient,
   styleGradientCss,
@@ -188,5 +191,92 @@ describe("使用全局光", () => {
     expect(out[0].angle).toBe(90);
     expect(out[1].angle).toBe(200);
     expect(a.angle).toBe(30); // 不原地改旧对象
+  });
+});
+
+describe("渐变叠加样式（线性/径向/角度/对称/菱形）", () => {
+  it("五种样式都映射到 [0,1] 的取样位置，且与中心对称关系正确", () => {
+    expect(STYLE_GRADIENT_SHAPES).toEqual(["linear", "radial", "angle", "reflected", "diamond"]);
+    for (const sh of STYLE_GRADIENT_SHAPES) {
+      for (const [u, v] of [[0, 0], [0.5, 0.5], [1, 1], [0.25, 0.75]] as [number, number][]) {
+        const t = gradientShapeT(sh, 0, u, v, 100);
+        expect(t).toBeGreaterThanOrEqual(0);
+        expect(t).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("径向：中心取样 0，越靠边缘越大", () => {
+    expect(gradientShapeT("radial", 0, 0.5, 0.5, 100)).toBeCloseTo(0, 6);
+    expect(gradientShapeT("radial", 0, 1, 0.5, 100)).toBeGreaterThan(
+      gradientShapeT("radial", 0, 0.75, 0.5, 100),
+    );
+  });
+
+  it("线性：沿角度方向从暗到亮，反向坐标对称", () => {
+    const a = gradientShapeT("linear", 0, 0, 0.5, 100);
+    const b = gradientShapeT("linear", 0, 1, 0.5, 100);
+    expect(a).toBeLessThan(0.5);
+    expect(b).toBeGreaterThan(0.5);
+    expect(gradientShapeT("linear", 0, 0.5, 0.5, 100)).toBeCloseTo(0.5, 6);
+  });
+
+  it("菱形：曼哈顿距离，轴向与对角不同；角度旋转生效", () => {
+    const axis = gradientShapeT("diamond", 0, 0.75, 0.5, 100);
+    const diag = gradientShapeT("diamond", 0, 0.75, 0.75, 100);
+    expect(diag).toBeGreaterThan(axis);
+    expect(gradientShapeT("diamond", 45, 0.75, 0.5, 100)).not.toBeCloseTo(axis, 4);
+  });
+
+  it("对称：三角波在 0..1 之间折返，非恒定值", () => {
+    const vals = [0, 0.25, 0.5, 0.75, 1].map((u) => gradientShapeT("reflected", 0, u, 0.5, 100));
+    expect(new Set(vals).size).toBeGreaterThan(2);
+    vals.forEach((t) => {
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThanOrEqual(1);
+    });
+  });
+
+  it("角度：不同方位取到不同扇区值", () => {
+    const east = gradientShapeT("angle", 0, 1, 0.5, 100);
+    const west = gradientShapeT("angle", 0, 0, 0.5, 100);
+    expect(east).not.toBeCloseTo(west, 3);
+  });
+
+  it("未知样式回退线性；数字下标也能选形状", () => {
+    expect(gradientShapeT("bogus", 0, 0, 0.5, 100)).toBeCloseTo(
+      gradientShapeT("linear", 0, 0, 0.5, 100),
+      6,
+    );
+    expect(gradientShapeT(1, 0, 0.2, 0.5, 100)).toBeCloseTo(
+      gradientShapeT("radial", 0, 0.2, 0.5, 100),
+      6,
+    );
+  });
+});
+
+describe("渐变叠加杂色 / 平滑度（真参数，非假控件）", () => {
+  it("杂色扰动是确定性的：同输入同输出", () => {
+    for (const [px, py, at, sm] of [[10, 20, 0.5, 100], [33, 7, 0.3, 0], [100, 200, 0.8, 50]] as [number, number, number, number][]) {
+      expect(gradientNoiseAt(px, py, at, sm)).toBe(gradientNoiseAt(px, py, at, sm));
+    }
+  });
+
+  it("扰动被夹在 [0,1]，且 at 在端点附近也不越界", () => {
+    for (const at of [0, 0.01, 0.5, 0.99, 1]) {
+      for (const sm of [0, 25, 50, 100]) {
+        const t = gradientNoiseAt(7, 9, at, sm);
+        expect(t).toBeGreaterThanOrEqual(0);
+        expect(t).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("不同像素位置扰动不同（真出颗粒），高平滑度幅度更小", () => {
+    const smooth0 = Math.abs(gradientNoiseAt(3, 3, 0.5, 0) - 0.5);
+    const smooth100 = Math.abs(gradientNoiseAt(3, 3, 0.5, 100) - 0.5);
+    expect(gradientNoiseAt(3, 3, 0.5, 50)).not.toBeCloseTo(gradientNoiseAt(40, 40, 0.5, 50), 4);
+    // 平滑度高时扰动幅度上限更小
+    expect(smooth100).toBeLessThanOrEqual(smooth0 + 1e-9);
   });
 });

@@ -13230,7 +13230,52 @@ export default function EditorShell({
                   const contourInst = def.contour ? insts.find((x) => isContourActive(x.s.contour)) : undefined;
                   const textureInst = def.texture ? insts.find((x) => Boolean(x.s.textureId)) : undefined;
                   return (
-                    <div key={def.id} className="lsw-group">
+                    <div
+                      key={def.id}
+                      className="lsw-group"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setCtxMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          entries: [
+                            {
+                              kind: "item",
+                              label: zh.dialog.styleCtxParams,
+                              onSelect: () => setStyleSel({ kind: "style", id: def.id }),
+                            },
+                            {
+                              kind: "item",
+                              label: zh.dialog.styleCtxAdd,
+                              onSelect: () => {
+                                onCommit(addLayerStyle(doc, def.id), `添加样式：${def.label}`);
+                                setStyleSel({ kind: "style", id: def.id });
+                              },
+                            },
+                            {
+                              kind: "item",
+                              label: zh.dialog.styleCtxToggle,
+                              onSelect: () => {
+                                let next = doc;
+                                for (const { i } of insts) next = toggleLayerStyleAt(next, i);
+                                onCommit(next, `${def.label}${zh.dialog.styleCtxToggle}`);
+                              },
+                            },
+                            { kind: "sep" },
+                            {
+                              kind: "item",
+                              label: zh.dialog.styleCtxRemove,
+                              onSelect: () => {
+                                let next = doc;
+                                for (const { i } of [...insts].reverse()) next = removeLayerStyleAt(next, i);
+                                onCommit(next, `${def.label}${zh.dialog.styleCtxRemove}`);
+                              },
+                            },
+                          ],
+                        });
+                      }}
+                    >
                       <div
                         className={
                           styleSel.kind === "style" && styleSel.id === def.id ? "lsw-item is-sel" : "lsw-item"
@@ -13371,6 +13416,79 @@ export default function EditorShell({
                       step={1}
                       onChange={(v) => onCommit(setFillOpacity(doc, cur.id, v), "填充")}
                     />
+                    <div className="lsw-advanced">
+                      <span className="lsw-adv-title">{zh.dialog.blendAdvanced}</span>
+                      <label className="isz-check">
+                        <input
+                          type="checkbox"
+                          checked={cur.transparencyShape !== false}
+                          onChange={(e) =>
+                            onCommit(
+                              updateLayer(doc, cur.id, { transparencyShape: e.target.checked }),
+                              zh.dialog.blendTransparencyShape,
+                            )
+                          }
+                        />
+                        {zh.dialog.blendTransparencyShape}
+                      </label>
+                      <label className="isz-check">
+                        <input
+                          type="checkbox"
+                          checked={cur.layerMaskHidesEffects !== false}
+                          onChange={(e) =>
+                            onCommit(
+                              updateLayer(doc, cur.id, { layerMaskHidesEffects: e.target.checked }),
+                              zh.dialog.blendMaskHidesEffects,
+                            )
+                          }
+                        />
+                        {zh.dialog.blendMaskHidesEffects}
+                      </label>
+                      <label className="isz-check">
+                        <input
+                          type="checkbox"
+                          checked={cur.blendInterior ?? false}
+                          onChange={(e) =>
+                            onCommit(
+                              updateLayer(doc, cur.id, { blendInterior: e.target.checked }),
+                              zh.dialog.blendInterior,
+                            )
+                          }
+                        />
+                        {zh.dialog.blendInterior}
+                      </label>
+                      <label className="isz-check">
+                        <input
+                          type="checkbox"
+                          checked={cur.blendClipped !== false}
+                          onChange={(e) =>
+                            onCommit(
+                              updateLayer(doc, cur.id, { blendClipped: e.target.checked }),
+                              zh.dialog.blendClipped,
+                            )
+                          }
+                        />
+                        {zh.dialog.blendClipped}
+                      </label>
+                      <label className="field">
+                        <span className="field-label">{zh.dialog.knockout}</span>
+                        <span className="field-input">
+                          <select
+                            value={cur.knockoutMode ?? "none"}
+                            onChange={(e) =>
+                              onCommit(
+                                updateLayer(doc, cur.id, { knockoutMode: e.target.value as never }),
+                                zh.dialog.knockout,
+                              )
+                            }
+                          >
+                            <option value="none">{zh.dialog.knockoutNone}</option>
+                            <option value="shallow">{zh.dialog.knockoutShallow}</option>
+                            <option value="deep">{zh.dialog.knockoutDeep}</option>
+                          </select>
+                        </span>
+                      </label>
+                    </div>
                     <p className="isz-hint">左侧点样式名进入参数；+ 再加一个同类效果（PS 支持两个投影）。</p>
                   </>
                 )}
@@ -13492,6 +13610,246 @@ export default function EditorShell({
                               />
                             </label>
                           )}
+                          {s.id === "stroke" && (
+                            <>
+                              <label className="ly-style-field">
+                                <span>{zh.dialog.strokeFillType}</span>
+                                <select
+                                  value={s.strokeFill ?? 0}
+                                  onChange={(e) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { strokeFill: Number(e.target.value) }),
+                                      `${selDef.label}${zh.dialog.strokeFillType}`,
+                                    )
+                                  }
+                                >
+                                  <option value={0}>{zh.dialog.strokeFillColor}</option>
+                                  <option value={1}>{zh.dialog.strokeFillGradient}</option>
+                                  <option value={2}>{zh.dialog.strokeFillPattern}</option>
+                                </select>
+                              </label>
+                              {s.strokeFill === 1 && (
+                                <StyleGradientEditor
+                                  stops={s.gradientStops ?? []}
+                                  type={s.gradientType ?? 0}
+                                  shape={s.gradientShape ?? "linear"}
+                                  smooth={s.gradientSmooth ?? 100}
+                                  reverse={s.gradientReverse ?? false}
+                                  align={s.gradientAlign ?? true}
+                                  angle={s.angle}
+                                  scale={s.gradientScale ?? 100}
+                                  onChange={(patch) => {
+                                    const mapped: Partial<typeof s> = {};
+                                    if (patch.gradientStops !== undefined) mapped.gradientStops = patch.gradientStops;
+                                    if (patch.gradientType !== undefined) mapped.gradientType = patch.gradientType;
+                                    if (patch.gradientShape !== undefined) mapped.gradientShape = patch.gradientShape;
+                                    if (patch.gradientSmooth !== undefined) mapped.gradientSmooth = patch.gradientSmooth;
+                                    if (patch.gradientReverse !== undefined) mapped.gradientReverse = patch.gradientReverse;
+                                    if (patch.gradientAlign !== undefined) mapped.gradientAlign = patch.gradientAlign;
+                                    if (patch.gradientScale !== undefined) mapped.gradientScale = patch.gradientScale;
+                                    if (patch.gradientAngle !== undefined) mapped.angle = patch.gradientAngle;
+                                    onCommit(updateLayerStyleAt(doc, i, mapped), `${selDef.label}${zh.dialog.strokeFillGradient}`);
+                                  }}
+                                />
+                              )}
+                              {s.strokeFill === 2 && (
+                                <label className="ly-style-field">
+                                  <span>{zh.dialog.strokeFillPattern}</span>
+                                  <select
+                                    value={s.patternId ?? "builtin:checker"}
+                                    onChange={(e) =>
+                                      onCommit(
+                                        updateLayerStyleAt(doc, i, { patternId: e.target.value }),
+                                        `${selDef.label}${zh.dialog.strokeFillPattern}`,
+                                      )
+                                    }
+                                  >
+                                    {PATTERN_PRESETS.map((p) => (
+                                      <option key={p.id} value={`builtin:${p.id}`}>
+                                        {p.id}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+                            </>
+                          )}
+                          {s.id === "bevelemboss" && (
+                            <>
+                              <label className="ly-style-field">
+                                <span>{zh.dialog.bevelStyle}</span>
+                                <select
+                                  value={s.bevelStyle ?? 0}
+                                  onChange={(e) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { bevelStyle: Number(e.target.value) }),
+                                      `${selDef.label}${zh.dialog.bevelStyle}`,
+                                    )
+                                  }
+                                >
+                                  <option value={0}>{zh.dialog.bevelInner}</option>
+                                  <option value={1}>{zh.dialog.bevelOuter}</option>
+                                  <option value={2}>{zh.dialog.bevelEmboss}</option>
+                                  <option value={3}>{zh.dialog.bevelPillow}</option>
+                                  <option value={4}>{zh.dialog.bevelStroke}</option>
+                                </select>
+                              </label>
+                              <label className="ly-style-field">
+                                <span>{zh.dialog.bevelMethod}</span>
+                                <select
+                                  value={s.bevelMethod ?? 0}
+                                  onChange={(e) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { bevelMethod: Number(e.target.value) }),
+                                      `${selDef.label}${zh.dialog.bevelMethod}`,
+                                    )
+                                  }
+                                >
+                                  <option value={0}>{zh.dialog.bevelSmooth}</option>
+                                  <option value={1}>{zh.dialog.bevelChiselHard}</option>
+                                  <option value={2}>{zh.dialog.bevelChiselSoft}</option>
+                                </select>
+                              </label>
+                              <NumericField
+                                label={zh.dialog.bevelDepth}
+                                value={s.bevelDepth ?? 100}
+                                min={50}
+                                max={1000}
+                                step={1}
+                                onChange={(v) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { bevelDepth: v }),
+                                    `${selDef.label}${zh.dialog.bevelDepth}`,
+                                  )
+                                }
+                              />
+                              <NumericField
+                                label={zh.dialog.bevelAltitude}
+                                value={s.altitude ?? 30}
+                                min={0}
+                                max={90}
+                                step={1}
+                                onChange={(v) =>
+                                  onCommit(
+                                    updateLayerStyleAt(doc, i, { altitude: v }),
+                                    `${selDef.label}${zh.dialog.bevelAltitude}`,
+                                  )
+                                }
+                              />
+                              <label className="ly-style-field">
+                                <span>{zh.dialog.glossContour}</span>
+                                <select
+                                  value={s.glossContour ?? s.contour ?? "linear"}
+                                  onChange={(e) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { glossContour: e.target.value }),
+                                      `${selDef.label}${zh.dialog.glossContour}`,
+                                    )
+                                  }
+                                >
+                                  {CONTOUR_PRESETS.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div className="lsw-hs-group">
+                                <span className="lsw-hs-title">{zh.dialog.bevelHighlight}</span>
+                                <label className="ly-style-field">
+                                  <span>{zh.dialog.bevelHighlightMode}</span>
+                                  <select
+                                    value={s.hiBlend ?? "screen"}
+                                    onChange={(e) =>
+                                      onCommit(
+                                        updateLayerStyleAt(doc, i, { hiBlend: e.target.value as never }),
+                                        `${selDef.label}${zh.dialog.bevelHighlightMode}`,
+                                      )
+                                    }
+                                  >
+                                    {BLEND_MODES.map((b) => (
+                                      <option key={b.id} value={b.id}>
+                                        {b.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="ly-style-field">
+                                  <span>{zh.dialog.bevelHighlightColor}</span>
+                                  <input
+                                    type="color"
+                                    value={s.hiColor || "#ffffff"}
+                                    onChange={(e) =>
+                                      onCommit(
+                                        updateLayerStyleAt(doc, i, { hiColor: e.target.value }),
+                                        `${selDef.label}${zh.dialog.bevelHighlightColor}`,
+                                      )
+                                    }
+                                  />
+                                </label>
+                                <NumericField
+                                  label={zh.dialog.bevelHighlightOpacity}
+                                  value={s.hiOpacity ?? 100}
+                                  min={0}
+                                  max={100}
+                                  step={1}
+                                  onChange={(v) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { hiOpacity: v }),
+                                      `${selDef.label}${zh.dialog.bevelHighlightOpacity}`,
+                                    )
+                                  }
+                                />
+                              </div>
+                              <div className="lsw-hs-group">
+                                <span className="lsw-hs-title">{zh.dialog.bevelShadow}</span>
+                                <label className="ly-style-field">
+                                  <span>{zh.dialog.bevelShadowMode}</span>
+                                  <select
+                                    value={s.shBlend ?? "multiply"}
+                                    onChange={(e) =>
+                                      onCommit(
+                                        updateLayerStyleAt(doc, i, { shBlend: e.target.value as never }),
+                                        `${selDef.label}${zh.dialog.bevelShadowMode}`,
+                                      )
+                                    }
+                                  >
+                                    {BLEND_MODES.map((b) => (
+                                      <option key={b.id} value={b.id}>
+                                        {b.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="ly-style-field">
+                                  <span>{zh.dialog.bevelShadowColor}</span>
+                                  <input
+                                    type="color"
+                                    value={s.shColor || s.color}
+                                    onChange={(e) =>
+                                      onCommit(
+                                        updateLayerStyleAt(doc, i, { shColor: e.target.value }),
+                                        `${selDef.label}${zh.dialog.bevelShadowColor}`,
+                                      )
+                                    }
+                                  />
+                                </label>
+                                <NumericField
+                                  label={zh.dialog.bevelShadowOpacity}
+                                  value={s.shOpacity ?? 100}
+                                  min={0}
+                                  max={100}
+                                  step={1}
+                                  onChange={(v) =>
+                                    onCommit(
+                                      updateLayerStyleAt(doc, i, { shOpacity: v }),
+                                      `${selDef.label}${zh.dialog.bevelShadowOpacity}`,
+                                    )
+                                  }
+                                />
+                              </div>
+                            </>
+                          )}
                           {selDef.position && (
                             <label className="ly-style-field">
                               <span>位置</span>
@@ -13603,6 +13961,7 @@ export default function EditorShell({
                             <StyleGradientEditor
                               stops={s.gradientStops ?? []}
                               type={s.gradientType ?? 0}
+                              shape={s.gradientShape ?? "linear"}
                               smooth={s.gradientSmooth ?? 100}
                               reverse={s.gradientReverse ?? false}
                               align={s.gradientAlign ?? true}
@@ -13612,6 +13971,7 @@ export default function EditorShell({
                                 const mapped: Partial<typeof s> = {};
                                 if (patch.gradientStops !== undefined) mapped.gradientStops = patch.gradientStops;
                                 if (patch.gradientType !== undefined) mapped.gradientType = patch.gradientType;
+                                if (patch.gradientShape !== undefined) mapped.gradientShape = patch.gradientShape;
                                 if (patch.gradientSmooth !== undefined) mapped.gradientSmooth = patch.gradientSmooth;
                                 if (patch.gradientReverse !== undefined) mapped.gradientReverse = patch.gradientReverse;
                                 if (patch.gradientAlign !== undefined) mapped.gradientAlign = patch.gradientAlign;
@@ -13673,6 +14033,7 @@ export default function EditorShell({
                                   <StyleGradientEditor
                                     stops={s.gradientStops ?? []}
                                     type={s.gradientType ?? 0}
+                                    shape={s.gradientShape ?? "linear"}
                                     smooth={s.gradientSmooth ?? 100}
                                     reverse={s.gradientReverse ?? false}
                                     align={s.gradientAlign ?? true}
@@ -13682,6 +14043,7 @@ export default function EditorShell({
                                       const mapped: Partial<typeof s> = {};
                                       if (patch.gradientStops !== undefined) mapped.gradientStops = patch.gradientStops;
                                       if (patch.gradientType !== undefined) mapped.gradientType = patch.gradientType;
+                                      if (patch.gradientShape !== undefined) mapped.gradientShape = patch.gradientShape;
                                       if (patch.gradientSmooth !== undefined) mapped.gradientSmooth = patch.gradientSmooth;
                                       if (patch.gradientReverse !== undefined) mapped.gradientReverse = patch.gradientReverse;
                                       if (patch.gradientAlign !== undefined) mapped.gradientAlign = patch.gradientAlign;
@@ -13936,33 +14298,67 @@ export default function EditorShell({
                       <span className="lsw-sub-title">{selDef.label} → 纹理</span>
                       {selInstances.length === 0 && <span className="isz-hint">先点 + 添加一个 {selDef.label}</span>}
                     </div>
-                    {selInstances.length > 0 && (
-                      <label className="ly-style-field">
-                        <span>图案</span>
-                        <select
-                          value={selInstances[0].s.textureId ?? "builtin:checker"}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            const layers = doc.layers.map((l) => {
-                              if (l.id !== cur.id) return l;
-                              return {
-                                ...l,
-                                styles: (l.styles ?? []).map((st) =>
-                                  st.id === selDef.id ? { ...st, textureId: v } : { ...st },
-                                ),
-                              };
-                            });
-                            onCommit({ ...doc, layers, dirty: true }, `${selDef.label}纹理图案`);
-                          }}
-                        >
-                          {PATTERN_PRESETS.map((p) => (
-                            <option key={p.id} value={`builtin:${p.id}`}>
-                              {p.id}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
+                    {selInstances.length > 0 && (() => {
+                      const ts = selInstances[0].s;
+                      const setTexture = (patch: {
+                        textureId?: string;
+                        textureScale?: number;
+                        textureDepth?: number;
+                        textureInvert?: boolean;
+                      }) => {
+                        const layers = doc.layers.map((l) => {
+                          if (l.id !== cur.id) return l;
+                          return {
+                            ...l,
+                            styles: (l.styles ?? []).map((st) =>
+                              st.id === selDef.id ? { ...st, ...patch } : { ...st },
+                            ),
+                          };
+                        });
+                        onCommit({ ...doc, layers, dirty: true }, `${selDef.label}纹理`);
+                      };
+                      return (
+                        <>
+                          <label className="ly-style-field">
+                            <span>图案</span>
+                            <select
+                              value={ts.textureId ?? "builtin:checker"}
+                              onChange={(e) => setTexture({ textureId: e.target.value })}
+                            >
+                              {PATTERN_PRESETS.map((p) => (
+                                <option key={p.id} value={`builtin:${p.id}`}>
+                                  {p.id}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <NumericField
+                            label={zh.dialog.textureScale}
+                            value={ts.textureScale ?? 100}
+                            min={10}
+                            max={1000}
+                            step={1}
+                            onChange={(v) => setTexture({ textureScale: v })}
+                          />
+                          <NumericField
+                            label={zh.dialog.textureDepth}
+                            value={ts.textureDepth ?? 100}
+                            min={0}
+                            max={1000}
+                            step={1}
+                            onChange={(v) => setTexture({ textureDepth: v })}
+                          />
+                          <label className="ly-style-field">
+                            <span>{zh.dialog.textureInvert}</span>
+                            <input
+                              type="checkbox"
+                              checked={ts.textureInvert ?? false}
+                              onChange={(e) => setTexture({ textureInvert: e.target.checked })}
+                            />
+                          </label>
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

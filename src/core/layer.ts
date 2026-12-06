@@ -1616,6 +1616,8 @@ export interface LayerStyle {
   gradientStops?: StyleGradientStop[];
   /** 渐变类型：0=实底 1=杂色 */
   gradientType?: number;
+  /** 渐变样式：线性 / 径向 / 角度 / 对称 / 菱形（PS「样式」下拉） */
+  gradientShape?: string;
   /** 渐变平滑度 0–100 */
   gradientSmooth?: number;
   /** 渐变缩放 10–200（%） */
@@ -1642,6 +1644,36 @@ export interface LayerStyle {
   knockout?: boolean;
   /** 等高线选「自定」时的控制点（x/y 0–1，按 x 升序）；缺省按线性 */
   contourPts?: { x: number; y: number }[];
+  /** 浮雕纹理子项：图案缩放 10–1000（%） */
+  textureScale?: number;
+  /** 浮雕纹理子项：深度 0–1000（%），图案亮度调制浮雕剖面的强度 */
+  textureDepth?: number;
+  /** 浮雕纹理子项：反相图案亮度 */
+  textureInvert?: boolean;
+  /** 斜面浮雕样式：0 内斜面 1 外斜面 2 浮雕效果 3 枕状浮雕 */
+  bevelStyle?: number;
+  /** 斜面浮雕方法：0 平滑 1 雕刻清晰 2 雕刻柔和 */
+  bevelMethod?: number;
+  /** 斜面浮雕深度 50–1000（%） */
+  bevelDepth?: number;
+  /** 描边填充类型：0 颜色 1 渐变 2 图案 */
+  strokeFill?: number;
+  /** 斜面浮雕的「光泽等高线」：单独重映射高光剖面；缺省跟随等高线 */
+  glossContour?: string;
+  /** 斜面浮雕「高光」混合模式；缺省 screen（滤色） */
+  hiBlend?: BlendId;
+  /** 斜面浮雕「高光」颜色；缺省白色 */
+  hiColor?: string;
+  /** 斜面浮雕「高光」不透明度 0–100；缺省 100 */
+  hiOpacity?: number;
+  /** 斜面浮雕「阴影」混合模式；缺省 multiply（正片叠底） */
+  shBlend?: BlendId;
+  /** 斜面浮雕「阴影」颜色；缺省跟随本样式 color */
+  shColor?: string;
+  /** 斜面浮雕「阴影」不透明度 0–100；缺省 100 */
+  shOpacity?: number;
+  /** 斜面浮雕光源高度角 0–90（PS「高度」，缺省 30） */
+  altitude?: number;
 }
 
 export function styleDef(id: StyleId): StyleDef {
@@ -1767,6 +1799,16 @@ export interface StrataLayer {
   styles?: LayerStyle[];
   /** 图层级 Blend If（混合颜色带），未设置时不参与合成 */
   blendIf?: BlendIfState;
+  /** 混合选项·高级混合：透明形状图层（缺省 true）——关掉后图层样式作用到整个图层包括透明区 */
+  transparencyShape?: boolean;
+  /** 混合选项·高级混合：图层蒙版隐藏效果（缺省 true）——关掉后蒙版只遮像素不遮样式 */
+  layerMaskHidesEffects?: boolean;
+  /** 混合选项·高级混合：将内部效果混合成组（缺省 false，保持样式自身混合）——勾上后内部效果跟随图层混合模式 */
+  blendInterior?: boolean;
+  /** 混合选项·高级混合：将剪切图层混合成组（缺省 true）——勾上后剪贴层用基底混合模式 */
+  blendClipped?: boolean;
+  /** 混合选项·高级混合：挖空 none/shallow/deep（缺省 none） */
+  knockoutMode?: "none" | "shallow" | "deep";
   /**
    * 混合选项里的 RGB 通道开关：如 "r" / "gb" / "rb"。
    * 缺省或 "rgb" 表示三通道全开；这是故障艺术里通道分离的真实像素口径。
