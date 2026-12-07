@@ -10,7 +10,7 @@ import { contentAwareScale } from "./seamCarve";
 import { warpImage, type WarpMode, type WarpPin } from "../engine/meshWarp";
 import { newSmartInstanceId } from "./smartObjects";
 import { composeDoc, paintSurface } from "../engine/compositor";
-import { clipBaseOf, paintStyledLayer } from "../engine/styles";
+import { clipBaseOf, paintStyledLayer, maskedSurface } from "../engine/styles";
 import { isPixelAdjust, applyPixelAdjust } from "../engine/adjustPixels";
 import {
   adjustDef,
@@ -84,6 +84,7 @@ export type LayerPatch = Partial<
     | "smart"
     | "parent"
     | "maskLinked"
+    | "vectorMask"
     | "linkId"
     | "text"
     | "smartPath"
@@ -899,6 +900,8 @@ function targetMask(
 export interface FillOptions {
   /** 图案填充源（平铺）；为空表示用 color 纯色 */
   pattern?: HTMLCanvasElement | null;
+  /** 历史记录填充源：把这张画布（历史快照的图层像素）当填充内容，优先于 pattern/color */
+  source?: HTMLCanvasElement | null;
   /** 混合模式，默认 normal */
   blend?: BlendId;
   /** 保留透明区域：只落到当前层已有像素上，与图层 Alpha Lock 等价 */
@@ -920,12 +923,12 @@ export function fillSelection(
   const cur = pixelLayer(doc);
   if (!cur) return doc;
   const opacity = fillStrokeOpacity(rawOpacity);
-  const { pattern, blend = "normal", preserveTransparency = false } = options;
+  const { pattern, source, blend = "normal", preserveTransparency = false } = options;
   const surface = cloneSurface(cur.surface);
   const ctx = mustCtx(surface);
   const mask = targetMask(doc, cur, preserveTransparency);
 
-  if (!pattern && blend === "normal" && !preserveTransparency) {
+  if (!pattern && !source && blend === "normal" && !preserveTransparency) {
     // 原路径：保留既有测试与历史行为
     if (!mask) {
       ctx.save();
@@ -946,17 +949,23 @@ export function fillSelection(
     return updateLayer(doc, cur.id, { surface });
   }
 
-  // 新路径：先做一张完整的填充片（纯色 / 平铺图案），按选区与保留透明
-  // 区域抠一刀，再以指定混合模式和不透明度贴回原层。
+  // 新路径：先做一张完整的填充片（历史快照 / 平铺图案 / 纯色），按选区与
+  // 保留透明区域抠一刀，再以指定混合模式和不透明度贴回原层。
   const patch = createSurface(surface.width, surface.height);
   const pc = mustCtx(patch);
-  if (pattern) {
+  if (source) {
+    // 历史记录填充：快照像素原样作为填充内容（PS「内容：历史记录」）。
+    // source 是与图层同尺寸的整幅快照，putImageData 与 drawImage 等价，
+    // 且替身画布下 putImageData 才真的搬像素（测试同口径）。
+    pc.putImageData(mustCtx(source).getImageData(0, 0, surface.width, surface.height), 0, 0);
+  } else if (pattern) {
     const tile = pc.createPattern(pattern, "repeat");
     pc.fillStyle = tile ?? color;
+    pc.fillRect(0, 0, patch.width, patch.height);
   } else {
     pc.fillStyle = color;
+    pc.fillRect(0, 0, patch.width, patch.height);
   }
-  pc.fillRect(0, 0, patch.width, patch.height);
   if (mask) {
     pc.globalCompositeOperation = "destination-in";
     pc.drawImage(mask, 0, 0);
@@ -1096,6 +1105,85 @@ export function trimToSelection(doc: StrataDoc): StrataDoc {
   const r = selectionBounds(doc.selection);
   if (!r) return doc;
   return cropDocument(doc, r);
+}
+
+/** 裁切（PS「图像 > 裁切」）的基准。 */
+export type TrimBasedOn = "transparent" | "topLeft" | "bottomRight";
+
+export interface TrimEdges {
+  top: boolean;
+  bottom: boolean;
+  left: boolean;
+  right: boolean;
+}
+
+export const TRIM_ALL_EDGES: TrimEdges = { top: true, bottom: true, left: true, right: true };
+
+/**
+ * 读出整幅文档的合成像素（所有可见图层按顺序压到一张画布上），
+ * 供裁切扫描判断「这一行/列是否要修掉」。
+ */
+function flattenForTrim(doc: StrataDoc): { data: Uint8ClampedArray; w: number; h: number } {
+  const flat = createSurface(doc.width, doc.height);
+  const ctx = mustCtx(flat);
+  for (const l of doc.layers) {
+    if (!l.visible || l.kind !== "pixel") continue;
+    const s = l.maskActive && l.mask ? maskedSurface(l) : l.surface;
+    ctx.globalAlpha = l.opacity / 100;
+    ctx.drawImage(s, 0, 0);
+  }
+  ctx.globalAlpha = 1;
+  const img = ctx.getImageData(0, 0, doc.width, doc.height);
+  return { data: img.data, w: doc.width, h: doc.height };
+}
+
+/**
+ * 图像 > 裁切：按透明像素或角像素颜色修掉四周，不依赖选区。
+ * 返回 null 表示四周已无多余内容可修（与 PS 一样弹「没有多余像素」提示）。
+ */
+export function trimDocumentEdges(
+  doc: StrataDoc,
+  basedOn: TrimBasedOn,
+  edges: TrimEdges,
+): StrataDoc | null {
+  const { data, w, h } = flattenForTrim(doc);
+  let top = 0;
+  let bottom = h - 1;
+  let left = 0;
+  let right = w - 1;
+  // 基准色：透明模式没有颜色；角像素模式取对应角的颜色（画布外无内容时视为透明）
+  const baseIdx = basedOn === "bottomRight" ? ((h - 1) * w + (w - 1)) * 4 : 0;
+  const br = data[baseIdx];
+  const bg = data[baseIdx + 1];
+  const bb = data[baseIdx + 2];
+  const ba = basedOn === "transparent" ? 0 : data[baseIdx + 3];
+  const matches = (i: number): boolean => {
+    if (basedOn === "transparent") return data[i + 3] === 0;
+    const tol = 8;
+    return (
+      data[i + 3] === ba &&
+      Math.abs(data[i] - br) <= tol &&
+      Math.abs(data[i + 1] - bg) <= tol &&
+      Math.abs(data[i + 2] - bb) <= tol
+    );
+  };
+  const rowIsBase = (y: number): boolean => {
+    for (let x = 0; x < w; x += 1) if (!matches((y * w + x) * 4)) return false;
+    return true;
+  };
+  const colIsBase = (x: number): boolean => {
+    for (let y = 0; y < h; y += 1) if (!matches((y * w + x) * 4)) return false;
+    return true;
+  };
+  if (edges.top) while (top < bottom && rowIsBase(top)) top += 1;
+  if (edges.bottom) while (bottom > top && rowIsBase(bottom)) bottom -= 1;
+  if (edges.left) while (left < right && colIsBase(left)) left += 1;
+  if (edges.right) while (right > left && colIsBase(right)) right -= 1;
+  if (top === 0 && bottom === h - 1 && left === 0 && right === w - 1) return null;
+  // 整幅都与基准一致时四边会修穿到 1×1 —— 那是「没有内容可保留」，不做。
+  if (top >= bottom && left >= right && (w > 1 || h > 1)) return null;
+  if (bottom - top + 1 <= 0 || right - left + 1 <= 0) return null;
+  return cropDocument(doc, { x: left, y: top, width: right - left + 1, height: bottom - top + 1 });
 }
 
 /* ------------------------------------------------------- 图像 / 画布大小 */

@@ -85,6 +85,7 @@ import {
 } from "../../core/layerOps";
 import { composeDoc } from "../../engine/compositor";
 import { cloneSurface, createSurface } from "../../engine/surface";
+import { rasterizeVectorMask, traceVectorPath } from "../../engine/vectorMask";
 import {
   CHANNEL_ORDER,
   DEFAULT_CHANNEL_VIS,
@@ -2642,6 +2643,10 @@ function LayerRow({
         />
       )}
 
+      {layer.vectorMask && (
+        <VectorMaskThumb layer={layer} doc={doc} onChange={onChange} />
+      )}
+
       {editing ? (
         <input
           className="ly-name-input"
@@ -2891,6 +2896,92 @@ function MaskThumb({
       onClick={onLoadSelection}
       onContextMenu={(e) => onContextMenu?.(e, layer.id)}
     />
+  );
+}
+
+/**
+ * 矢量蒙版缩略图：把路径按当前文档尺寸栅格成 36×36 预览。
+ * 教程截图的核心交互：Shift+点击切换启用，停用时画红色 X。
+ */
+function VectorMaskThumb({
+  layer,
+  doc,
+  onChange,
+}: {
+  layer: StrataLayer;
+  doc: StrataDoc;
+  onChange: (next: StrataDoc, label: string) => void;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const vm = layer.vectorMask;
+  const on = vm?.enabled !== false;
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !vm) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.filter = "none";
+    ctx.clearRect(0, 0, c.width, c.height);
+    // 白底 + 路径 alpha 当灰度画（与像素蒙版缩略图观感一致）
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, c.width, c.height);
+    const buf = rasterizeVectorMask({ ...vm, enabled: true, density: 100, feather: 0 }, doc.width, doc.height);
+    if (!buf) return;
+    const k = Math.min(c.width / doc.width, c.height / doc.height);
+    ctx.drawImage(buf, 0, 0, doc.width, doc.height, 0, 0, doc.width * k, doc.height * k);
+    // 路径轮廓描一遍蓝线，让矢量蒙版一眼可辨
+    ctx.save();
+    ctx.scale(k, k);
+    ctx.strokeStyle = "#4a9eff";
+    ctx.lineWidth = 2 / k;
+    traceVectorPath(ctx, vm.points, vm.closed);
+    for (const hole of vm.holes ?? []) traceVectorPath(ctx, hole, vm.closed, true);
+    ctx.stroke();
+    ctx.restore();
+  }, [vm, doc.width, doc.height]);
+  return (
+    <button
+      type="button"
+      className={on ? "ly-vmask-thumb is-on" : "ly-vmask-thumb is-off"}
+      title={on ? "矢量蒙版：双击编辑路径 · Shift+点击停用 · Ctrl+点击载入选区" : "矢量蒙版已停用：双击编辑路径 · Shift+点击启用 · Ctrl+点击载入选区"}
+      aria-label={on ? "停用矢量蒙版" : "启用矢量蒙版"}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        window.dispatchEvent(
+          new CustomEvent("strata:vm-edit", { detail: { layerId: layer.id } }),
+        );
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        // Ctrl/⌘+点击 = 把矢量蒙版轮廓载入为选区（PS 教程核心交互）
+        const selMode = thumbnailSelectionMode(e);
+        if (selMode) {
+          if (!vm) return;
+          const buf = rasterizeVectorMask({ ...vm, enabled: true }, doc.width, doc.height);
+          if (!buf) return;
+          const shape = cloneSurface(buf);
+          onChange(
+            setSelection(
+              doc,
+              selMode === "new" ? shape : combineSelection(doc.selection, shape, selMode),
+            ),
+            zh.panel.channelLoad,
+          );
+          return;
+        }
+        if (!e.shiftKey) return;
+        onChange(
+          updateLayer(doc, layer.id, { vectorMask: { ...vm!, enabled: !on } }),
+          on ? "停用矢量蒙版" : "启用矢量蒙版",
+        );
+      }}
+    >
+      <canvas ref={ref} width={36} height={36} />
+      {!on && <span className="ly-vmask-off" aria-hidden="true">×</span>}
+    </button>
   );
 }
 

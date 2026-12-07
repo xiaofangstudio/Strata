@@ -623,6 +623,43 @@
   opacity: 0.45;
 }
 
+/* 矢量蒙版缩略图：路径预览 + Shift 点击停用（红色 X） */
+.ly-vmask-thumb {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--accent);
+  background: #000;
+  cursor: pointer;
+  overflow: visible;
+}
+.ly-vmask-thumb canvas {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: inherit;
+}
+.ly-vmask-thumb.is-on {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.ly-vmask-thumb.is-off {
+  opacity: 0.6;
+  border-color: var(--border);
+}
+.ly-vmask-off {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 700 30px/1 var(--font-ui, sans-serif);
+  color: #ef4444;
+  text-shadow: 0 0 3px #000;
+  pointer-events: none;
+}
+
 /* ---------- 调整图层（M2） ---------- */
 
 .ly-thumb-fx {

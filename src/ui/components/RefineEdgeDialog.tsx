@@ -170,12 +170,16 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
   const hasSel = !!base.selection && !isSelectionEmpty(base.selection);
 
   const [radius, setRadius] = useState(0);
+  // 智能半径：清晰边缘用小半径、模糊边缘自适应放大（PS 必勾项，缺省开）
+  const [smartRadius, setSmartRadius] = useState(true);
   const [smooth, setSmooth] = useState(0);
   const [feather, setFeather] = useState(0);
   const [contrast, setContrast] = useState(0);
   const [shiftEdge, setShiftEdge] = useState(0);
   const [grow, setGrow] = useState(0);
   const [invert, setInvert] = useState(false);
+  // 净化颜色：输出时把边缘半透明像素的颜色向主体色拉回（去白边 / 色溢）
+  const [decontaminate, setDecontaminate] = useState(0);
   const [viewMode, setViewMode] = useState<EdgePreviewMode>("red");
   const [outputMode, setOutputMode] = useState<RefineOutputMode>("selection");
   // 调整边缘画笔：只在刷过的地方替换 / 扣掉选区，未刷区域保持原样
@@ -224,6 +228,7 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
         feather: 0,
         contrast,
         shiftEdge,
+        smartRadius,
       });
     }
     // 图像导引已吃掉 smooth/feather 时不要重复做一遍；grow 仍按 PS 顺序最后结算。
@@ -243,7 +248,7 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
       if (touched) m = applyEdgeBrush(base.selection, m, paintRef.current, brushMode === "subtract");
     }
     return m;
-  }, [base, radius, smooth, feather, contrast, shiftEdge, grow, invert, paintVersion]);
+  }, [base, radius, smartRadius, smooth, feather, contrast, shiftEdge, grow, invert, paintVersion]);
 
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
@@ -262,7 +267,7 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
   const apply = () => {
     if (closedRef.current) return;
     closedRef.current = true;
-    onApply(applyRefineOutput(base, outputMode, preview));
+    onApply(applyRefineOutput(base, outputMode, preview, decontaminate));
   };
 
   return (
@@ -377,6 +382,14 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
           />
         </div>
         <Slider label={zh.dialog.refineRadius} min={0} max={64} value={radius} onChange={setRadius} suffix=" px" />
+        <label className="cd-check">
+          <input
+            type="checkbox"
+            checked={smartRadius}
+            onChange={(e) => setSmartRadius(e.target.checked)}
+          />
+          <span>{zh.dialog.refineSmartRadius}</span>
+        </label>
         <Slider label={zh.dialog.refineShiftEdge} min={-100} max={100} value={shiftEdge} onChange={setShiftEdge} suffix="%" />
         <Slider label={zh.dialog.refineContrast} min={0} max={100} value={contrast} onChange={setContrast} suffix="%" />
         <Slider label={zh.dialog.refineSmooth} min={0} max={40} value={smooth} onChange={setSmooth} suffix=" px" />
@@ -386,11 +399,20 @@ export default function RefineEdgeDialog({ doc, onPreview, onApply, onClose }: P
           <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} />
           <span>{zh.dialog.refineInvert}</span>
         </label>
+        <Slider
+          label={zh.dialog.refineDecontaminate}
+          min={0}
+          max={100}
+          value={decontaminate}
+          onChange={setDecontaminate}
+          suffix="%"
+        />
         <div className="re-brush-row">
           <span className="cd-field-label">{zh.dialog.refineOutput}</span>
           {([
             ["selection", zh.dialog.refineOutputSelection],
             ["layerMask", zh.dialog.refineOutputMask],
+            ["newLayer", zh.dialog.refineOutputNewLayerOnly],
             ["newLayerWithMask", zh.dialog.refineOutputNewLayer],
           ] as const).map(([mode, label]) => (
             <button

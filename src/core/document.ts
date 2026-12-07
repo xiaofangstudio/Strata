@@ -9,6 +9,7 @@ import { cloneSelection, type SelectionMask } from "./selection";
 import { type AlphaChannel } from "./channels";
 import { cloneAlphaChannels } from "./channelOps";
 import type { RawDevelopState } from "./rawDevelopParams";
+import type { VectorMask } from "./vectorMask";
 
 /** 选区遮罩：与画布同尺寸，alpha 分量即「选中程度」。无选区时为 null。 */
 export type { SelectionMask };
@@ -40,8 +41,13 @@ export interface StrataDoc {
    * 旧工程没有此字段，读取时按空数组处理。
    */
   alphaChannels?: AlphaChannel[];
-  /** 工作路径（文字 > 创建工作路径 会把字形轮廓存下来，视图 > 显示 > 目标路径 可开关） */
+  /** 工作路径的位图预览（由 workPathVector 生成，只为兼容旧显示开关） */
   workPath?: HTMLCanvasElement;
+  /**
+   * 工作路径的真数据：文档坐标路径点列 + 洞环（分辨率无关、可编辑）。
+   * 文字 > 创建工作路径 把字形轮廓描迹后存这里；不再把选区冒充路径。
+   */
+  workPathVector?: VectorMask;
   /** 文档备注（窗口 > 面板 > 注释） */
   note?: string;
   /**

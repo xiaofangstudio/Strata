@@ -72,3 +72,57 @@ describe("高级混合字段随 .strata 往返", () => {
     expect(out.layers[0].knockoutMode).toBe("none");
   });
 });
+
+describe("矢量蒙版随 .strata 往返", () => {
+  it("路径点列 / 启用 / 链接 / 浓度 / 羽化落盘重开后不丢", async () => {
+    const { newVectorMask } = await import("../../src/core/vectorMask");
+    const vm = newVectorMask(
+      "path",
+      [{ x: 1.5, y: 2 }, { x: 30, y: 40 }, { x: 60, y: 5 }],
+      true,
+    );
+    vm.enabled = false;
+    vm.linked = false;
+    vm.density = 65;
+    vm.feather = 4;
+    const base = docFromBlank(8, 8, "vm", "transparent");
+    const doc = {
+      ...base,
+      layers: base.layers.map((l, i) => (i === 0 ? { ...l, vectorMask: vm } : l)),
+    };
+    doc.layers.forEach(stubPng);
+    const bytes = await encodeProject(doc);
+    const out = await decodeProject(bytes);
+    expect(out.layers[0].vectorMask).toBeTruthy();
+    expect(out.layers[0].vectorMask!.points).toEqual(vm.points);
+    expect(out.layers[0].vectorMask!.enabled).toBe(false);
+    expect(out.layers[0].vectorMask!.linked).toBe(false);
+    expect(out.layers[0].vectorMask!.density).toBe(65);
+    expect(out.layers[0].vectorMask!.feather).toBe(4);
+  });
+
+  it("矢量蒙版的洞环随 .strata 往返不丢", async () => {
+    const { newVectorMask, splitLoopsForMask } = await import("../../src/core/vectorMask");
+    const outer = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }];
+    const hole = [{ x: 5, y: 5 }, { x: 15, y: 5 }, { x: 15, y: 15 }, { x: 5, y: 15 }];
+    const split = splitLoopsForMask([outer, hole]);
+    const vm = newVectorMask("path", split.points, true);
+    vm.holes = split.holes;
+    const base = docFromBlank(8, 8, "vmh", "transparent");
+    const doc = {
+      ...base,
+      layers: base.layers.map((l, i) => (i === 0 ? { ...l, vectorMask: vm } : l)),
+    };
+    doc.layers.forEach(stubPng);
+    const out = await decodeProject(await encodeProject(doc));
+    expect(out.layers[0].vectorMask!.points).toEqual(outer);
+    expect(out.layers[0].vectorMask!.holes).toEqual([hole]);
+  });
+
+  it("无矢量蒙版的层重开后仍无（不凭空造一个）", async () => {
+    const doc = docFromBlank(8, 8, "vm2", "transparent");
+    doc.layers.forEach(stubPng);
+    const out = await decodeProject(await encodeProject(doc));
+    expect(out.layers[0].vectorMask).toBeUndefined();
+  });
+});

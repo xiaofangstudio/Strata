@@ -341,6 +341,7 @@ export const RAW: RawRow[] = [
   ["Layer/Vector Mask", "Reveal All", "", "layer.vectorMask.revealAll"],
   ["Layer/Vector Mask", "Hide All", "", "layer.vectorMask.hideAll"],
   ["Layer/Vector Mask", "Current Path", "", "layer.vectorMask.currentPath"],
+  ["Layer/Vector Mask", "From Selection", "", "layer.vectorMask.fromSelection"],
   ["Layer/Vector Mask", "---", "", "---"],
   ["Layer/Vector Mask", "Delete", "", "layer.vectorMask.delete"],
   ["Layer/Vector Mask", "---", "", "---"],

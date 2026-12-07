@@ -28,6 +28,8 @@ import {
   styleStopCss,
   styleGradientEnds,
 } from "../core/styleGradient";
+import { normalizeVectorMask, vectorMaskActive } from "../core/vectorMask";
+import { rasterizeVectorMask } from "./vectorMask";
 
 /**
  * 图案亮度 → alpha 蒙版：图案越亮 alpha 越高。
@@ -136,6 +138,8 @@ function channelSurface(layer: StrataLayer): HTMLCanvasElement {
  * 把蒙版按 alpha 扣到图层像素上，得到「这一层实际要画的东西」。
  *
  * 蒙版按 alpha 存储，因此一次 destination-in 即可，不必逐像素换算。
+ *
+ * 像素蒙版与矢量蒙版可同时存在（PS 允许一层两个蒙版），二者取交集。
  */
 export function maskedSurface(layer: StrataLayer): HTMLCanvasElement {
   const src = channelSurface(layer);
@@ -143,14 +147,18 @@ export function maskedSurface(layer: StrataLayer): HTMLCanvasElement {
   const ctx = mustCtx(buf);
   ctx.drawImage(src, 0, 0);
   ctx.globalCompositeOperation = "destination-in";
-  ctx.drawImage(layer.mask!, 0, 0);
+  if (layer.maskActive && layer.mask) ctx.drawImage(layer.mask, 0, 0);
+  const vmMask = rasterizeVectorMask(normalizeVectorMask(layer.vectorMask), buf.width, buf.height);
+  if (vmMask) ctx.drawImage(vmMask, 0, 0);
   ctx.globalCompositeOperation = "source-over";
   return buf;
 }
 
-/** 图层自身的轮廓（含通道开关与蒙版，不含样式）。 */
+/** 图层自身的轮廓（含通道开关与两种蒙版，不含样式）。 */
 export function layerShape(layer: StrataLayer): HTMLCanvasElement {
-  return layer.maskActive && layer.mask ? maskedSurface(layer) : channelSurface(layer);
+  const hasPixel = Boolean(layer.maskActive && layer.mask);
+  const hasVector = vectorMaskActive(layer.vectorMask);
+  return hasPixel || hasVector ? maskedSurface(layer) : channelSurface(layer);
 }
 
 /**
@@ -171,11 +179,11 @@ function baseShape(layer: StrataLayer, w: number, h: number): HTMLCanvasElement 
   ctx.filter = "none";
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(channelSurface(layer), 0, 0);
-  if (layer.maskActive && layer.mask) {
-    ctx.globalCompositeOperation = "destination-in";
-    ctx.drawImage(layer.mask, 0, 0);
-    ctx.globalCompositeOperation = "source-over";
-  }
+  ctx.globalCompositeOperation = "destination-in";
+  if (layer.maskActive && layer.mask) ctx.drawImage(layer.mask, 0, 0);
+  const vmMask = rasterizeVectorMask(normalizeVectorMask(layer.vectorMask), w, h);
+  if (vmMask) ctx.drawImage(vmMask, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
   return c;
 }
 
@@ -860,9 +868,11 @@ export function paintStyledLayer(
   const eff = slot(0, w, h);
   const ec = mustCtx(eff);
   ec.drawImage(channelSurface(layer), 0, 0);
-  if (layer.maskActive && layer.mask) {
+  if ((layer.maskActive && layer.mask) || vectorMaskActive(layer.vectorMask)) {
     ec.globalCompositeOperation = "destination-in";
-    ec.drawImage(layer.mask, 0, 0);
+    if (layer.maskActive && layer.mask) ec.drawImage(layer.mask, 0, 0);
+    const vmMask = rasterizeVectorMask(normalizeVectorMask(layer.vectorMask), w, h);
+    if (vmMask) ec.drawImage(vmMask, 0, 0);
     ec.globalCompositeOperation = "source-over";
   }
   if (clipShape) {
@@ -922,9 +932,11 @@ export function paintStyledLayer(
       sc.fillStyle = "#ffffff";
       sc.fillRect(0, 0, w, h);
     }
-    if (shapeSpec.maskHidesEffects && layer.maskActive && layer.mask) {
+    if (shapeSpec.maskHidesEffects && ((layer.maskActive && layer.mask) || vectorMaskActive(layer.vectorMask))) {
       sc.globalCompositeOperation = "destination-in";
-      sc.drawImage(layer.mask, 0, 0);
+      if (layer.maskActive && layer.mask) sc.drawImage(layer.mask, 0, 0);
+      const vmMask = rasterizeVectorMask(normalizeVectorMask(layer.vectorMask), w, h);
+      if (vmMask) sc.drawImage(vmMask, 0, 0);
       sc.globalCompositeOperation = "source-over";
     }
     if (clipShape) {

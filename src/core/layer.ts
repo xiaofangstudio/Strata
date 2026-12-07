@@ -28,6 +28,7 @@ import {
 } from "../engine/filters";
 import type { TextLayerState } from "../engine/text";
 import type { StyleGradientStop } from "./styleGradient";
+import type { VectorMask } from "./vectorMask";
 import {
   GRADE_PARAMS,
   gradeChannelLuts,
@@ -1785,6 +1786,12 @@ export interface StrataLayer {
    * 这就是 PS 里蒙版缩略图之间那个链条按钮的实际作用。
    */
   maskLinked?: boolean;
+  /**
+   * 矢量蒙版（路径蒙版）：与像素蒙版可共存，二者取交集。
+   * 存的是文档坐标路径点列（分辨率无关），渲染时按需栅格化；
+   * 笔刷碰不到它，只能用钢笔/形状/直接选择工具改路径 —— 对齐 PS 语义。
+   */
+  vectorMask?: VectorMask;
   /**
    * 图层链接组：同一 linkId 的图层算「链接图层」，一起移动/一起选中。
    * 对应 Layer > Link Layers / Select Linked Layers。

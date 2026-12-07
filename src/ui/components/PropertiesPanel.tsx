@@ -19,8 +19,9 @@ import {
   type LayerKind,
   type StrataLayer,
 } from "../../core/layer";
-import { addAdjustLayer } from "../../core/layerOps";
+import { addAdjustLayer, updateLayer } from "../../core/layerOps";
 import { AdjustProps, StyleProps } from "./LayersPanel";
+import NumericField from "./NumericField";
 import "./PropertiesPanel.css";
 
 interface Props {
@@ -95,6 +96,41 @@ export default function PropertiesPanel({
             />
             <PropRow label={zh.panel.propClip} value={cur.clip ? zh.panel.yes : zh.panel.no} />
             <PropRow label={zh.panel.propLock} value={cur.locked ? zh.panel.yes : zh.panel.no} />
+            {cur.vectorMask && (
+              <div className="pp-vmask">
+                <div className="pp-vmask-title">{zh.panel.vmaskProps}</div>
+                <NumericField
+                  label={zh.panel.vmaskDensity}
+                  value={cur.vectorMask.density ?? 100}
+                  min={0}
+                  max={100}
+                  step={1}
+                  onChange={(v) =>
+                    onChange(
+                      updateLayer(doc, cur.id, {
+                        vectorMask: { ...cur.vectorMask!, density: v },
+                      }),
+                      zh.panel.vmaskDensity,
+                    )
+                  }
+                />
+                <NumericField
+                  label={zh.panel.vmaskFeather}
+                  value={cur.vectorMask.feather ?? 0}
+                  min={0}
+                  max={200}
+                  step={1}
+                  onChange={(v) =>
+                    onChange(
+                      updateLayer(doc, cur.id, {
+                        vectorMask: { ...cur.vectorMask!, feather: v },
+                      }),
+                      zh.panel.vmaskFeather,
+                    )
+                  }
+                />
+              </div>
+            )}
             {cur.kind === "adjust" ? (
               <AdjustProps
                 doc={doc}

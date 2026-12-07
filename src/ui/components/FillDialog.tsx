@@ -13,7 +13,7 @@ import { Check } from "./controls";
 import DraggableModal from "./DraggableModal";
 import "./FillDialog.css";
 
-export type FillContent = "foreground" | "background" | "pattern" | "white" | "black" | "gray";
+export type FillContent = "foreground" | "background" | "pattern" | "history" | "white" | "black" | "gray";
 
 export interface FillDialogValue {
   content: FillContent;
@@ -28,6 +28,7 @@ const CONTENT_OPTIONS: readonly FillContent[] = [
   "foreground",
   "background",
   "pattern",
+  "history",
   "white",
   "black",
   "gray",
@@ -37,6 +38,7 @@ const CONTENT_LABEL: Record<FillContent, string> = {
   foreground: zh.dialog.fillForeground,
   background: zh.dialog.fillBackground,
   pattern: zh.dialog.fillPattern,
+  history: zh.dialog.fillHistory,
   white: zh.dialog.fillWhite,
   black: zh.dialog.fillBlack,
   gray: zh.dialog.fillGray,

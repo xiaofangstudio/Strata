@@ -149,6 +149,55 @@ export class StubContext2D {
   }
   drawImage(...args: unknown[]): void {
     this.drawImageCalls.push(args);
+    // 可选的保守像素搬运：仅在「3 参整幅贴回、双方都有 pixelData」时模拟
+    // source-over / destination-in 两种合成 —— 覆盖 fillSelection / 蒙版裁切
+    // 这类真像素测试管线；缩放（9 参）与其它合成模式仍只记录不模拟。
+    const src = args[0] as StubCanvas | undefined;
+    if (!(src instanceof StubCanvas) || !src.__ctx?.pixelData || !this.pixelData) return;
+    if (args.length > 3) return;
+    const dx = Number(args[1]) || 0;
+    const dy = Number(args[2]) || 0;
+    const op = this.globalCompositeOperation;
+    if (op !== "source-over" && op !== "destination-in") return;
+    const alpha = Math.max(0, Math.min(1, this.globalAlpha));
+    const sw = src.width;
+    const sh = src.height;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const s = src.__ctx.pixelData;
+    const d = this.pixelData;
+    for (let j = 0; j < sh; j += 1) {
+      const ty = dy + j;
+      if (ty < 0 || ty >= h) continue;
+      for (let i = 0; i < sw; i += 1) {
+        const tx = dx + i;
+        if (tx < 0 || tx >= w) continue;
+        const si = (j * sw + i) * 4;
+        const di = (ty * w + tx) * 4;
+        const sa = (s[si + 3] / 255) * alpha;
+        if (op === "destination-in") {
+          // 按源的 alpha 直接缩目标 alpha（真实 Canvas2D 语义）
+          d[di + 3] = Math.round(d[di + 3] * ((s[si + 3] / 255) * alpha));
+          continue;
+        }
+        if (sa <= 0) continue;
+        if (sa >= 1) {
+          d[di] = s[si];
+          d[di + 1] = s[si + 1];
+          d[di + 2] = s[si + 2];
+          d[di + 3] = s[si + 3];
+        } else {
+          const da = d[di + 3] / 255;
+          const oa = sa + da * (1 - sa);
+          for (let c = 0; c < 3; c += 1) {
+            d[di + c] = Math.round(
+              (s[si + c] * sa + d[di + c] * da * (1 - sa)) / (oa || 1),
+            );
+          }
+          d[di + 3] = Math.round(oa * 255);
+        }
+      }
+    }
   }
   /**
    * 可选的真实像素缓冲。默认 null —— 保持「替身不模拟光栅化」的项目惯例。

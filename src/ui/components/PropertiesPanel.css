@@ -80,3 +80,20 @@
   color: var(--text);
   border-color: var(--accent);
 }
+
+/* 矢量蒙版属性（浓度 / 羽化）：字段已落盘且渲染生效，这里给真控件 */
+.pp-vmask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--panel-soft, transparent);
+}
+.pp-vmask-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #d7d9de);
+}

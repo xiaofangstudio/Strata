@@ -26,6 +26,12 @@ export interface MattingParams {
   contrast: number;
   /** -100..100。 */
   shiftEdge: number;
+  /**
+   * 智能半径（PS「选择并遮住」必勾项）：勾选时边缘带内按局部清晰度
+   * 在小半径（清晰边缘）与大半径（模糊边缘）两个导引结果间自适应混合；
+   * 关掉后只用统一小半径 —— 硬边更锐利、发丝过渡更少。缺省开（对齐 PS）。
+   */
+  smartRadius?: boolean;
 }
 
 export const DEFAULT_MATTING_PARAMS: MattingParams = {
@@ -114,12 +120,17 @@ export function refineMask(
     const r = Math.min(64, Math.max(1, radius));
     const near = guidedFilterColor(guide, a, w, h, r, 1e-4);
     let far: Float32Array = near;
-    if (r < 64) {
+    const smart = params.smartRadius !== false;
+    if (smart && r < 64) {
       const r2 = Math.min(64, r * 2);
       far = guidedFilterColor(guide, a, w, h, r2, 1e-4);
     }
     for (let i = 0; i < n; i += 1) {
       if (band[i] <= 0) continue;
+      if (!smart) {
+        a[i] = near[i];
+        continue;
+      }
       const sharpness = Math.min(1, gradMean[i] / 0.08);
       a[i] = near[i] * sharpness + far[i] * (1 - sharpness);
     }

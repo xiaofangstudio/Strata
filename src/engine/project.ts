@@ -24,6 +24,7 @@ import {
 import { nextDocId, type StrataDoc } from "../core/document";
 import { isSelectionEmpty } from "../core/selection";
 import { normalizeChannelMask } from "../core/channelMask";
+import { normalizeVectorMask } from "../core/vectorMask";
 import type { AlphaChannel } from "../core/channels";
 import { nextAlphaChannelId } from "../core/channelOps";
 import { decodeImage } from "./image";
@@ -33,8 +34,8 @@ import { createSurface, mustCtx } from "./surface";
 export const STRATA_EXTENSION = "strata";
 
 const MAGIC = "STRATA-PROJECT";
-/** 5 = Alpha 通道（存储的选区）；4 = 图层组；3 = 文档选区；2 = 剪贴蒙版与图层样式。 */
-const VERSION = 5;
+/** 6 = 矢量蒙版 / 位深 / RAW（路径点列与结构字段）；5 = Alpha 通道；4 = 图层组；3 = 文档选区；2 = 剪贴蒙版与图层样式。读取一律按字段存在与否判断，老工程照常打开。 */
+const VERSION = 6;
 
 /** 落盘时的一个图层。像素与蒙版走 base64 PNG，结构走明文。 */
 interface FileLayer {
@@ -48,6 +49,8 @@ interface FileLayer {
   kind: LayerKind;
   adjust?: AdjustState;
   maskActive: boolean;
+  /** 矢量蒙版（路径点列 JSON）；未创建时省略 */
+  vectorMask?: unknown;
   /** 剪贴蒙版；未开启时省略 */
   clip?: boolean;
   /** 图层样式；为空时省略 */
@@ -110,6 +113,8 @@ interface ProjectFile {
   selection?: string;
   /** Alpha 通道（v5 起）：名字 + base64 PNG 遮罩；没有时省略 */
   alphaChannels?: { name: string; mask: string }[];
+  /** 真矢量工作路径（文字 > 创建工作路径，v6 起）；旧工程无此字段 */
+  workPathVector?: unknown;
 }
 
 /**
@@ -264,6 +269,7 @@ export async function encodeProject(doc: StrataDoc): Promise<Uint8Array> {
     // 调整图层与组都不占像素，不写 surface，省下整幅空白（或 1×1 占位）PNG
     if (l.kind === "pixel") fl.surface = canvasToB64(l.surface);
     if (l.mask) fl.mask = canvasToB64(l.mask);
+    if (l.vectorMask) fl.vectorMask = l.vectorMask;
     if (l.window) fl.window = l.window;
     if (l.smart) fl.smart = l.smart;
     if (l.smartRaw) fl.smartRaw = l.smartRaw;
@@ -290,6 +296,8 @@ export async function encodeProject(doc: StrataDoc): Promise<Uint8Array> {
   if (doc.selection && !isSelectionEmpty(doc.selection)) {
     file.selection = canvasToB64(doc.selection);
   }
+  // 真矢量工作路径：存路径点列 JSON，不存位图（分辨率无关）
+  if (doc.workPathVector) file.workPathVector = doc.workPathVector;
   // Alpha 通道跟着工程走：每条一张 PNG，旧版本没有这个字段也能正常打开
   if (doc.alphaChannels && doc.alphaChannels.length > 0) {
     file.alphaChannels = doc.alphaChannels.map((c) => ({
@@ -332,6 +340,7 @@ export async function decodeProject(bytes: Uint8Array): Promise<StrataDoc> {
       alphaLock: fl.alphaLock === true,
       mask,
       maskActive: fl.maskActive,
+      vectorMask: normalizeVectorMask(fl.vectorMask) ?? undefined,
       clip: !!fl.clip,
       styles: fl.styles ? fl.styles.map(cloneStyle) : [],
       blendIf: sanitizeBlendIf(fl.blendIf),
@@ -393,6 +402,7 @@ export async function decodeProject(bytes: Uint8Array): Promise<StrataDoc> {
     activeLayerId: active.id,
     selection,
     alphaChannels,
+    workPathVector: normalizeVectorMask(file.workPathVector) ?? undefined,
     dpi: file.dpi,
     bitsPerChannel: file.bitsPerChannel ?? 8,
     rawDevelop: file.rawDevelop,

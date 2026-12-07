@@ -135,7 +135,9 @@ import {
   toggleClip,
   toggleMaskActive,
   translateLayer,
-  trimToSelection,
+  trimDocumentEdges,
+  type TrimBasedOn,
+  type TrimEdges,
   ungroupLayers,
   updateLayer,
   addGradientFillLayer,
@@ -378,6 +380,15 @@ import { cloneSurface, createSurface, mustCtx, readPixels, writePixels } from ".
 import { patternTileFor } from "../engine/patternTiles";
 import { gaussianBlur } from "../engine/filters/kernels";
 import { samplePenPath, type PenPoint } from "../core/penPath";
+import {
+  newVectorMask,
+  normalizeVectorMask,
+  vectorMaskActive,
+  splitLoopsForMask,
+  hitVectorAnchor,
+  insertAnchorAt,
+} from "../core/vectorMask";
+import { rasterizeVectorMask } from "../engine/vectorMask";
 import { drawPenStroke } from "../engine/penStroke";
 import { blendWithSelection, toBuffer } from "../core/filterOps";
 import {
@@ -473,6 +484,7 @@ import ContentAwareFillDialog from "./components/ContentAwareFillDialog";
 import NewDocumentDialog from "./components/NewDocumentDialog";
 import type { NewDocSettings } from "../core/newDocSettings";
 import RefineEdgeDialog from "./components/RefineEdgeDialog";
+import TrimDialog from "./components/TrimDialog";
 import { filterDef } from "../engine/filters/defs";
 import { alphaChannelsOf, updateAlphaChannelMask } from "../core/channelOps";
 import InfoModals, { type InfoModalKind } from "./components/InfoModals";
@@ -837,6 +849,20 @@ export default function EditorShell({
   const [penSimulatePressure, setPenSimulatePressure] = useState(true);
   const penPathRef = useRef<PenPoint[]>([]);
   const penPathCursorRef = useRef<Point | null>(null);
+  /** 矢量蒙版路径编辑：双击缩略图进入，钢笔工具拖锚点 / Alt+点击删点 */
+  const vmEditRef = useRef<{ layerId: string; dragIdx: number; moved: boolean; live: Point | null } | null>(null);
+  useEffect(() => {
+    const enter = (e: Event) => {
+      const id = (e as CustomEvent<{ layerId: string }>).detail?.layerId;
+      if (!id) return;
+      vmEditRef.current = { layerId: id, dragIdx: -1, moved: false, live: null };
+      setTool("pen");
+      setToast("矢量蒙版路径编辑：拖锚点移动、Alt+点击删除、空白处点击添加；Esc 退出");
+      scheduleRenderRef.current();
+    };
+    window.addEventListener("strata:vm-edit", enter);
+    return () => window.removeEventListener("strata:vm-edit", enter);
+  }, []);
   /** 调整画笔：调整类型 / Add-Subtract / 蒙版叠加染色 */
   const [adjustBrush, setAdjustBrush] = useTuningState<AdjustBrushSettings>(DEFAULT_ADJUST_BRUSH);
   /** 形状工具参数（填充 / 描边 / 线宽），矩形 / 椭圆 / 直线共用一套 */
@@ -856,6 +882,8 @@ export default function EditorShell({
   const [palette, setPalette] = useState(false);
   const [modal, setModal] = useState<InfoModalKind>(null);
   const [sizeDialog, setSizeDialog] = useState<"image" | "canvas" | null>(null);
+  /** 图像 > 裁切（修边）对话框 */
+  const [trimOpen, setTrimOpen] = useState(false);
   /** 滤镜库：左侧选滤镜、右侧拖参数，实时预览，确定才落盘进历史 */
   const [gallery, setGallery] = useState(false);
   /** 滤镜参数弹窗：值为滤镜菜单 id（filter.blur.gaussianBlur 等），null 关闭 */
@@ -2973,6 +3001,50 @@ export default function EditorShell({
         return;
       }
 
+      // 矢量蒙版锚点编辑回显：路径 + 方块锚点（拖动中的点用 live ref）
+      const vmEditFrame = vmEditRef.current;
+      if (vmEditFrame && tool === "pen") {
+        const layer = doc.layers.find((l) => l.id === vmEditFrame.layerId);
+        const vm = layer?.vectorMask;
+        if (vm && vm.mode === "path" && vm.points.length > 0) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, c.width, c.height);
+          const k = dpr * scale;
+          ctx.setTransform(k, 0, 0, k, 0, 0);
+          const u = 1 / scale;
+          ctx.save();
+          ctx.strokeStyle = "#ffcf5a";
+          ctx.lineWidth = 2 * u;
+          const pts = vm.points.map((p, i) =>
+            vmEditFrame.dragIdx === i && vmEditFrame.live ? vmEditFrame.live : p,
+          );
+          const curve = samplePenPath(pts, 8);
+          ctx.beginPath();
+          ctx.moveTo(curve[0].x, curve[0].y);
+          for (let i = 1; i < curve.length; i += 1) ctx.lineTo(curve[i].x, curve[i].y);
+          if (vm.closed) ctx.closePath();
+          for (const hole of vm.holes ?? []) {
+            const hc = samplePenPath(hole, 8);
+            if (hc.length === 0) continue;
+            ctx.moveTo(hc[0].x, hc[0].y);
+            for (let i = 1; i < hc.length; i += 1) ctx.lineTo(hc[i].x, hc[i].y);
+            if (vm.closed) ctx.closePath();
+          }
+          ctx.stroke();
+          ctx.fillStyle = "#ffffff";
+          for (const anchor of pts) {
+            ctx.beginPath();
+            ctx.rect(anchor.x - 4 * u, anchor.y - 4 * u, 8 * u, 8 * u);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+          painted = true;
+          raf = requestAnimationFrame(paint);
+          return;
+        }
+      }
+
       // 钢笔路径回显：平滑曲线 + 锚点 + 到光标的橡皮筋，全部只在浮层上
       const penPts = penPathRef.current;
       if (tool === "pen" && penPts.length > 0) {
@@ -3818,8 +3890,43 @@ export default function EditorShell({
         return;
       }
       if (tool === "pen") {
-        // 钢笔逐点落锚：不进文档、不入历史，双击 / 右键才描边落库。
         const q = snapPoint(p.x, p.y);
+        // 矢量蒙版编辑模式：命中锚点则拖动；Alt+点击删点；空白处落新点。
+        const vmEdit = vmEditRef.current;
+        const vmLayer = vmEdit ? doc.layers.find((l) => l.id === vmEdit.layerId) : null;
+        const vm = vmLayer?.vectorMask;
+        if (vmEdit && vm && vm.mode === "path") {
+          const hit = hitVectorAnchor(vm.points, p.x, p.y, 8 / scale);
+          if (e.altKey && hit >= 0) {
+            // Alt+点击锚点 = 删除该锚点（PS 直接选择工具的语义）
+            const pts = vm.points.filter((_, i) => i !== hit);
+            if (pts.length < (vm.closed ? 3 : 2)) {
+              setToast("路径至少需要 3 个点（闭合）或 2 个点（开放）");
+              return;
+            }
+            onCommit(
+              updateLayer(doc, vmLayer!.id, { vectorMask: { ...vm, points: pts } }),
+              "删除矢量蒙版锚点",
+            );
+            return;
+          }
+          if (hit >= 0) {
+            vmEdit.dragIdx = hit;
+            vmEdit.moved = false;
+            vmEdit.live = { x: vm.points[hit].x, y: vm.points[hit].y };
+            return;
+          }
+          // 空白落新点：插到最近的边之后，保持路径顺序
+          const insertAt = insertAnchorAt(vm.points, p.x, p.y, vm.closed);
+          const pts = vm.points.slice();
+          pts.splice(insertAt, 0, q);
+          onCommit(
+            updateLayer(doc, vmLayer!.id, { vectorMask: { ...vm, points: pts } }),
+            "添加矢量蒙版锚点",
+          );
+          return;
+        }
+        // 钢笔逐点落锚：不进文档、不入历史，双击 / 右键才描边落库。
         if (e.altKey && penPathRef.current.length > 0) penPathRef.current.pop();
         else penPathRef.current.push(q);
         penPathCursorRef.current = q;
@@ -4203,7 +4310,14 @@ export default function EditorShell({
       // 钢笔：橡皮筋跟到光标，只改 ref + 重绘浮层
       if (tool === "pen") {
         const raw = docPoint(e);
-        penPathCursorRef.current = snapPoint(raw.x, raw.y);
+        const q = snapPoint(raw.x, raw.y);
+        penPathCursorRef.current = q;
+        // 矢量蒙版锚点拖拽：只更新 live ref，抬笔才落库一次
+        const vmEdit = vmEditRef.current;
+        if (vmEdit && vmEdit.dragIdx >= 0) {
+          vmEdit.live = q;
+          vmEdit.moved = true;
+        }
         scheduleRender();
         return;
       }
@@ -4372,6 +4486,23 @@ export default function EditorShell({
   const onUp = useCallback((e?: ReactPointerEvent<HTMLCanvasElement>) => {
     pickingRef.current = false;
     guideDragRef.current = null;
+    // 矢量蒙版锚点拖完：一步落库（拖动期只走 live ref，不重渲染整壳）
+    const vmEdit = vmEditRef.current;
+    if (vmEdit && vmEdit.dragIdx >= 0) {
+      const idx = vmEdit.dragIdx;
+      const live = vmEdit.live;
+      vmEdit.dragIdx = -1;
+      vmEdit.live = null;
+      if (live && vmEdit.moved) {
+        const layer = doc.layers.find((l) => l.id === vmEdit.layerId);
+        const vm = layer?.vectorMask;
+        if (vm) {
+          const pts = vm.points.map((p, i) => (i === idx ? { x: live.x, y: live.y } : p));
+          onCommit(updateLayer(doc, layer!.id, { vectorMask: { ...vm, points: pts } }), "移动矢量蒙版锚点");
+        }
+      }
+      return;
+    }
     // 径向中心拖完才写回选项：拖动时只走 ref，不重渲染整个编辑器
     if (radialDragRef.current) {
       radialDragRef.current = false;
@@ -6913,11 +7044,20 @@ export default function EditorShell({
               : fillDialog.color;
     doFill(color, fillDialog.opacity, {
       pattern: fillDialog.content === "pattern" ? patternTileFor(fillDialog.patternId) : null,
+      // 历史记录填充：取样上一步快照里同名层的像素（与历史画笔同一数据源）
+      source:
+        fillDialog.content === "history"
+          ? onPeekHistory(historyIndex - 1)?.layers.find(
+              (l) =>
+                l.id === (activeLayer(doc)?.id ?? "") ||
+                l.name === (activeLayer(doc)?.name ?? ""),
+            )?.surface ?? null
+          : null,
       blend: fillDialog.blend,
       preserveTransparency: fillDialog.preserveTransparency,
     });
     setFillDialog(null);
-  }, [bg, doFill, fillDialog]);
+  }, [bg, doFill, fillDialog, doc, onPeekHistory, historyIndex]);
 
   /**
    * 删除像素：有选区删选区，没选区清整层（对齐 PS —— 空选区时 Ctrl+X / Delete
@@ -6947,14 +7087,19 @@ export default function EditorShell({
 
   /* 内容识别填充已交给 ContentAwareFillDialog：工作区里可直接刷取样区，落库走引擎薄壳。 */
 
-  const doTrim = useCallback(() => {
-    const next = trimToSelection(doc);
-    if (next === doc) {
-      setError(zh.selection.empty);
-      return;
-    }
-    onCommit(next, zh.selection.trimmed);
-  }, [doc, onCommit]);
+  /** 图像 > 裁切：按对话框的基准与四边勾选修掉四周（不依赖选区）。 */
+  const submitTrim = useCallback(
+    (basedOn: TrimBasedOn, edges: TrimEdges) => {
+      const next = trimDocumentEdges(doc, basedOn, edges);
+      setTrimOpen(false);
+      if (!next) {
+        setToast(zh.dialog.trimNothing);
+        return;
+      }
+      onCommit(next, zh.selection.trimmed);
+    },
+    [doc, onCommit],
+  );
 
   /* ---------------------------------------------------- 剪切 / 复制 / 粘贴 */
 
@@ -7894,56 +8039,142 @@ export default function EditorShell({
           return { run: () => setToast("Strata 的形状本来就画在像素层上，已经是栅格状态") };
         case "layer.rasterize.fillContent":
           return { run: () => setToast("填充图层本身就是像素，没有需要栅格化的内容") };
-        case "layer.rasterize.vectorMask":
-          return { run: () => setToast("蒙版本身就是像素蒙版，已经是栅格状态") };
         case "layer.rasterize.video":
           return { run: () => setToast("当前层不是视频层") };
+        case "layer.rasterize.vectorMask":
+          return {
+            run: () => {
+              const cur0 = activeLayer(doc);
+              const vm = normalizeVectorMask(cur0?.vectorMask);
+              if (!cur0 || !vm) { setToast("当前层没有矢量蒙版可栅格化"); return; }
+              // 栅格化 = 把路径烘成像素蒙版，之后只能在蒙版上用画笔编辑（不再能改路径）。
+              const baked = rasterizeVectorMask(vm, doc.width, doc.height);
+              const mask = createSurface(doc.width, doc.height);
+              if (baked) mustCtx(mask).drawImage(baked, 0, 0);
+              // 已有像素蒙版时取交集，两个蒙版合为一个。
+              if (cur0.mask) {
+                const mc = mustCtx(mask);
+                mc.globalCompositeOperation = "destination-in";
+                mc.drawImage(cur0.mask, 0, 0);
+                mc.globalCompositeOperation = "source-over";
+              }
+              onCommit(
+                updateLayer(doc, cur0.id, {
+                  mask,
+                  maskActive: vm.enabled,
+                  vectorMask: undefined,
+                }),
+                "栅格化矢量蒙版",
+              );
+              setToast("矢量蒙版已转成像素蒙版，路径不再可编辑");
+            },
+          };
         case "layer.vectorMask.revealAll":
           return {
             run: () => {
               const cur0 = activeLayer(doc);
-              if (cur0?.mask) {
-                const m = createSurface(doc.width, doc.height);
-                const mc = mustCtx(m);
-                mc.fillStyle = "#ffffff";
-                mc.fillRect(0, 0, doc.width, doc.height);
-                onCommit(updateLayer(doc, cur0.id, { mask: m, maskActive: true }), "蒙版显示全部");
-                return;
-              }
-              onCommit(addMask(doc, "reveal"), "添加蒙版（显示全部）");
+              if (!cur0) return;
+              onCommit(updateLayer(doc, cur0.id, { vectorMask: newVectorMask("reveal") }), "矢量蒙版显示全部");
             },
           };
         case "layer.vectorMask.hideAll":
           return {
             run: () => {
               const cur0 = activeLayer(doc);
-              if (cur0?.mask) {
-                const m = createSurface(doc.width, doc.height);
-                onCommit(updateLayer(doc, cur0.id, { mask: m, maskActive: true }), "蒙版隐藏全部");
-                return;
-              }
-              onCommit(addMask(doc, "hide"), "添加蒙版（隐藏全部）");
+              if (!cur0) return;
+              onCommit(updateLayer(doc, cur0.id, { vectorMask: newVectorMask("hide") }), "矢量蒙版隐藏全部");
             },
           };
         case "layer.vectorMask.currentPath":
-          return { run: () => onCommit(addMaskFromSelection(doc), "由选区建立蒙版") };
+          return {
+            run: () => {
+              const cur0 = activeLayer(doc);
+              if (!cur0) return;
+              // 优先用文字 > 创建工作路径 生成的真矢量路径；否则用钢笔当前路径。
+              const wp = doc.workPathVector;
+              const fromWorkPath = wp && wp.mode === "path" && wp.points.length >= 3;
+              const pts = fromWorkPath ? wp.points : penPathRef.current;
+              if (pts.length < (fromWorkPath ? 3 : 2)) {
+                setToast("先用钢笔工具画一条路径，或用「文字 > 创建工作路径」");
+                return;
+              }
+              const vm = newVectorMask("path", pts, true);
+              if (fromWorkPath && wp.holes?.length) vm.holes = wp.holes;
+              onCommit(
+                updateLayer(doc, cur0.id, { vectorMask: vm }),
+                "由当前路径建立矢量蒙版",
+              );
+              if (!fromWorkPath) {
+                penPathRef.current = [];
+                penPathCursorRef.current = null;
+              }
+              setToast("已按当前路径建立矢量蒙版；可继续编辑路径");
+            },
+          };
+        case "layer.vectorMask.fromSelection":
+          return {
+            run: () => {
+              const cur0 = activeLayer(doc);
+              if (!cur0) return;
+              const sel = doc.selection;
+              if (!sel || isSelectionEmpty(sel)) {
+                setToast("先建立一个选区（或用形状工具画形状）");
+                return;
+              }
+              const img = mustCtx(sel).getImageData(0, 0, sel.width, sel.height);
+              const loops = traceAlphaLoops(img.data, img.width, img.height);
+              if (loops.length === 0) {
+                setToast("选区轮廓为空，建不出矢量蒙版");
+                return;
+              }
+              // 取面积最大的环作主轮廓，其余环作为洞（evenodd 镂空）。
+              const shape = splitLoopsForMask(loops);
+              const vm = newVectorMask("path", shape.points, true);
+              vm.holes = shape.holes.length > 0 ? shape.holes : undefined;
+              onCommit(
+                updateLayer(doc, cur0.id, { vectorMask: vm }),
+                "由选区建立矢量蒙版",
+              );
+              setToast("已把选区轮廓转成可缩放的矢量蒙版路径");
+            },
+          };
         case "layer.vectorMask.delete":
-          return { run: () => onCommit(removeMask(doc), "删除蒙版") };
+          return {
+            run: () => {
+              const cur0 = activeLayer(doc);
+              if (!cur0 || !cur0.vectorMask) { setToast("当前层没有矢量蒙版"); return; }
+              onCommit(updateLayer(doc, cur0.id, { vectorMask: undefined }), "删除矢量蒙版");
+            },
+          };
         case "layer.vectorMask.enabled":
           return {
-            run: () => onCommit(toggleMaskActive(doc), "切换蒙版启用"),
-            checked: activeLayer(doc)?.maskActive !== false,
+            run: () => {
+              const cur0 = activeLayer(doc);
+              if (!cur0) return;
+              const vm = normalizeVectorMask(cur0.vectorMask);
+              if (!vm) { setToast("当前层没有矢量蒙版"); return; }
+              onCommit(
+                updateLayer(doc, cur0.id, { vectorMask: { ...vm, enabled: !vm.enabled } }),
+                "切换矢量蒙版启用",
+              );
+            },
+            checked: vectorMaskActive(activeLayer(doc)?.vectorMask),
           };
         case "layer.vectorMask.linked":
           return {
             run: () => {
               const cur0 = activeLayer(doc);
               if (!cur0) return;
-              const nextLinked = cur0.maskLinked === false;
-              onCommit(updateLayer(doc, cur0.id, { maskLinked: nextLinked }), "矢量蒙版链接");
-              setToast(nextLinked ? "蒙版已与内容链接" : "蒙版已取消链接（移动内容时蒙版不动）");
+              const vm = normalizeVectorMask(cur0.vectorMask);
+              if (!vm) { setToast("当前层没有矢量蒙版"); return; }
+              const nextLinked = !vm.linked;
+              onCommit(
+                updateLayer(doc, cur0.id, { vectorMask: { ...vm, linked: nextLinked } }),
+                "矢量蒙版链接",
+              );
+              setToast(nextLinked ? "矢量蒙版已与内容链接" : "矢量蒙版已取消链接（移动内容时路径不动）");
             },
-            checked: activeLayer(doc)?.maskLinked !== false,
+            checked: normalizeVectorMask(activeLayer(doc)?.vectorMask)?.linked !== false,
           };
         case "layer.layerMask.linked":
           return {
@@ -9562,13 +9793,23 @@ export default function EditorShell({
         case "type.createWorkPath":
           return {
             run: withText((t) => {
-              // 没有矢量路径模型，把字形轮廓转成选区（选区就是 Strata 的路径）
+              // 真·工作路径：把字形轮廓描迹成文档坐标路径点列（分辨率无关、可编辑）。
               const outline = textOutlineSurface(t);
-              onCommit(
-                { ...setSelection(doc, outline), workPath: outline },
-                "创建工作路径",
-              );
-              setToast("已按字形轮廓建立工作路径（同时落成选区，可用「显示 > 目标路径」开关）");
+              const img = mustCtx(outline).getImageData(0, 0, outline.width, outline.height);
+              const loops = traceAlphaLoops(img.data, img.width, img.height);
+              if (loops.length === 0) {
+                setToast("这个文字层没有可描的字形轮廓");
+                return;
+              }
+              const shape = splitLoopsForMask(loops);
+              if (shape.points.length < 3) {
+                setToast("字形轮廓点不足，建不出工作路径");
+                return;
+              }
+              const vm = newVectorMask("path", shape.points, true);
+              vm.holes = shape.holes.length > 0 ? shape.holes : undefined;
+              onCommit({ ...doc, workPath: outline, workPathVector: vm }, "创建工作路径");
+              setToast("已按字形轮廓建立真矢量工作路径；可用「矢量蒙版 > 当前路径」套到图层");
             }),
           };
         case "type.convertToShape":
@@ -9934,7 +10175,7 @@ export default function EditorShell({
             },
           };
         case "image.trim":
-          return { run: doTrim };
+          return { run: () => setTrimOpen(true) };
         /* ------------------------ 第九批：颜色模式 / 应用图像 / 测量 */
         case "image.mode.bitmap":
           return { run: () => setImageOps("bitmap") };
@@ -11076,7 +11317,7 @@ export default function EditorShell({
     doPaste,
     doSelectAll,
     doSmooth,
-    doTrim,
+    submitTrim,
     dockOpen,
     exportPng,
     fg,
@@ -11168,6 +11409,13 @@ export default function EditorShell({
       return;
     }
     if (e.key === "Escape") {
+      // 矢量蒙版路径编辑：Esc 退出，拖拽未提交的改动直接丢弃
+      if (vmEditRef.current) {
+        vmEditRef.current = null;
+        setToast("已退出矢量蒙版路径编辑");
+        scheduleRenderRef.current();
+        return;
+      }
       // 回放中止：清掉临时画布与进度；录制中的这一条也一并作废
       if (playing || recordingActive) {
         setPlaying(false);
@@ -12368,6 +12616,11 @@ export default function EditorShell({
               // 切换活动层必须写回文档状态，不能只写画布预览 ref。
               // 用 props.onPreview（App.preview → setDocs）更新状态但不入撤销栈。
               onSelectLayer={(id) => {
+                // 切换图层时退出矢量蒙版路径编辑，避免编辑到旧层
+                if (vmEditRef.current && vmEditRef.current.layerId !== id) {
+                  vmEditRef.current = null;
+                  scheduleRenderRef.current();
+                }
                 if (doc.activeLayerId !== id) onPreview(selectLayer(doc, id));
               }}
               // 双击图层行 → 智能对象开「编辑源内容」，其余图层开样式（PS 的习惯）
@@ -15443,6 +15696,9 @@ export default function EditorShell({
           }
           onClose={() => setSizeDialog(null)}
         />
+      )}
+      {trimOpen && (
+        <TrimDialog onApply={submitTrim} onClose={() => setTrimOpen(false)} />
       )}
       {saveSelOpen && (
         <SaveSelectionDialog

@@ -10,6 +10,7 @@
  */
 import { createSurface, mustCtx } from "../engine/surface";
 import { contentBounds, type Bounds } from "../engine/warp";
+import { translateVectorMaskPoints } from "./vectorMask";
 import type { StrataDoc } from "./document";
 import type { StrataLayer } from "./layer";
 
@@ -61,6 +62,13 @@ function shiftLayer(doc: StrataDoc, layer: StrataLayer, dx: number, dy: number):
     if (l.kind !== "pixel") return l;
     const next: StrataLayer = { ...l, surface: shifted(l.surface, dx, dy) };
     if (l.mask && l.maskLinked !== false) next.mask = shifted(l.mask, dx, dy);
+    // 矢量蒙版有自己的链接开关：链接时路径点跟着内容一起平移。
+    if (l.vectorMask && l.vectorMask.linked !== false) {
+      next.vectorMask = {
+        ...l.vectorMask,
+        points: translateVectorMaskPoints(l.vectorMask.points, dx, dy),
+      };
+    }
     return next;
   };
   if (layer.kind === "group") {
