@@ -374,6 +374,7 @@ import {
 } from "../core/channels";
 import { autoOn } from "../engine/auto";
 import { composeDoc } from "../engine/compositor";
+import type { InkOverlay } from "../engine/compositor";
 import { composeForDisplay, shrinkSurfaceForDisplay } from "../engine/displayCompose";
 import { asRaster } from "../engine/raster";
 import { cloneSurface, createSurface, mustCtx, readPixels, writePixels } from "../engine/surface";
@@ -761,6 +762,24 @@ function TransformNumber({
       }}
     />
   );
+}
+
+/**
+ * 两个 hex 色按 t 混合（0 = a，1 = b）。
+ * 用于「双色混色」：落笔颜色里掺进背景色，一支笔就有一深一浅的过渡。
+ */
+function mixHex(a: string, b: string, t: number): string {
+  const rgb = (h: string): [number, number, number] => {
+    let s = h.replace("#", "");
+    if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+    const n = parseInt(s.slice(0, 6), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const ca = rgb(a);
+  const cb = rgb(b);
+  const k = Math.max(0, Math.min(1, t));
+  const hex = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return `#${hex(ca[0] + (cb[0] - ca[0]) * k)}${hex(ca[1] + (cb[1] - ca[1]) * k)}${hex(ca[2] + (cb[2] - ca[2]) * k)}`;
 }
 
 export default function EditorShell({
@@ -1541,6 +1560,13 @@ export default function EditorShell({
     maskOut?: HTMLCanvasElement;
   } | null>(null);
   const moveScratchRef = useRef<HTMLCanvasElement | null>(null);
+  /** 落笔中的墨迹层（comp 分辨率），跨帧累加，抬笔后丢弃 */
+  const inkLayerRef = useRef<HTMLCanvasElement | null>(null);
+  const inkPrevRef = useRef(false);
+  /** 本帧要叠的墨迹增量；null = 这一帧没有墨迹可叠 */
+  const inkInfoRef = useRef<InkOverlay | null>(null);
+  /** 这一笔已经合成过底图了吗（同一次落笔只整档合成一次） */
+  const inkStrokeRef = useRef<unknown>(null);
   /**
    * 一次拖拽期间**锁定**的合成比例档位。
    *
@@ -1871,9 +1897,11 @@ export default function EditorShell({
       cx.globalAlpha = 1;
       cx.globalCompositeOperation = "source-over";
       cx.filter = "none";
-      cx.imageSmoothingEnabled = true;
-      // 源（comp）已经按视图比例缩过，这里接近 1:1；high 在这个尺寸下
-      // 只是徒增开销（浏览器会走高质量分箱），medium 肉眼无差
+      /* 放大着看的时候（100% 以上，或高 DPI 下 100%）合成图封顶在文档 1:1，
+         再贴到屏幕上就是纯放大；这时还开着平滑插值，等于给整张画抹一层油。
+         只有缩小贴（合成图比屏幕还多）才插值去锯齿。 */
+      const mag = w / Math.max(1, comp.width);
+      cx.imageSmoothingEnabled = !(mag > 1.02 && zoomLiveRef.current >= 0.999);
       cx.imageSmoothingQuality = "medium";
       cx.clearRect(0, 0, w, h);
       /**
@@ -1881,6 +1909,42 @@ export default function EditorShell({
        * 这里若写 docW/docH 会把缩小图当成缩略图拉伸，反而糊。
        */
       cx.drawImage(comp, 0, 0, comp.width, comp.height, 0, 0, w, h);
+      /* 落笔中的墨迹：单独一层按 comp 分辨率累加，每帧只贴新落的笔尖，画布不重合成。
+         以前每帧是「整幅本层 + 整幅笔迹 + 整档合成」三张全幅画布在搬，24MP 的图上就是几百毫秒。 */
+      const ink = inkInfoRef.current;
+      if (ink) {
+        const iw = comp.width;
+        const ih = comp.height;
+        let layer = inkLayerRef.current;
+        if (!layer || layer.width !== iw || layer.height !== ih) {
+          layer = createSurface(iw, ih);
+          inkLayerRef.current = layer;
+          inkPrevRef.current = false;
+        }
+        const ic = mustCtx(layer);
+        if (!inkPrevRef.current) {
+          ic.setTransform(1, 0, 0, 1, 0, 0);
+          ic.globalAlpha = 1;
+          ic.globalCompositeOperation = "source-over";
+          ic.clearRect(0, 0, iw, ih);
+        }
+        inkPrevRef.current = true;
+        const sx = Math.max(0, ink.x0);
+        const sy = Math.max(0, ink.y0);
+        const sw = Math.max(0, Math.min(ink.surface.width, ink.x1) - sx);
+        const sh = Math.max(0, Math.min(ink.surface.height, ink.y1) - sy);
+        if (sw > 0 && sh > 0) {
+          ic.globalCompositeOperation = ink.erase ? "destination-out" : "source-over";
+          ic.globalAlpha = Math.max(0, Math.min(1, ink.opacity / 100));
+          ic.drawImage(ink.surface, sx, sy, sw, sh, sx * dispScale, sy * dispScale, sw * dispScale, sh * dispScale);
+          ic.globalAlpha = 1;
+          ic.globalCompositeOperation = "source-over";
+        }
+        cx.drawImage(layer, 0, 0, iw, ih, 0, 0, w, h);
+      } else if (inkPrevRef.current) {
+        inkPrevRef.current = false;
+        inkLayerRef.current = null;
+      }
       // 调整画笔 Overlay：只给蒙版覆盖区染色，不改合成结果、不进像素
       if (tool === "adjustmentBrush" && adjustBrush.overlay) {
         const aid = adjustPaintRef.current?.layerId ?? adjustTargetRef.current;
@@ -2189,6 +2253,28 @@ export default function EditorShell({
       present();
       return;
     }
+
+    /* 落笔增量（新内核）：本层在最顶上、只是普通笔画时，不再整幅「本层 + 笔迹」
+       抄一遍再整档合成 —— 每一帧只把新落的笔尖叠到屏幕上，底图只在落笔那一帧合成一次。
+       这是桌面端"画着有延迟"的主要来源：以前每帧搬三张全幅画布。 */
+    if (stroke && !offset && at === docNow.layers.length - 1 && tool !== "eraser") {
+      if (inkStrokeRef.current !== stroke) {
+        inkStrokeRef.current = stroke;
+        inkInfoRef.current = null;
+        inkPrevRef.current = false;
+        composeForDisplay(docNow, comp, dispScale);
+      }
+      const r = stroke.consumeInkRect();
+      inkInfoRef.current = {
+        surface: stroke.buffer,
+        erase: false,
+        opacity: brush.opacity,
+        ...(r ?? { x0: 0, y0: 0, x1: 0, y1: 0 }),
+      };
+      present();
+      return;
+    }
+    inkInfoRef.current = null;
 
     // 在像素上画：先单独合到暂存画布，这样橡皮的 destination-out 只作用于本层，
     // 不会啃掉下面的图层。
@@ -4030,7 +4116,7 @@ export default function EditorShell({
                 texture: "none" as const,
                 tip: "round" as const,
               }
-            : { ...brush, color: fg };
+            : { ...brush, color: brush.dualMix ? mixHex(fg, bg, brush.dualMix / 100) : fg };
         // 数位板：落笔时读取 tilt / twist / 擦除笔端；翻笔自动临时切橡皮擦
         const pen = penSampleOf(e.nativeEvent);
         const eraserEnd =

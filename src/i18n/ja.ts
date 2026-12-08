@@ -356,6 +356,11 @@ export const ja: Dict = {
     brushAngle: "角度",
     brushAngleHint: "楕円形の筆先の回転角度（度）。丸み 100% では変化しません",
     brushLib: "ブラシライブラリ",
+    brushGallery: "ブラシライブラリ",
+    brushGalleryHint: "ブラシライブラリを開く：515 本をカテゴリ別に、各ブラシに筆跡サンプル付き",
+    brushGallerySearch: "ブラシ名・カテゴリを検索",
+    brushGalleryEmpty: "該当するブラシがありません",
+
     brushLibSave: "ブラシとして保存",
     brushLibSaveHint: "現在のすべての筆先パラメーターを自分のブラシとして保存し、永続的に保持します",
     brushLibName: "ブラシ名",

@@ -356,6 +356,11 @@ export const fr: Dict = {
     brushAngle: "Angle",
     brushAngleHint: "Angle de rotation de la pointe elliptique (degrés) ; invisible à 100 % de rondeur",
     brushLib: "Bibliothèque de pinceaux",
+    brushGallery: "Bibliothèque de pinceaux",
+    brushGalleryHint: "Ouvrir la bibliothèque : 515 pinceaux par catégorie, chacun avec un échantillon de trait",
+    brushGallerySearch: "Chercher un pinceau ou une catégorie",
+    brushGalleryEmpty: "Aucun pinceau ne correspond",
+
     brushLibSave: "Enregistrer comme pinceau",
     brushLibSaveHint: "Enregistre tous les paramètres de pointe actuels comme votre propre pinceau, conservé définitivement",
     brushLibName: "Nom du pinceau",

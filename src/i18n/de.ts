@@ -356,6 +356,11 @@ export const de: Dict = {
     brushAngle: "Winkel",
     brushAngleHint: "Rotationswinkel der elliptischen Spitze (Grad); bei 100 % Rundheit unsichtbar",
     brushLib: "Pinselbibliothek",
+    brushGallery: "Pinselbibliothek",
+    brushGalleryHint: "Pinselbibliothek öffnen: 515 Pinsel nach Kategorie, jeder mit echter Strichprobe",
+    brushGallerySearch: "Pinsel oder Kategorie suchen",
+    brushGalleryEmpty: "Kein Pinsel gefunden",
+
     brushLibSave: "Als Pinsel speichern",
     brushLibSaveHint: "Alle aktuellen Spitzenparameter als eigenen Pinsel speichern, dauerhaft behalten",
     brushLibName: "Pinselname",

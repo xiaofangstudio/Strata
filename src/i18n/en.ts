@@ -360,6 +360,11 @@ export const en: Dict = {
     brushAngle: "Angle",
     brushAngleHint: "Rotation angle of the elliptical tip (degrees); invisible at 100% roundness",
     brushLib: "Brush Library",
+    brushGallery: "Brush Library",
+    brushGalleryHint: "Open the brush library: 515 brushes by category, each with a live stroke sample",
+    brushGallerySearch: "Search brush or category",
+    brushGalleryEmpty: "No brush matches",
+
     brushLibSave: "Save as Brush",
     brushLibSaveHint: "Save all current tip parameters as your own brush, kept permanently",
     brushLibName: "Brush Name",

@@ -855,6 +855,7 @@ export function BrushLibrary({
           </div>
         </div>
       )}
+
     </div>
   );
 }

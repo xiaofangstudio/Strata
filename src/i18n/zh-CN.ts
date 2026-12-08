@@ -361,6 +361,11 @@ export const zhCN = {
     brushAngle: "角度",
     brushAngleHint: "椭圆笔尖的旋转角度（度），圆度为 100% 时看不出变化",
     brushLib: "画笔库",
+    brushGallery: "笔刷库",
+    brushGalleryHint: "打开笔刷库：515 支按分类排开，每支都配一张笔迹小样",
+    brushGallerySearch: "搜索笔刷名或分类",
+    brushGalleryEmpty: "没有符合条件的笔刷",
+
     brushLibSave: "存为画笔",
     brushLibSaveHint: "把当前全部笔形参数存成一支自己的画笔，长期保留",
     brushLibName: "画笔名称",

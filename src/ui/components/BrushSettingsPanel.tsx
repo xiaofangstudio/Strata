@@ -92,6 +92,14 @@ const COLOR_FIELDS: NumField[] = [
   { key: "hueJitter", label: zh.options.hueJitter, hint: zh.options.hueJitterHint, min: 0, max: 100, suffix: "%" },
   { key: "saturationJitter", label: bp.saturationJitter, hint: bp.saturationJitterHint, min: 0, max: 100, suffix: "%" },
   { key: "brightnessJitter", label: bp.brightnessJitter, hint: bp.brightnessJitterHint, min: 0, max: 100, suffix: "%" },
+  {
+    key: "dualMix",
+    label: "混色",
+    hint: "落笔颜色按这个比例掺进背景色：一支笔画出一深一浅的过渡，0 = 纯前景色",
+    min: 0,
+    max: 100,
+    suffix: "%",
+  },
 ];
 
 const TRANSFER_FIELDS: NumField[] = [

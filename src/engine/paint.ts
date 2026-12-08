@@ -70,6 +70,11 @@ export interface BrushSettings {
   textureDepth: number;
   /** 颜色抖动 0–100（%）：每个笔尖在色相环上随机偏移，画出彩色颗粒 */
   hueJitter: number;
+  /**
+   * 双色混色 0–100：落笔颜色按这个比例掺进背景色（0 = 纯前景色）。
+   * 一支笔就有一深一浅两个色的过渡，不用来回换色。
+   */
+  dualMix?: number;
   /** 硬度 0–100：100 为实边，0 为完全羽化 */
   hardness: number;
   /** 不透明度 0–100，作用于整笔 */
@@ -179,6 +184,7 @@ export const DEFAULT_BRUSH: BrushSettings = {
   textureScale: 100,
   textureDepth: 0,
   hueJitter: 0,
+  dualMix: 0,
   hardness: 80,
   opacity: 100,
   flow: 100,
@@ -961,6 +967,11 @@ export class Stroke {
   private minY = Infinity;
   private maxX = -Infinity;
   private maxY = -Infinity;
+  /* 增量贴图包围盒：自上次 consumeInkRect() 起新落的笔尖范围 */
+  private inkMinX = Infinity;
+  private inkMinY = Infinity;
+  private inkMaxX = -Infinity;
+  private inkMaxY = -Infinity;
 
   constructor(
     width: number,
@@ -1127,8 +1138,23 @@ export class Stroke {
       if (still && !this.catchUp) return;
       // 指数低通：按真实时间归一化，事件频率不影响手感
       const fac = 1 - expDecay(this.slowTracking, 100 * dtime);
+      const targetX = x;
+      const targetY = y;
       x = this.x + (x - this.x) * fac;
       y = this.y + (y - this.y) * fac;
+      /* 快速拖笔时「追赶上限」：低通按时间常数留下一个距离滞后，速度越快滞后
+         越长（就是笔尖追不上笔的那股黏滞）。画面上的滞后只要不超过半个笔尖宽
+         就看不出差别，超了就按这个上限把虚拟光标往输入点推一把——慢笔完全不
+         受影响，快笔立刻跟上。手机上这个手感差距尤其明显。 */
+      const lagX = targetX - x;
+      const lagY = targetY - y;
+      const lag = Math.hypot(lagX, lagY);
+      const maxLag = Math.max(2.5, this.baseRadius * 1.1);
+      if (lag > maxLag) {
+        const k = 1 - maxLag / lag;
+        x += lagX * k;
+        y += lagY * k;
+      }
     }
 
     let dtimeLeft = dtime;
@@ -1381,6 +1407,30 @@ export class Stroke {
     if (y - pad < this.minY) this.minY = y - pad;
     if (x + pad > this.maxX) this.maxX = x + pad;
     if (y + pad > this.maxY) this.maxY = y + pad;
+    /* 顺带记下「自上次取走之后新落的笔尖」的包围盒：
+       显示层靠它做增量贴图，一帧只贴一小块，不再整档重合成。 */
+    const ip = r + 6;
+    if (x - ip < this.inkMinX) this.inkMinX = x - ip;
+    if (y - ip < this.inkMinY) this.inkMinY = y - ip;
+    if (x + ip > this.inkMaxX) this.inkMaxX = x + ip;
+    if (y + ip > this.inkMaxY) this.inkMaxY = y + ip;
+  }
+
+  /**
+   * 取走「自上次取走之后新落的笔尖」的包围盒（文档坐标，已裁到画布内）。
+   * 没有新笔尖就返回 null。
+   */
+  consumeInkRect(): { x0: number; y0: number; x1: number; y1: number } | null {
+    if (this.inkMinX === Infinity) return null;
+    const x0 = Math.max(0, Math.floor(this.inkMinX));
+    const y0 = Math.max(0, Math.floor(this.inkMinY));
+    const x1 = Math.min(this.buf.width, Math.ceil(this.inkMaxX));
+    const y1 = Math.min(this.buf.height, Math.ceil(this.inkMaxY));
+    this.inkMinX = Infinity;
+    this.inkMinY = Infinity;
+    this.inkMaxX = -Infinity;
+    this.inkMaxY = -Infinity;
+    return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
   }
 
   /**

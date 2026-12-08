@@ -1,0 +1,235 @@
+/* 笔刷库浮层（顶栏预设排的「展开」）。
+   与其它弹出面板同一套玻璃质感：抬高一层、细边框、靠阴影分层，
+   不做整块新面板 —— 它只是选项条那排笔刷的展开视图。 */
+
+.bgl-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-2, 6px);
+  background: var(--surface, transparent);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bgl-open:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.bgl-open.is-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bgl-open-arrow {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.bgl {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.bgl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.bgl-head strong {
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+
+.bgl-num {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+}
+
+.bgl-search {
+  margin-left: auto;
+  width: 168px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--text);
+  background: var(--surface, transparent);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+}
+
+.bgl-search:focus {
+  border-color: var(--accent);
+}
+
+.bgl-search::placeholder {
+  color: var(--text-dim);
+}
+
+.bgl-x {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bgl-x:hover {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.bgl-cats {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  padding: 2px 0 4px;
+  overscroll-behavior-x: contain;
+}
+
+.bgl-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bgl-cat i {
+  font-style: normal;
+  font-size: 9.5px;
+  opacity: 0.7;
+}
+
+.bgl-cat:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.bgl-cat.is-on {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.bgl-grid {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+  align-content: start;
+}
+
+.bgl-card {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 2px;
+  width: 168px;
+  padding: 4px 4px 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.bgl-card:hover {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+}
+
+.bgl-face {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 160px;
+  height: 44px;
+  border-radius: 6px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.bgl-face img {
+  width: 160px;
+  height: 44px;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+/* 还没渲染出来：一道浅浅的骨架笔迹，避免卡片歪/高度跳 */
+.bgl-wait {
+  display: block;
+  width: 118px;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.06));
+}
+
+.bgl-name {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+
+.bgl-empty {
+  margin: 8px 0 4px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+/* 深色主题下小样的白底会跳出来，压一层浅灰更接近画布 */
+@media (prefers-color-scheme: dark) {
+  .bgl-face {
+    background: #f4f5f7;
+  }
+}

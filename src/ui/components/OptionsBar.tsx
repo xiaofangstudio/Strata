@@ -67,6 +67,7 @@ import {
 } from "./controls";
 import NumericField from "./NumericField";
 import ToolIcon from "./ToolIcon";
+import { BrushGalleryButton } from "./BrushGallery";
 import "./OptionsBar.css";
 
 interface Props {
@@ -744,6 +745,7 @@ function buildControls(tool: ToolId, c: Ctx): Built {
       main: [
         <BrushTipPreview key="tip" brush={c.brush} isEraser={isEraser} />,
         <BrushPresetGroup key="preset" brush={c.brush} onPatch={c.onBrush} />,
+        <BrushGalleryButton key="gallery" brush={c.brush} onPatch={c.onBrush} />,
         <ColorField
           key="color"
           label={zh.options.color}

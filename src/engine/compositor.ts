@@ -242,6 +242,25 @@ function applyAdjust(
 export interface LayerOverride {
   index: number;
   layer: StrataLayer;
+  /**
+   * 落笔中的「墨迹增量」。有它时显示层不必整档重合成：
+   * 静止画面照旧画一遍，再按脏矩形把这层笔迹叠上去。
+   */
+  ink?: InkOverlay | null;
+}
+
+export interface InkOverlay {
+  /** 全分辨率笔迹缓冲（透明底，颜色与流量都已烘进去） */
+  surface: HTMLCanvasElement;
+  /** 橡皮：叠的时候用 destination-out */
+  erase: boolean;
+  /** 笔刷不透明度 0–100 */
+  opacity: number;
+  /** 本帧新增笔迹的脏矩形（文档坐标，右/下开区间）；零面积表示「这一笔还没松手，只是没新笔尖」 */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 /**
