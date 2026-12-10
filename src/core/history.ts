@@ -188,4 +188,16 @@ export class History {
     this.entries = [];
     this.cursor = -1;
   }
+
+  /**
+   * 当前栈里所有快照合计占多少字节（状态栏「内存」要用真实值）。
+   *
+   * 只在被问到的时候算一遍 —— 步数最多几十步，遍历成本可以忽略，
+   * 比在 commit/trim 里维护一个累计数省心，也不会因为漏改一处就长期算错。
+   */
+  get bytes(): number {
+    let n = 0;
+    for (const e of this.entries) n += this.entryBytes(e);
+    return n;
+  }
 }

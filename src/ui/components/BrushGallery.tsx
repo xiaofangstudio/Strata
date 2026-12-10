@@ -17,15 +17,38 @@ import "./BrushGallery.css";
 
 const CARD_W = 168;
 const CARD_H = 46;
+/** 虚拟分类：不写进 515 支大库，只记最近用过的，按使用顺序倒排。 */
+const RECENT_CAT = "最近";
+const RECENT_KEY = "strata.brush.recent";
+
+function readRecent(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_KEY);
+    const arr = raw ? (JSON.parse(raw) as unknown) : null;
+    return Array.isArray(arr) ? arr.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** 一支笔的卡片：图片先取缓存，没有就排队渲染（分批 4 张，避免一次卡住）。 */
+/** 卡片是否就是"当前这套参数"：只比 patch 里出现的键（未写的键不参与判定）。 */
+function matchesBrush(brush: BrushSettings, patch: Partial<BrushSettings>): boolean {
+  const keys = Object.keys(patch) as (keyof BrushSettings)[];
+  if (keys.length === 0) return false;
+  return keys.every((k) => brush[k] === patch[k]);
+}
+
 function BrushCard({
   brush: item,
   color,
+  active,
   onPick,
 }: {
   brush: LibBrush;
   color: string;
+  /** 当前正在用的那支 */
+  active?: boolean;
   onPick: () => void;
 }) {
   const [src, setSrc] = useState<string | null>(() => cachedSample(item.patch, color, CARD_W, CARD_H));
@@ -51,7 +74,8 @@ function BrushCard({
   return (
     <button
       type="button"
-      className="bgl-card"
+      className={active ? "bgl-card is-on" : "bgl-card"}
+      aria-pressed={active ? true : false}
       title={`${item.name} · ${item.cat}`}
       onClick={onPick}
     >
@@ -66,28 +90,40 @@ function BrushCard({
 export default function BrushGallery({
   brush,
   onPatch,
-  anchor,
+  anchor = null,
   onClose,
+  docked = false,
 }: {
   brush: BrushSettings;
   onPatch: (patch: Partial<BrushSettings>) => void;
-  anchor: HTMLElement | null;
-  onClose: () => void;
+  anchor?: HTMLElement | null;
+  onClose?: () => void;
+  /** 嵌进右侧面板坞：不浮动、不 portal、不吃 Esc、宽度按容器自适应 */
+  docked?: boolean;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [cat, setCat] = useState(BRUSH_CATEGORIES[0]);
   const [q, setQ] = useState("");
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxH: number } | null>(null);
+  const [recent, setRecent] = useState<string[]>(readRecent);
+  /** 刚点过的那支：参数相似的两支笔才不会一起亮（改过参数自动失效） */
+  const [pickedId, setPickedId] = useState<string | null>(null);
 
   const list = useMemo(() => {
     const kw = q.trim();
     if (kw) {
       return LIBRARY_BRUSHES.filter((b) => b.name.includes(kw) || b.cat.includes(kw));
     }
+    if (cat === RECENT_CAT) {
+      return recent
+        .map((id) => LIBRARY_BRUSHES.find((b) => b.id === id))
+        .filter((b): b is LibBrush => Boolean(b));
+    }
     return LIBRARY_BRUSHES.filter((b) => b.cat === cat);
-  }, [cat, q]);
+  }, [cat, q, recent]);
 
   useLayoutEffect(() => {
+    if (docked) return;
     const place = (): void => {
       const r = anchor?.getBoundingClientRect();
       const vw = window.innerWidth;
@@ -105,16 +141,17 @@ export default function BrushGallery({
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", place);
     };
-  }, [anchor]);
+  }, [anchor, docked]);
 
   useEffect(() => {
+    if (docked) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onClose?.();
     };
     const onDown = (e: MouseEvent): void => {
       const t = e.target as Node;
       if (ref.current?.contains(t) || anchor?.contains(t)) return;
-      onClose();
+      onClose?.();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onDown, true);
@@ -122,25 +159,35 @@ export default function BrushGallery({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onDown, true);
     };
-  }, [anchor, onClose]);
+  }, [anchor, onClose, docked]);
 
   const apply = (b: LibBrush): void => {
     onPatch({ ...BRUSH_DYNAMIC_DEFAULTS, ...b.patch, color: brush.color });
+    setPickedId(b.id);
+    const next = [b.id, ...recent.filter((id) => id !== b.id)].slice(0, 16);
+    setRecent(next);
+    try {
+      window.localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+      /* 存不下就只在本次会话里记 */
+    }
   };
 
   // 卡片墙按列宽算行数：168 + 8 间距
-  const cols = pos ? Math.max(2, Math.floor((pos.width - 24) / (CARD_W + 8))) : 4;
+  const cols = docked ? 2 : pos ? Math.max(2, Math.floor((pos.width - 24) / (CARD_W + 8))) : 4;
 
-  return createPortal(
+  const body = (
     <div
       ref={ref}
-      className="bgl"
+      className={docked ? "bgl is-docked" : "bgl"}
       style={
-        pos
-          ? { left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxH }
-          : { left: 0, top: 0, width: 640, visibility: "hidden" }
+        docked
+          ? undefined
+          : pos
+            ? { left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxH }
+            : { left: 0, top: 0, width: 640, visibility: "hidden" }
       }
-      role="dialog"
+      role={docked ? "region" : "dialog"}
       aria-label={zh.options.brushGallery}
     >
       <div className="bgl-head">
@@ -156,17 +203,28 @@ export default function BrushGallery({
             if (e.key === "Escape") {
               e.stopPropagation();
               if (q) setQ("");
-              else onClose();
+              else onClose?.();
             }
           }}
         />
-        <button type="button" className="bgl-x" aria-label="关闭" onClick={onClose}>
-          ×
-        </button>
+        {docked ? null : (
+          <button type="button" className="bgl-x" aria-label="关闭" onClick={onClose}>
+            ×
+          </button>
+        )}
       </div>
 
       {!q && (
         <div className="bgl-cats">
+          <button
+            key={RECENT_CAT}
+            type="button"
+            className={cat === RECENT_CAT ? "bgl-cat is-on" : "bgl-cat"}
+            onClick={() => setCat(RECENT_CAT)}
+          >
+            {RECENT_CAT}
+            <i>{recent.length}</i>
+          </button>
           {BRUSH_CATEGORIES.map((c) => (
             <button
               key={c}
@@ -183,16 +241,26 @@ export default function BrushGallery({
 
       <div
         className="bgl-grid"
-        style={{ gridTemplateColumns: `repeat(${cols}, ${CARD_W}px)` }}
+        style={{ gridTemplateColumns: docked ? "repeat(2, minmax(0, 1fr))" : `repeat(${cols}, ${CARD_W}px)` }}
       >
         {list.map((b) => (
-          <BrushCard key={b.id} brush={b} color={brush.color} onPick={() => apply(b)} />
+          <BrushCard
+            key={b.id}
+            brush={b}
+            color={brush.color}
+            active={matchesBrush(brush, b.patch) && (!pickedId || pickedId === b.id)}
+            onPick={() => apply(b)}
+          />
         ))}
       </div>
       {q && list.length === 0 && <p className="bgl-empty">{zh.options.brushGalleryEmpty}</p>}
-    </div>,
-    document.body,
+      {!q && cat === RECENT_CAT && list.length === 0 && (
+        <p className="bgl-empty">还没用过笔刷：挑一支画两笔，它就会排在这里</p>
+      )}
+    </div>
   );
+
+  return docked ? body : createPortal(body, document.body);
 }
 
 /**

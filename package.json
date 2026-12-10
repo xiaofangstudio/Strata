@@ -1,7 +1,7 @@
 {
   "name": "strata",
   "private": true,
-  "version": "2.8.0",
+  "version": "3.0.19",
   "type": "module",
   "description": "Strata · Windows 优先、全中文、永久免费开源（MIT）的修图与绘画工具",
   "license": "MIT",
@@ -13,6 +13,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "tauri:build:win": "tauri build --bundles nsis",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e:gpu": "node tests/e2e/webgpu-compose.mjs",
@@ -38,3 +39,9 @@
     "vitest": "^5.0.3"
   }
 }
+
+
+
+
+
+

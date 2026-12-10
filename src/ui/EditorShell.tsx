@@ -78,6 +78,7 @@ import {
 import {
   addAdjustLayer,
   addLocalGradeLayer,
+  applyGradientMask,
   selectLayer,
   applyGradeWindow,
   addFillLayer,
@@ -192,6 +193,7 @@ import {
   fadeDocument,
   revealAll,
   setColorMode,
+  toRgbDocument,
   setLayerSelection,
   applyDataSet,
 } from "../core/imageOps";
@@ -201,6 +203,7 @@ import UtilityPanel, { type PanelKind } from "./components/UtilityPanel";
 import CompareView, { type CompareLayout } from "./components/CompareView";
 import GradePanel, { type GradeOverlayState } from "./components/GradePanel";
 import GradeWindowOverlay from "./components/GradeWindowOverlay";
+import CropOverlay, { setCropOverlayBox } from "./components/CropOverlay";
 import AdjustDialog from "./components/AdjustDialog";
 import RotateCanvasDialog from "./components/RotateCanvasDialog";
 import type { CanvasPickCallback, CanvasPickRequest } from "./components/LevelsEditor";
@@ -223,7 +226,7 @@ import {
   buildAdjustedDoc,
   cropToContent,
   deleteEmptyLayers,
-  fitImage,
+  fitImageToBounds,
   flattenAllMasks,
   flattenAllStyles,
   placeAsSmart,
@@ -378,6 +381,15 @@ import type { InkOverlay } from "../engine/compositor";
 import { composeForDisplay, shrinkSurfaceForDisplay } from "../engine/displayCompose";
 import { asRaster } from "../engine/raster";
 import { cloneSurface, createSurface, mustCtx, readPixels, writePixels } from "../engine/surface";
+import {
+  combinePaths,
+  fillPathSurface,
+  makeDocPath,
+  nextPathName,
+  pathToSelection,
+  selectionToPath,
+  strokePathSurface,
+} from "../engine/paths";
 import { patternTileFor } from "../engine/patternTiles";
 import { gaussianBlur } from "../engine/filters/kernels";
 import { samplePenPath, type PenPoint } from "../core/penPath";
@@ -398,11 +410,22 @@ import {
   floodFill,
   gradientFill,
   pickColor,
+  pickColorArea,
   type BrushSettings,
   type GradientStyle,
 } from "../engine/paint";
 import { DEFAULT_MIXER, MixerStroke, type MixerSettings } from "../engine/mixerBrush";
 import { penSampleOf, penPressureOf } from "../engine/pen";
+import { curvePressure } from "../engine/input/pressureCurve";
+import { penActionFor } from "../engine/input/penButtons";
+import { getSampleSize } from "../engine/input/eyedropperSample";
+import { perfFloor } from "../engine/input/perfMode";
+import {
+  velocityEnabled,
+  velocityPressure,
+  resetVelocityPressure,
+  releaseVelocityPressure,
+} from "../engine/input/mouseVelocity";
 import {
   DEFAULT_RETOUCH,
   RetouchStroke,
@@ -465,6 +488,75 @@ import {
   type MenuResolver,
   type MenuState,
 } from "./components/menuCatalog";
+import { RAW as MENU_RAW } from "./components/menuCatalog.data";
+
+/**
+ * 菜单表里的 accelerator → 命令 id。
+ *
+ * 菜单右侧一直显示着「Ctrl+I」「Ctrl+L」这些提示，但键盘上按下去过去没有任何
+ * 反应（提示是目录里抄来的，分发没人做）。这张表就是补上那根线：菜单里写了什么
+ * 快捷键，键盘上就真的能按出什么。冲突按目录顺序先到先得。
+ */
+function normalizeAccel(text: string): string {
+  if (!text) return "";
+  const raw = text.replace(/\s+/g, "");
+  if (!raw.includes("+")) {
+    // 无修饰键：只接受功能键，避免和工具字母键抢
+    return /^f\d{1,2}$/i.test(raw) ? raw.toLowerCase() : "";
+  }
+  let ctrl = false;
+  let alt = false;
+  let shift = false;
+  let key = "";
+  for (const part of raw.split("+")) {
+    const lo = part.toLowerCase();
+    if (lo === "ctrl" || lo === "cmd" || lo === "command" || lo === "⌘") ctrl = true;
+    else if (lo === "alt" || lo === "option" || lo === "⌥") alt = true;
+    else if (lo === "shift" || lo === "⇧") shift = true;
+    else if (part) key = lo;
+  }
+  if (!key) return "";
+  const out: string[] = [];
+  if (ctrl) out.push("ctrl");
+  if (alt) out.push("alt");
+  if (shift) out.push("shift");
+  out.push(key);
+  return out.join("+");
+}
+
+const ACCEL_MAP: Map<string, string> = (() => {
+  const map = new Map<string, string>();
+  /**
+   * 目录里 Ctrl+Alt+P 被两条命令共用：File/Close Others 与 数位板诊断。
+   * 前者一按就把其它文档全关掉，代价太大 —— 让给数位板诊断（它正是走这里的那条
+   * 键盘专线，见 keydown 里的处理），关闭其它文档留在菜单里点。
+   */
+  const reserved = new Set(["ctrl+alt+p"]);
+  for (const row of MENU_RAW) {
+    const [, , shortcut, id] = row;
+    if (!shortcut || !id || id === "---") continue;
+    const k = normalizeAccel(shortcut);
+    if (!k || reserved.has(k) || map.has(k)) continue;
+    map.set(k, id);
+  }
+  return map;
+})();
+
+function eventAccel(e: KeyboardEvent): string {
+  let key = e.key;
+  if (!key || key === "Unidentified") key = e.code || "";
+  const lo = key.length === 1 ? key.toLowerCase() : key.toLowerCase();
+  if (!lo) return "";
+  if (!(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) {
+    return /^f\d{1,2}$/.test(lo) ? lo : "";
+  }
+  const out: string[] = [];
+  if (e.ctrlKey || e.metaKey) out.push("ctrl");
+  if (e.altKey) out.push("alt");
+  if (e.shiftKey) out.push("shift");
+  out.push(lo);
+  return out.join("+");
+}
 import {
   probeReelix,
   sendToReelix,
@@ -486,6 +578,13 @@ import NewDocumentDialog from "./components/NewDocumentDialog";
 import type { NewDocSettings } from "../core/newDocSettings";
 import RefineEdgeDialog from "./components/RefineEdgeDialog";
 import TrimDialog from "./components/TrimDialog";
+import ConditionalModeDialog from "./components/ConditionalModeDialog";
+import FitImageDialog from "./components/FitImageDialog";
+import ContactSheetDialog, { type ContactSheetOptions } from "./components/ContactSheetDialog";
+import SmartFilterBlendDialog from "./components/SmartFilterBlendDialog";
+import InterpretFootageDialog from "./components/InterpretFootageDialog";
+import { applyConditionalMode } from "../core/conditionalMode";
+import type { ColorModeId, ColorModeOptions } from "../core/imageOps";
 import { filterDef } from "../engine/filters/defs";
 import { alphaChannelsOf, updateAlphaChannelMask } from "../core/channelOps";
 import InfoModals, { type InfoModalKind } from "./components/InfoModals";
@@ -517,6 +616,10 @@ import RightDock, {
 } from "./components/RightDock";
 import OptionsBar from "./components/OptionsBar";
 import BrushSettingsPanel from "./components/BrushSettingsPanel";
+import { PenDiagnostics } from "./components/PenDiagnostics";
+import GuidesPanel from "./components/GuidesPanel";
+import BrushGallery from "./components/BrushGallery";
+import InfoPanel, { type InfoSnapshot } from "./components/InfoPanel";
 import Preferences, { type PrefPage } from "./components/Preferences";
 import { parseManifest, type ParsedPlugin } from "../core/pluginHost";
 import {
@@ -634,6 +737,8 @@ interface Props {
   onPeekHistory: (index: number) => StrataDoc | null;
   /** 撤销栈变更计数，仅用于驱动重渲染 */
   revision: number;
+  /** 撤销栈当前占用的真实字节数（状态栏「内存」用） */
+  historyBytes?: number;
 }
 
 type WorkspaceId = "photo" | "paint";
@@ -673,8 +778,25 @@ const SHAPE_KIND: Record<string, ShapeKind> = {
  * 指针压感：笔用真实压力，鼠标 / 触摸退回 0.5，保证笔触粗细稳定。
  * `usePressure=false` 时一律 0.5 —— 选项条里关掉「压感」就是这条分支。
  */
-function pressureFrom(ev: { pressure?: number; pointerType?: string }, usePressure: boolean): number {
-  return penPressureOf(penSampleOf(ev), usePressure);
+function pressureFrom(
+  ev: {
+    pressure?: number;
+    pointerType?: string;
+    clientX?: number;
+    clientY?: number;
+    timeStamp?: number;
+  },
+  usePressure: boolean,
+): number {
+  /* 没有数位板时鼠标只有 0.5 一个压力值，线画出来是等宽的棍子。
+     这里按运笔速度补一笔"笔压"：快画变细、慢画压粗，笔锋才有起落。 */
+  if (usePressure && ev.pointerType === "mouse" && velocityEnabled()) {
+    const v = velocityPressure(ev.clientX ?? 0, ev.clientY ?? 0, ev.timeStamp ?? performance.now());
+    return curvePressure(Math.max(0.0001, v));
+  }
+  const raw = penPressureOf(penSampleOf(ev), usePressure);
+  // 板子原始压力先过用户曲线：PS/Krita 的手感可调就在这一层，0 仍然保持 0
+  return raw <= 0 ? raw : curvePressure(raw);
 }
 
 /** 修饰键临时接管选区组合方式（松开就回到选项条里选的那一档）。 */
@@ -806,12 +928,16 @@ export default function EditorShell({
   historyIndex,
   onHistoryJump,
   onPeekHistory,
+  historyBytes = 0,
 }: Props) {
   const prefs = usePrefs();
   /** 原生 wheel 监听挂在 mount 时，偏好必须经 ref 读，否则「自然滚动」永远停在旧值。 */
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const [tool, setTool] = useState<ToolId>("move");
+  /* 给事件监听器读最新工具用（wheel / keydown 的闭包比 state 老一帧） */
+  const toolLiveRef = useRef<ToolId>(tool);
+  toolLiveRef.current = tool;
   const [workspace, setWorkspace] = useState<WorkspaceId>("photo");
   const [fg, setFg] = useState("#17171c");
   const [bg, setBg] = useState("#ffffff");
@@ -903,6 +1029,15 @@ export default function EditorShell({
   const [sizeDialog, setSizeDialog] = useState<"image" | "canvas" | null>(null);
   /** 图像 > 裁切（修边）对话框 */
   const [trimOpen, setTrimOpen] = useState(false);
+  /** 文件 > 自动：条件模式更改 / 适配图像（都是浮窗，不用原生 prompt） */
+  const [conditionalModeOpen, setConditionalModeOpen] = useState(false);
+  const [fitImageOpen, setFitImageOpen] = useState(false);
+  /** 联系表 II：选完源图像后把版式参数交给浮窗，确定才一次性栅格化 */
+  const [contactSheetPaths, setContactSheetPaths] = useState<string[] | null>(null);
+  /** 图层 > 智能滤镜 > 混合选项：选中栈内某一支单独改 blend/opacity */
+  const [smartFilterBlendIndex, setSmartFilterBlendIndex] = useState<number | null>(null);
+  /** 视频 > 解释素材：帧率输入浮窗 */
+  const [interpretFootageOpen, setInterpretFootageOpen] = useState(false);
   /** 滤镜库：左侧选滤镜、右侧拖参数，实时预览，确定才落盘进历史 */
   const [gallery, setGallery] = useState(false);
   /** 滤镜参数弹窗：值为滤镜菜单 id（filter.blur.gaussianBlur 等），null 关闭 */
@@ -957,6 +1092,18 @@ export default function EditorShell({
   const [counters, setCounters] = useState<{ x: number; y: number }[]>([]);
   /** 标尺拖动的起点（起笔时记下，move 时持续更新终点） */
   const measureStartRef = useRef<{ x: number; y: number } | null>(null);
+  /** 标尺的轴限制：free = 任意角度，x / y = 只量水平 / 垂直（PS 标尺工具选项条） */
+  const [measureAxis, setMeasureAxis] = useState<"free" | "x" | "y">("free");
+  /** 计数工具的标记颜色与直径（都只影响浮层，不进像素） */
+  const [countColor, setCountColor] = useState("#ffd166");
+  const [countSize, setCountSize] = useState(9);
+  /**
+   * 移动工具的「自动选择」：按下时按像素命中挑层，而不是死守图层面板里选中的那层。
+   * PS 默认开；关掉之后移动工具只搬当前活动层。
+   */
+  const [autoSelectLayer, setAutoSelectLayer] = useState(true);
+  /** 自动选择在这次拖拽里挑中的层（pointerup 用它落库，避免 state 还没提交导致搬错层） */
+  const autoPickRef = useRef<string | null>(null);
   /** 四点变形对话框（四个角的 X/Y 百分比）。 */
   const [quadDialog, setQuadDialog] = useState<{
     mode: "skew" | "distort" | "perspective" | "warp";
@@ -976,6 +1123,12 @@ export default function EditorShell({
     "standard",
   );
   const [showLayerEdges, setShowLayerEdges] = useState(false);
+  /** 视图 > 显示：教程截图里的独立开关，各自只管自己那一层浮层，
+   *  不再共用「额外内容」总开关或参考线开关（那是带入口的假功能）。 */
+  const [showSelectionEdges, setShowSelectionEdges] = useState(true);
+  const [showBrushPreview, setShowBrushPreview] = useState(true);
+  const [showCanvasGuides, setShowCanvasGuides] = useState(true);
+  const [showArtboardGuides, setShowArtboardGuides] = useState(true);
   const [showSlicesOverlay, setShowSlicesOverlay] = useState(true);
   const [showCountersOverlay, setShowCountersOverlay] = useState(true);
   const [pixelArtPreview, setPixelArtPreview] = useState(false);
@@ -1015,6 +1168,16 @@ export default function EditorShell({
     if (!l || l.kind !== "pixel") return null;
     return contentBounds(l.surface);
   }, [showLayerEdges, doc.layers, doc.activeLayerId]);
+  /** 参考线按落点归属：落在画板矩形内的是「画板参考线」，其余是「画布参考线」。
+   *  两个显示开关因此各有真实作用，而不是共用同一个 showGuides。 */
+  const artboardBoxes = useMemo(
+    () => doc.layers.filter((l) => isArtboard(l) && l.artboard).map((l) => l.artboard!),
+    [doc.layers],
+  );
+  const guideInArtboardX = (v: number) =>
+    artboardBoxes.some((b) => v >= b.x && v <= b.x + b.w);
+  const guideInArtboardY = (v: number) =>
+    artboardBoxes.some((b) => v >= b.y && v <= b.y + b.h);
   /** 视图 > 标尺：同上，只是刻度条 */
   const [showRulers, setShowRulers] = useState(false);
   /** 视图 > 参考线：标尺里拖出来的对齐线，与网格同属「看」的浮层 */
@@ -1276,6 +1439,13 @@ export default function EditorShell({
   }, [proofActive, proofSet, gamutOn, preview32, doc, scale]);
   /** 画笔设置面板（F5）：一个面板里容纳 PhotoCraft 的全部笔刷 section */
   const [brushPanelOpen, setBrushPanelOpen] = useState(false);
+  /** 数位板诊断（Ctrl+Alt+P）：采样率 / 延迟 / 压感 / 倾斜，无板也能跑虚拟板自检 */
+  const [penDiagOpen, setPenDiagOpen] = useState(false);
+  /** 光标最后位置：信息面板 200ms 轮询用，不进 React 状态 */
+  const lastPointerRef = useRef({ x: 0, y: 0, inside: false });
+  /** 按住 R：临时变成"旋转视图"工具，拖动画布即转（Shift 吸附 15°） */
+  const rotToolRef = useRef(false);
+  const rotToolDragRef = useRef<{ a0: number; rot0: number } | null>(null);
   /** 右侧面板坞的开关：由「窗口 > 颜色 / 属性 / 图层 / 历史」直接控制。 */
   const [dockOpen, setDockOpen] = useState<Record<DockGroupId, boolean>>({
     grade: false,
@@ -1286,6 +1456,9 @@ export default function EditorShell({
     navigator: false,
     histogram: false,
     scopes: false,
+    info: false,
+    guides: false,
+    brushes: false,
   });
   /** 面板顺序 / 拆离状态：工作区保存恢复时也带上，Dock 自己负责持久化。 */
   const [dockOrder, setDockOrder] = useState<DockGroupId[]>(() => loadDockLayout().order);
@@ -1419,6 +1592,10 @@ export default function EditorShell({
   const alphaViewMaskRef = useRef<HTMLCanvasElement | null>(null);
   /** 图层 / 通道 / 路径页签（「窗口 > 通道」等菜单真切页签） */
   const [layersPanelTab, setLayersPanelTab] = useState<"layers" | "channels" | "paths">("layers");
+  /** 路径页当前选中的路径（"__work" = 工作路径）。只影响屏幕高亮，不进文档。 */
+  const [activePathId, setActivePathId] = useState<string | null>(null);
+  /** 路径页的多选集合（Ctrl / ⌘ 点击累加），布尔运算要两条以上 */
+  const [pathSel, setPathSel] = useState<string[]>([]);
   /** 通道对话框：存储选区 / 载入选区 / 通道运算，null = 关闭 */
   const [saveSelOpen, setSaveSelOpen] = useState(false);
   const [loadSelOpen, setLoadSelOpen] = useState(false);
@@ -1628,6 +1805,8 @@ export default function EditorShell({
   const multiTouchRef = useRef(false);
   /** 视图旋转（度，实时值）：双指夹角变化映射到这里，抬手后保持（不改像素）。 */
   const rotLiveRef = useRef(0);
+  /** 视图角度也存一份 state：状态栏要显示当前角度，ref 不会触发渲染。 */
+  const [viewRot, setViewRot] = useState(0);
   /** Shift 直线锁定：按住期间 onMove 不喂轨迹点，终点严格=按下点，两点必成线。 */
   const lineLockRef = useRef(false);
   /** 上一笔的落点（抬笔时记录），Shift+单击 从这里连直线。 */
@@ -1653,6 +1832,29 @@ export default function EditorShell({
   } | null>(null);
   /** 正在拖绘的形状；抬笔前只画浮层，不动文档 */
   const shapeRef = useRef<ShapePaint | null>(null);
+  /**
+   * 已经松开、但还没确认的裁剪框（doc 坐标）。
+   *
+   * PS 的裁剪是「拖出框 → 松手不裁 → 拖八个手柄继续调 → Enter 才裁」。
+   * 以前这里松手就立刻落库，框根本没法再调，用户只能撤销重拖。
+   */
+  const cropHoldRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** 正在拖的裁剪框：整体挪 or 拖某个手柄 */
+  const cropDragRef = useRef<{
+    mode: "move" | "resize";
+    /** 0..7 = 左上 / 上 / 右上 / 右 / 右下 / 下 / 左下 / 左 */
+    handle: number;
+    box: { x: number; y: number; w: number; h: number };
+    grab: Point;
+  } | null>(null);
+  /**
+   * 同时更新裁剪框的 ref（命中判定用）与 SVG 覆盖层的小仓库（显示用）。
+   * 覆盖层单独订阅，所以拖手柄时只有它自己重渲染，编辑壳不动。
+   */
+  const setCropBox = useCallback((b: { x: number; y: number; w: number; h: number } | null) => {
+    cropHoldRef.current = b;
+    setCropOverlayBox(b);
+  }, []);
   /** 柳叶笔的原始轨迹；Shift 吸附只改末端那一点，不能把吸附结果累进采样里。 */
   const leafRawRef = useRef<LeafPoint[]>([]);
   /**
@@ -1705,15 +1907,52 @@ export default function EditorShell({
   const views = useRef(
     new Map<string, { scale: number; pan: { x: number; y: number }; rotation: number }>(),
   );
+  /**
+   * 首次打开一份文档时置为「fit 的目标缩放」：在 scale state 追上来之前，
+   * 视图缓存一律写这个目标值，绝不让初始的 1 顶掉适应窗口的结果
+   * （否则重挂载 / StrictMode 会把画面读回 100%）。
+   */
+  const pendingFitRef = useRef<number | null>(null);
 
   const docId = doc.id;
   const docW = doc.width;
   const docH = doc.height;
 
+  /**
+   * 路径浮层：把路径页选中的每一条路径都画成一根 SVG 线叠在画布上。
+   *
+   * 为什么不走位图预览：路径是矢量，缩放后仍要细而清；而且面板里换一条路径
+   * 就得立刻反映，位图还要重画一张整幅画布。这里只算 `d` 字符串。
+   * 多选时全部画出来 —— 不然做布尔运算时看不到自己选的是哪几条。
+   */
+  const pathOverlayDs = useMemo(() => {
+    const ids = pathSel.length > 0 ? pathSel : activePathId ? [activePathId] : [];
+    const out: { key: string; d: string }[] = [];
+    for (const id of ids) {
+      const vm =
+        id === "__work"
+          ? doc.workPathVector
+          : (doc.paths ?? []).find((p) => p.id === id)?.path;
+      if (!vm || vm.mode !== "path" || vm.points.length < 2) continue;
+      const seg = (pts: PenPoint[]) => {
+        // 由选区/字形描出来的环自带几百个拐点，再按 12 段插值会膨胀成几万个点，
+        // 十几万字符的 `d` Chromium 画不出来（路径在列表里有、画布上却没有）。
+        const dense = pts.length > 64 ? pts : samplePenPath(pts, 8);
+        if (dense.length < 2) return "";
+        const body = dense.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L");
+        return `M${body}${vm.closed ? "Z" : ""}`;
+      };
+      const d = [seg(vm.points), ...(vm.holes ?? []).map(seg)].join("");
+      if (d) out.push({ key: id, d });
+    }
+    return out;
+  }, [activePathId, pathSel, doc.workPathVector, doc.paths]);
+
   /** 视图旋转是 ref（拖动每帧直写 DOM），改完必须顺手存进当前文档的视图缓存。 */
   const setViewRotation = useCallback(
     (deg: number) => {
       rotLiveRef.current = ((deg % 360) + 360) % 360;
+      setViewRot(rotLiveRef.current);
       const prev = views.current.get(docId);
       if (prev) views.current.set(docId, { ...prev, rotation: rotLiveRef.current });
     },
@@ -1724,14 +1963,27 @@ export default function EditorShell({
 
   const fit = useCallback(() => {
     const vp = viewportRef.current;
-    if (!vp) return;
+    if (!vp) return false;
+    // 应用刚起来的那一帧视口还没量出宽高：此时算出来的 k 会是 0，
+    // 硬套上去画布就停在 100% 且不合成（用户看到满屏棋盘格）。直接放弃，交给补帧。
+    if (vp.clientWidth < 2 || vp.clientHeight < 2) return false;
     const k = Math.min(
       (vp.clientWidth - PAD) / docW,
       (vp.clientHeight - PAD) / docH,
     );
-    setScale(Math.min(MAX_SCALE, Math.max(MIN_SCALE, k)));
+    const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, k));
+    // 同步把实时缩放 ref、CSS 变量一起写掉：只 setScale 的话，随后 pan 那条
+    // effect 会用还没更新的 zoomLiveRef 把 --zoom-scale 写回旧值，画布纹丝不动。
+    zoomLiveRef.current = next;
+    stageRef.current?.style.setProperty("--zoom-scale", String(next));
+    pendingFitRef.current = next;
+    setScale(next);
+    panLiveRef.current = { x: 0, y: 0 };
     setPan({ x: 0, y: 0 });
-  }, [docW, docH]);
+    views.current.set(docId, { scale: next, pan: { x: 0, y: 0 }, rotation: rotLiveRef.current });
+    scheduleRenderRef.current();
+    return true;
+  }, [docW, docH, docId]);
 
   /**
    * 缩放的实时值走 ref + CSS 变量，连续滚轮 / 捏合期间一次 React 重渲染都不做。
@@ -1998,7 +2250,8 @@ export default function EditorShell({
        */
       // 拖图层期间档位已锁定，调了也不生效，只会让性能读数乱跳
       if (interactingRef.current && moveCapRef.current === null) {
-        if (dt > 34 && capIdxRef.current > 0) capIdxRef.current -= 1;
+        const floor = Math.max(0, perfFloor());
+        if (dt > 34 && capIdxRef.current > floor) capIdxRef.current -= 1;
         else if (dt < 14 && capIdxRef.current < CAP_STEPS.length - 1) capIdxRef.current += 1;
       }
 
@@ -2073,6 +2326,10 @@ export default function EditorShell({
       const cpuMs = performance.now() - cpuStart;
       present();
       const generation = ++gpuGenerationRef.current;
+      /* 交互期间不排 GPU 复算：captureDisplayForGpu 要在主线程同步读全幅像素
+         （readPixels + 逐层 hasAlpha 扫描），这一口停顿正好压在「刚落笔 / 刚抬笔」
+         那一帧上 —— 手的感受就是第一下不跟手。交互停下 300ms 后的全质量帧再算。 */
+      if (interactingRef.current) return;
       scheduleGpuDisplay({
         doc: docNow,
         viewScale: dispScale,
@@ -2354,6 +2611,40 @@ export default function EditorShell({
   gpuSettleRef.current = scheduleRender;
   scheduleRenderRef.current = scheduleRender;
 
+  /* 笔的原生通道：pointerrawupdate 比 pointermove 少一层「与 rAF 对齐」的合成延迟。
+     Chromium / WebView2 有，WKWebView 没有 —— 没有就照旧走 pointermove。
+     只在已经有 raw 事件到达后才抑制 pointermove，避免不支持的环境掉笔。 */
+  const lastRawAtRef = useRef(0);
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || !("onpointerrawupdate" in c)) return;
+    const onRaw = (ev: Event) => {
+      const pe = ev as PointerEvent;
+      if (pe.pointerType !== "pen") return;
+      lastRawAtRef.current = performance.now();
+      const s = strokeRef.current;
+      if (!s || lineLockRef.current) return;
+      /* raw 事件在驱动回报率高时同样会被浏览器攒成一批。高密度笔迹（快速拉长线）
+         的点全部在这里补回来，笔锋才不会在大幅运笔时被抽成折线。 */
+      const batch =
+        typeof pe.getCoalescedEvents === "function" ? pe.getCoalescedEvents() : [];
+      if (batch.length > 1) {
+        for (const e of batch) {
+          const q = docXYRef.current(e.clientX, e.clientY);
+          s.setPen(penSampleOf(e));
+          s.extend(q.x, q.y, pressureFrom(e, brushRef.current.penPressure !== false), e.timeStamp);
+        }
+      } else {
+        const q = docXYRef.current(pe.clientX, pe.clientY);
+        s.setPen(penSampleOf(pe));
+        s.extend(q.x, q.y, pressureFrom(pe, brushRef.current.penPressure !== false), pe.timeStamp);
+      }
+      scheduleRender();
+    };
+    c.addEventListener("pointerrawupdate", onRaw, { passive: true });
+    return () => c.removeEventListener("pointerrawupdate", onRaw);
+  }, [docId, scheduleRender]);
+
   /**
    * 拖动预览：只排一次重绘，**不碰 React 状态**。
    *
@@ -2482,6 +2773,17 @@ export default function EditorShell({
     }, 120);
   }, []);
 
+  /**
+   * 文档对象一换引用就重合成一次。
+   *
+   * 画笔靠指针事件里的 scheduleRender 自己刷，但「油漆桶、调整图层、菜单命令、
+   * 图层操作」这些是直接换 doc 引用的，过去没人排渲染 —— 结果是点了真的改了数据，
+   * 屏幕上却纹丝不动，用户只能当成「假按钮」。这一条补上这个缺口。
+   */
+  useEffect(() => {
+    scheduleRenderRef.current();
+  }, [doc]);
+
   // 切换文档时还原它自己的视图；首次打开则适应窗口。
   // 放在 applyPanDom 之后：旋转存在 ref 里，pan 没变时样式 effect 不会重跑，
   // 这里主动刷一次 DOM，否则 Match Rotation 后切文档，缓存对了但画布还停在旧角度。
@@ -2489,28 +2791,63 @@ export default function EditorShell({
     const saved = views.current.get(docId);
     if (saved) {
       rotLiveRef.current = saved.rotation ?? 0;
+      setViewRot(rotLiveRef.current);
       setScale(saved.scale);
       setPan(saved.pan);
     } else {
       rotLiveRef.current = 0;
+      setViewRot(0);
+      pendingFitRef.current = null;
       fit();
     }
     applyPanDom();
+    // 不管有没有存过视图，挂载这一拍都要排一次合成：启动时第一帧的 rAF
+    // 可能被 StrictMode 的卸载取消掉，只还原视图不画的话就是一块空棋盘。
+    scheduleRenderRef.current();
+    // 启动时 EditorShell 与视口同一帧挂载，上面这次 fit 会因为尺寸为 0 而空转；
+    // 补两帧再量一次，保证「开机即工程页」看起来就是适应窗口的成品画面。
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        // 只有「这份文档还没存过视图」时才补这一刀，别把用户自己的缩放顶掉
+        if (saved) return;
+        fit();
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
   }, [docId, fit, applyPanDom]);
 
   // 写在恢复之后：切文档这一拍先把缓存读出来还原，再把还原后的值写回去，
   // 顺序反了会用上一个文档的 scale/pan 覆盖掉目标文档自己的缓存。
   useEffect(() => {
+    const pending = pendingFitRef.current;
+    if (pending !== null) {
+      // scale state 还没追上 fit 的目标：先把目标值占位写进缓存，别写初始的 1
+      if (Math.abs(scale - pending) > 1e-6) {
+        views.current.set(docId, { scale: pending, pan: { x: 0, y: 0 }, rotation: rotLiveRef.current });
+        return;
+      }
+      pendingFitRef.current = null;
+    }
     const prev = views.current.get(docId);
     views.current.set(docId, { scale, pan, rotation: prev?.rotation ?? rotLiveRef.current });
   }, [docId, scale, pan]);
 
   useEffect(
     () => () => {
-      if (renderRafRef.current) cancelAnimationFrame(renderRafRef.current);
+      if (renderRafRef.current) {
+        cancelAnimationFrame(renderRafRef.current);
+        // 关键：取消后必须把槽位清空。StrictMode / 重挂载会卸载一次再挂回来，
+        // 若这里留着旧 id，新实例的 scheduleRender 会以为「已经排上了」直接返回，
+        // 结果整个合成链一次都不跑 —— 用户看到的就是一进编辑器满屏棋盘格。
+        renderRafRef.current = 0;
+      }
       window.clearTimeout(panCommitRef.current);
       window.clearTimeout(zoomCommitRef.current);
-      if (gradPreviewRafRef.current) cancelAnimationFrame(gradPreviewRafRef.current);
+      if (gradPreviewRafRef.current) gradPreviewRafRef.current = 0;
     },
     [],
   );
@@ -2548,6 +2885,37 @@ export default function EditorShell({
     },
     [scale, aspectCorrection, pixelAspect, viewFlipped, docW, docH],
   );
+  /* rawupdate 的监听只建一次，坐标换算走 ref，不然每次缩放都要重绑监听 */
+  const docXYRef = useRef(docXY);
+  useEffect(() => {
+    docXYRef.current = docXY;
+  }, [docXY]);
+
+  /** 信息面板的一拍读数：光标坐标、光标下颜色、图层、选区。 */
+  const readInfo = useCallback((): InfoSnapshot => {
+    const p = lastPointerRef.current;
+    const q = docXYRef.current(p.x, p.y);
+    const inside = p.inside && q.x >= 0 && q.y >= 0 && q.x < docW && q.y < docH;
+    const hex =
+      inside && compRef.current
+        ? pickColor(compRef.current, q.x * viewDispScale, q.y * viewDispScale)
+        : null;
+    const act = activeLayer(doc);
+    const sel = doc.selection;
+    return {
+      w: docW,
+      h: docH,
+      zoom: scale,
+      rotation: rotLiveRef.current,
+      x: inside ? q.x : null,
+      y: inside ? q.y : null,
+      hex,
+      layer: act?.name ?? "—",
+      hasSelection: !!sel,
+      selW: sel?.width ?? 0,
+      selH: sel?.height ?? 0,
+    };
+  }, [docW, docH, scale, doc, docXY]);
 
   const docPoint = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => docXY(e.clientX, e.clientY),
@@ -2690,6 +3058,11 @@ export default function EditorShell({
       }
 
       const ring = cursorRingRef.current;
+      // 视图 > 显示 > 画笔预览：关掉就真的不画笔尖圈，绝不能去切参考线。
+      if (!showBrushPreview) {
+        el.dataset.mode = "none";
+        return;
+      }
       if (usesBrush(tool) || isRetouchTool(tool)) {
         const d = Math.max(8, (usesBrush(tool) ? brush.size : retouch.size) * scale);
         el.dataset.mode = "brush";
@@ -2715,7 +3088,7 @@ export default function EditorShell({
       if (cursorHexRef.current) cursorHexRef.current.textContent = hex.toUpperCase();
       if (cursorSwatchRef.current) cursorSwatchRef.current.style.background = hex;
     },
-    [brush.size, doc, docXY, retouch.size, scale, tool],
+    [brush.size, doc, docXY, retouch.size, scale, tool, showBrushPreview],
   );
 
   /** 鼠标移出画布：把跟随光标收起来。 */
@@ -2836,6 +3209,14 @@ export default function EditorShell({
     if (tool !== "polyLasso") setPolyPts(null);
   }, [tool]);
 
+  // 切走裁剪工具：待确认的裁剪框跟着撤掉，避免它在别的工具下还压着一块暗区
+  useEffect(() => {
+    if (tool !== "crop") {
+      setCropBox(null);
+      cropDragRef.current = null;
+    }
+  }, [tool, setCropBox]);
+
   /**
    * 从选区遮罩抽出边界折线（文档坐标）。
    *
@@ -2919,6 +3300,12 @@ export default function EditorShell({
     const accent =
       getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() ||
       "#6fc0ff";
+    // 画布上的轻提示（移动距离读数等）：跟主题同一套提示色，浅色下白底灰字
+    const cssToastBg =
+      getComputedStyle(document.documentElement).getPropertyValue("--toast-bg").trim() ||
+      "rgba(16, 19, 26, 0.88)";
+    const cssToastInk =
+      getComputedStyle(document.documentElement).getPropertyValue("--toast-ink").trim() || "#ffffff";
 
     // 径向对称导线：纯视图提示，既不改像素也不进历史。
     const radial = radialConfigFrom(
@@ -2987,9 +3374,9 @@ export default function EditorShell({
       ctx.arcTo(bxx, byy + bhei, bxx, byy, r);
       ctx.arcTo(bxx, byy, bxx + bwid, byy, r);
       ctx.closePath();
-      ctx.fillStyle = "rgba(18, 18, 24, 0.88)";
+      ctx.fillStyle = cssToastBg;
       ctx.fill();
-      ctx.fillStyle = "#f4f5f8";
+      ctx.fillStyle = cssToastInk;
       ctx.textBaseline = "middle";
       ctx.fillText(label, bxx + pad, byy + bhei / 2 + 0.5 * u);
       ctx.restore();
@@ -3071,7 +3458,7 @@ export default function EditorShell({
             rubberBack.lineTo(polyPts[0].x, polyPts[0].y);
           }
         }
-      } else if (antsPath) {
+      } else if (antsPath && showSelectionEdges) {
         path = antsPath;
       }
 
@@ -3255,12 +3642,13 @@ export default function EditorShell({
           ctx.restore();
         }
 
-        // 裁剪时把框外压暗，一眼看清会丢掉哪些像素
-        if (live && live.tool === "crop" && box) {
+        // 裁剪：拖新框时先把框外压暗（松手后由 CropOverlay 接管，见下方 SVG 层）
+        const cropView = live && live.tool === "crop" && box ? box : null;
+        if (cropView && cropView.w > 0 && cropView.h > 0) {
           ctx.save();
           ctx.beginPath();
           ctx.rect(0, 0, docW, docH);
-          ctx.rect(box.x, box.y, box.w, box.h);
+          ctx.rect(cropView.x, cropView.y, cropView.w, cropView.h);
           ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
           ctx.fill("evenodd");
           ctx.restore();
@@ -3435,10 +3823,10 @@ export default function EditorShell({
           const bx = Math.min(Math.max(2 * u, end.x - bw / 2), Math.max(2 * u, docW - bw - 2 * u));
           const by = Math.min(Math.max(2 * u, end.y - bh - 10 * u), Math.max(2 * u, docH - bh - 2 * u));
           ctx.globalAlpha = 0.92;
-          ctx.fillStyle = "rgba(16, 19, 26, 0.88)";
+          ctx.fillStyle = cssToastBg;
           ctx.fillRect(bx, by, bw, bh);
           ctx.globalAlpha = 1;
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = cssToastInk;
           ctx.textBaseline = "middle";
           ctx.fillText(label, bx + 6 * u, by + bh / 2);
           ctx.restore();
@@ -3451,7 +3839,7 @@ export default function EditorShell({
 
     raf = requestAnimationFrame(paint);
     return () => cancelAnimationFrame(raf);
-  }, [docW, docH, scale, antsPath, selDragging, shapeDragging, anchor, tool, freeActive, smartGuides, guides, polyPts, brush.symmetry, brush.radialSectors, brush.radialMirror, perspective.mode, colorSamplers]);
+  }, [docW, docH, scale, antsPath, showSelectionEdges, selDragging, shapeDragging, anchor, tool, freeActive, smartGuides, guides, polyPts, brush.symmetry, brush.radialSectors, brush.radialMirror, perspective.mode, colorSamplers]);
 
   /**
    * 洋葱皮幽灵帧：画在主画布下方的独立画布上。
@@ -3606,6 +3994,26 @@ export default function EditorShell({
 
   const onDown = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY, inside: true };
+      // 按住 R：拖动画布 = 转视角，不落笔（PS 的旋转视图工具）
+      if (rotToolRef.current && !e.ctrlKey && !e.altKey) {
+        // 双击 = 视图转正（PS 双击旋转工具同理）
+        if (e.detail >= 2) {
+          setViewRotation(0);
+          e.preventDefault();
+          return;
+        }
+        const c = canvasRef.current;
+        if (c) {
+          const r = c.getBoundingClientRect();
+          rotToolDragRef.current = {
+            a0: Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)),
+            rot0: rotLiveRef.current,
+          };
+          e.preventDefault();
+          return;
+        }
+      }
       // 双指手势由原生监听接管：第二根手指不落笔、不拖框。
       if (multiTouchRef.current) return;
       // 新一次按下先掐掉上一段惯性滑行，否则画布会「被拖着走」。
@@ -3614,6 +4022,47 @@ export default function EditorShell({
         flickRafRef.current = null;
       }
       const act = activeLayer(doc);
+      // 笔杆侧键 / 橡皮端：按用户设置切橡皮、吸管或什么都不做（PS 同款习惯）
+      const penAct = penActionFor(e.nativeEvent);
+      if (penAct && penAct !== "none") {
+        e.preventDefault();
+        if (penAct === "eraser") {
+          if (tool !== "eraser") {
+            setTool("eraser");
+            setToast("笔杆按键：已切到橡皮");
+          }
+        } else if (penAct === "eyedropper") {
+          const q = docPoint(e);
+          const cv = compRef.current;
+          if (cv) {
+            try {
+              const ctx = cv.getContext("2d", { willReadFrequently: true });
+              if (ctx) {
+                const d = ctx.getImageData(
+                  Math.max(0, Math.min(cv.width - 1, Math.round(q.x))),
+                  Math.max(0, Math.min(cv.height - 1, Math.round(q.y))),
+                  1, 1,
+                ).data;
+                setFg(`#${[d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`);
+              }
+            } catch { /* 读不到就算了 */ }
+          }
+          return;
+        } else if (penAct === "menu") {
+          // 复用画布上的右键菜单：构造一次原生 contextmenu，让已有 handler 接住
+          e.currentTarget.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              button: 2,
+            }),
+          );
+          return;
+        }
+        return;
+      }
       if (e.button === 1 || spaceDown || tool === "hand") {
         panRef.current = { x: e.clientX, y: e.clientY };
         capturePointer(e.currentTarget, e.pointerId);
@@ -3823,6 +4272,36 @@ export default function EditorShell({
           return;
         }
         if (tool === "crop") {
+          // 已经有一个待确认的裁剪框：先判八个手柄，再判框内（整体挪），
+          // 点在框外才是「重新框一块」
+          const hold = cropHoldRef.current;
+          if (hold && hold.w >= 4 && hold.h >= 4) {
+            const r = 11 / scale;
+            const hx = [0, 0.5, 1, 1, 1, 0.5, 0, 0];
+            const hy = [0, 0, 0, 0.5, 1, 1, 1, 0.5];
+            let hit = -1;
+            for (let i = 0; i < 8; i += 1) {
+              const hxp = hold.x + hold.w * hx[i];
+              const hyp = hold.y + hold.h * hy[i];
+              if (Math.hypot(p.x - hxp, p.y - hyp) <= r) {
+                hit = i;
+                break;
+              }
+            }
+            if (hit >= 0) {
+              cropDragRef.current = { mode: "resize", handle: hit, box: { ...hold }, grab: p };
+              setSelDragging(true);
+              return;
+            }
+            const inside =
+              p.x > hold.x && p.x < hold.x + hold.w && p.y > hold.y && p.y < hold.y + hold.h;
+            if (inside) {
+              cropDragRef.current = { mode: "move", handle: -1, box: { ...hold }, grab: p };
+              setSelDragging(true);
+              return;
+            }
+            setCropBox(null);
+          }
           selRef.current = { tool: "crop", a: p, b: p, points: [p], mode: "new" };
           setSelDragging(true);
         } else if (tool === "marquee" || tool === "ellipse" || tool === "lasso") {
@@ -3855,7 +4334,7 @@ export default function EditorShell({
         // 按住不放就是连续取色：拖动扫过哪片就取哪片的颜色，松手停
         pickingRef.current = true;
         capturePointer(e.currentTarget, e.pointerId);
-        const hex = pickColor(act.surface, p.x, p.y);
+        const hex = pickColorArea(act.surface, p.x, p.y, getSampleSize());
         if (hex) {
           setFg(hex);
           setToast(`${zh.hint.picked} ${hex.toUpperCase()}`);
@@ -3866,7 +4345,7 @@ export default function EditorShell({
       // 修饰工具不在此列 —— 它们的 Alt 是「定取样点」，各归各的。
       // 混合器画笔的 Alt 是「吸材质进笔」，不是临时吸管，别在这里抢先吞掉。
       if (e.altKey && tool !== "mixerBrush" && (usesBrush(tool) || isShapeTool(tool))) {
-        const hex = pickColor(act.surface, p.x, p.y);
+        const hex = pickColorArea(act.surface, p.x, p.y, getSampleSize());
         if (hex) {
           setFg(hex);
           setToast(`${zh.hint.picked} ${hex.toUpperCase()}`);
@@ -4152,6 +4631,7 @@ export default function EditorShell({
           s.begin(p.x, p.y, press, e.timeStamp);
         }
         strokeRef.current = s;
+        if (e.pointerType === "mouse") resetVelocityPressure();
         scheduleRender();
         return;
       }
@@ -4206,6 +4686,30 @@ export default function EditorShell({
         return;
       }
       if (tool === "move") {
+        /**
+         * 自动选择：从栈顶往下找第一个此处不透明的可见像素层。
+         *
+         * 只在按下这一瞬间读一次 1×1 像素（不是每帧），所以哪怕 24MP、几十层也不卡；
+         * 命中后挑中它，pointerup 再按挑中的 id 落库 —— 不依赖 React 状态是否已刷新。
+         */
+        autoPickRef.current = null;
+        if (autoSelectLayer) {
+          for (let i = doc.layers.length - 1; i >= 0; i -= 1) {
+            const l = doc.layers[i];
+            if (!l.visible || l.kind !== "pixel" || !l.surface || l.locked) continue;
+            const sx = Math.floor(p.x);
+            const sy = Math.floor(p.y);
+            if (sx < 0 || sy < 0 || sx >= l.surface.width || sy >= l.surface.height) continue;
+            const alpha = mustCtx(l.surface).getImageData(sx, sy, 1, 1).data[3];
+            if (alpha > 8) {
+              if (l.id !== doc.activeLayerId) {
+                autoPickRef.current = l.id;
+                onPreview(selectLayer(doc, l.id));
+              }
+              break;
+            }
+          }
+        }
         dragRef.current = p;
         moveRef.current = { dx: 0, dy: 0 };
         // 整段拖拽锁一个合成档位：档位一抖，所有按尺寸建的缓存就得重建
@@ -4254,6 +4758,142 @@ export default function EditorShell({
   const onMove = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => {
       syncCursor(e.clientX, e.clientY);
+      lastPointerRef.current = { x: e.clientX, y: e.clientY, inside: true };
+      const rotT = rotToolDragRef.current;
+      if (rotT) {
+        const c = canvasRef.current;
+        if (c) {
+          const r = c.getBoundingClientRect();
+          const a = Math.atan2(
+            e.clientY - (r.top + r.height / 2),
+            e.clientX - (r.left + r.width / 2),
+          );
+          let deg = rotT.rot0 + ((a - rotT.a0) * 180) / Math.PI;
+          if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+          setViewRotation(deg);
+        }
+        return;
+      }
+      // 裁剪框悬停：手柄给对应方向的缩放光标、框内给移动光标（PS 的手感）
+      if (tool === "crop" && !cropDragRef.current) {
+        const hold = cropHoldRef.current;
+        const cv = canvasRef.current;
+        if (cv) {
+          let cur = "crosshair";
+          if (hold) {
+            const q0 = docPoint(e);
+            const r = 11 / scale;
+            const hx = [0, 0.5, 1, 1, 1, 0.5, 0, 0];
+            const hy = [0, 0, 0, 0.5, 1, 1, 1, 0.5];
+            const cursors = [
+              "nwse-resize",
+              "ns-resize",
+              "nesw-resize",
+              "ew-resize",
+              "nwse-resize",
+              "ns-resize",
+              "nesw-resize",
+              "ew-resize",
+            ];
+            for (let i = 0; i < 8; i += 1) {
+              if (
+                Math.hypot(q0.x - (hold.x + hold.w * hx[i]), q0.y - (hold.y + hold.h * hy[i])) <= r
+              ) {
+                cur = cursors[i];
+                break;
+              }
+            }
+            if (
+              cur === "crosshair" &&
+              q0.x > hold.x &&
+              q0.x < hold.x + hold.w &&
+              q0.y > hold.y &&
+              q0.y < hold.y + hold.h
+            ) {
+              cur = "move";
+            }
+          }
+          if (cv.style.cursor !== cur) cv.style.cursor = cur;
+        }
+      }
+      // 已松手待确认的裁剪框：拖手柄改边、拖框内整体挪（PS 的规矩）
+      if (cropDragRef.current) {
+        const d = cropDragRef.current;
+        const q = docPoint(e);
+        const b = d.box;
+        if (d.mode === "move") {
+          let x = b.x + (q.x - d.grab.x);
+          let y = b.y + (q.y - d.grab.y);
+          x = Math.max(0, Math.min(docW - b.w, x));
+          y = Math.max(0, Math.min(docH - b.h, y));
+          setCropBox({ x, y, w: b.w, h: b.h });
+        } else {
+          const left = d.handle === 0 || d.handle === 6 || d.handle === 7;
+          const right = d.handle === 2 || d.handle === 3 || d.handle === 4;
+          const top = d.handle === 0 || d.handle === 1 || d.handle === 2;
+          const bottom = d.handle === 4 || d.handle === 5 || d.handle === 6;
+          let x0 = b.x;
+          let x1 = b.x + b.w;
+          let y0 = b.y;
+          let y1 = b.y + b.h;
+          if (left) x0 = Math.max(0, Math.min(x1 - CROP_MIN, q.x));
+          if (right) x1 = Math.min(docW, Math.max(x0 + CROP_MIN, q.x));
+          if (top) y0 = Math.max(0, Math.min(y1 - CROP_MIN, q.y));
+          if (bottom) y1 = Math.min(docH, Math.max(y0 + CROP_MIN, q.y));
+          /*
+           * Shift = 锁住原来的宽高比（PS 的规矩）。
+           * 只对四角手柄生效：先按指针定出宽，再由比例反推高，锚点是"对面那个角"，
+           * 所以拖起来是对角线方向等比缩放，而不是一边被墙顶住另一边继续跑。
+           * 反推出的高如果顶到画布边，就回头收窄宽，保证框始终在文档内。
+           */
+          const isCorner = d.handle === 0 || d.handle === 2 || d.handle === 4 || d.handle === 6;
+          if (e.shiftKey && isCorner && b.w > 0 && b.h > 0) {
+            const ratio = b.h / b.w;
+            let w = x1 - x0;
+            let hgt = w * ratio;
+            if (hgt < CROP_MIN) {
+              hgt = CROP_MIN;
+              w = hgt / ratio;
+            }
+            if (d.handle === 0) {
+              if (y1 - hgt < 0) {
+                hgt = y1;
+                w = hgt / ratio;
+              }
+              x1 = Math.min(docW, x0 + w);
+              x0 = x1 - w;
+              y0 = y1 - hgt;
+            } else if (d.handle === 2) {
+              if (y1 - hgt < 0) {
+                hgt = y1;
+                w = hgt / ratio;
+              }
+              x1 = Math.max(x0 + CROP_MIN, Math.min(docW, x0 + w));
+              w = x1 - x0;
+              y0 = y1 - hgt;
+            } else if (d.handle === 4) {
+              if (y0 + hgt > docH) {
+                hgt = docH - y0;
+                w = hgt / ratio;
+              }
+              x1 = Math.max(x0 + CROP_MIN, Math.min(docW, x0 + w));
+              w = x1 - x0;
+              y1 = y0 + hgt;
+            } else {
+              if (y0 + hgt > docH) {
+                hgt = docH - y0;
+                w = hgt / ratio;
+              }
+              x1 = Math.min(docW, x1);
+              x0 = x1 - w;
+              y1 = y0 + hgt;
+            }
+          }
+          setCropBox({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+        }
+        markInteracting();
+        return;
+      }
       // 拖径向中心：只改 ref，浮层 rAF 每帧现读现画，全程零 React 重渲染
       if (radialDragRef.current) {
         const q = docPoint(e);
@@ -4300,7 +4940,10 @@ export default function EditorShell({
       const ms = measureStartRef.current;
       if (ms && tool === "ruler") {
         const q = docPoint(e);
-        setMeasureLine({ x0: ms.x, y0: ms.y, x1: q.x, y1: q.y });
+        // 轴限制：X 只量水平距离、Y 只量垂直距离（PS 标尺工具同款）
+        const x1 = measureAxis === "y" ? ms.x : q.x;
+        const y1 = measureAxis === "x" ? ms.y : q.y;
+        setMeasureLine({ x0: ms.x, y0: ms.y, x1, y1 });
         return;
       }
 
@@ -4389,7 +5032,9 @@ export default function EditorShell({
         const src = act && act.kind === "pixel" ? act.surface : compRef.current;
         const q = docXY(e.clientX, e.clientY);
         const k = src && src === compRef.current ? viewDispScale : 1;
-        const hex = src ? pickColor(src, q.x * k, q.y * k) : null;
+        const hex = src
+          ? pickColorArea(src, q.x * k, q.y * k, getSampleSize() * k)
+          : null;
         if (hex && hex.toLowerCase() !== fg.toLowerCase()) setFg(hex);
         return;
       }
@@ -4501,6 +5146,10 @@ export default function EditorShell({
       }
       const s = strokeRef.current;
       if (s) {
+        // 笔已经由 pointerrawupdate 逐包喂过：pointermove 只是同一批点的迟到副本，
+        // 再喂一遍会让笔迹变粗、点数翻倍。40ms 内没有 raw 事件（不支持/断流）就自然回落。
+        if (e.nativeEvent.pointerType === "pen" && performance.now() - lastRawAtRef.current < 40)
+          return;
         // Shift 直线锁定中：不喂真实轨迹，直线端点严格锁定为按下那一点
         if (lineLockRef.current) return;
         // 指下的移动事件往往被合并成低频的大跨度折线，直接用会画成折角；
@@ -4572,6 +5221,16 @@ export default function EditorShell({
   const onUp = useCallback((e?: ReactPointerEvent<HTMLCanvasElement>) => {
     pickingRef.current = false;
     guideDragRef.current = null;
+    releaseVelocityPressure();
+    const rotToolDrag = rotToolDragRef.current;
+    if (rotToolDrag) {
+      rotToolDragRef.current = null;
+      // 菜单入口进来的旋转只生效一次；按住 R 的由 keyup 决定生命周期
+      rotToolRef.current = false;
+      // 松手时把角度收成一位小数，状态栏不会出现 29.9999°
+      setViewRotation(Math.round(rotLiveRef.current * 10) / 10);
+      return;
+    }
     // 矢量蒙版锚点拖完：一步落库（拖动期只走 live ref，不重渲染整壳）
     const vmEdit = vmEditRef.current;
     if (vmEdit && vmEdit.dragIdx >= 0) {
@@ -4655,6 +5314,14 @@ export default function EditorShell({
       return;
     }
 
+    // 裁剪框调整：松手只结束拖拽，框留在屏上等 Enter
+    if (cropDragRef.current) {
+      cropDragRef.current = null;
+      setSelDragging(false);
+      scheduleRenderRef.current();
+      return;
+    }
+
     // 选区 / 裁剪：抬笔才真正落库（拖动过程全在浮层上）
     const sel = selRef.current;
     if (sel) {
@@ -4665,11 +5332,14 @@ export default function EditorShell({
         const width = Math.abs(sel.a.x - sel.b.x);
         const height = Math.abs(sel.a.y - sel.b.y);
         if (width < CROP_MIN || height < CROP_MIN) {
+          setCropBox(null);
           setError(zh.selection.cropTooSmall);
           return;
         }
-        const next = cropDocument(doc, { x, y, width, height });
-        if (next !== doc) onCommit(next, zh.selection.cropped);
+        // 与 PS 一致：松手先留着框，能继续拖手柄微调，Enter 才真正裁
+        setCropBox({ x, y, w: width, h: height });
+        setToast("Enter 应用裁剪 · Esc 取消 · 拖八个手柄可调 · Shift 锁比例");
+        scheduleRenderRef.current();
         return;
       }
       const shape =
@@ -4886,10 +5556,15 @@ export default function EditorShell({
 
     if (dragRef.current && tool === "move") {
       const { dx, dy } = moveRef.current;
+      const picked = autoPickRef.current;
+      autoPickRef.current = null;
       resetGesture();
       if (dx !== 0 || dy !== 0) {
+        // 自动选择这次挑中的层可能还没进 doc 的 activeLayerId，先按 id 切再搬
+        const base =
+          picked && picked !== doc.activeLayerId ? selectLayer(doc, picked) : doc;
         // 选中组时整棵子树一起搬（layerOps 里判断），普通层就是它自己
-        onCommit(translateLayer(doc, dx, dy), zh.tools.move);
+        onCommit(translateLayer(base, dx, dy), zh.tools.move);
         return;
       }
       render();
@@ -5133,6 +5808,37 @@ export default function EditorShell({
     const vp = viewportRef.current;
     if (!vp) return;
     const onWheel = (e: WheelEvent) => {
+      /* Alt + Shift + 滚轮 = 转视角（整块画布跟着转，不动像素），按 15° 吸附。
+         这是鼠标用户在桌面上唯一的转画布入口 —— 触屏 / 触控板那条走双指扭转。 */
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const dir = e.deltaY > 0 ? -1 : 1;
+        const next = (((rotLiveRef.current + dir * 15) % 360) + 360) % 360;
+        const snapped = (Math.round(next / 15) * 15) % 360;
+        setViewRotation(snapped);
+        applyPanDom();
+        return;
+      }
+      /* Alt + 滚轮调画笔（PS 的数位板习惯，不用把手离开笔）：
+         Alt = 大小，Alt+Shift 已被「转视角」占用，Alt+Ctrl = 不透明度。 */
+      if (e.altKey && (usesBrush(toolLiveRef.current) || isRetouchTool(toolLiveRef.current))) {
+        e.preventDefault();
+        const dir = e.deltaY > 0 ? -1 : 1;
+        if (e.ctrlKey || e.metaKey) {
+          setBrush((b) => ({ ...b, opacity: Math.max(1, Math.min(100, b.opacity + dir * 5)) }));
+        } else {
+          /* 大小按比例走：细笔一格 1px，大笔一格 8%，两头都不会「一格跳一大截」 */
+          setBrush((b) => ({
+            ...b,
+            size: Math.max(1, Math.min(MAX_BRUSH, b.size + dir * Math.max(1, Math.round(b.size * 0.08)))),
+          }));
+          setRetouch((r) => ({
+            ...r,
+            size: Math.max(1, Math.min(MAX_BRUSH, r.size + dir * Math.max(1, Math.round(r.size * 0.08)))),
+          }));
+        }
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         // 触控板捏合（像素模式、增量小而连续）→ 指数平滑连续缩放；
@@ -6258,51 +6964,86 @@ export default function EditorShell({
     if (!picked) return;
     const list = Array.isArray(picked) ? picked : [picked];
     if (list.length === 0) return;
-    const raw = window.prompt("每行放几张？", "4");
-    if (raw === null) return;
-    const perRow = Math.max(1, Math.min(8, Number.parseInt(raw, 10) || 4));
-    const imgs: { img: ImageBitmap; name: string }[] = [];
-    for (const path of list) {
-      try {
-        const bytes = await readFileBytes(path);
-        const mime = /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/png";
-        const img = await decodeImage(bytes, mime);
-        imgs.push({ img, name: path.replace(/^.*[\\/]/, "") });
-      } catch {
-        /* 跳过读不出的 */
+    // 版式参数交给可拖动浮窗，不再用 window.prompt 一问一答。
+    setContactSheetPaths(list);
+  }, []);
+
+  /** 联系表 II：按浮窗里的列/行、间距、标题、顺序、背景一次性栅格化。 */
+  const submitContactSheet = useCallback((opts: ContactSheetOptions) => {
+    const list = contactSheetPaths;
+    setContactSheetPaths(null);
+    if (!list || list.length === 0) return;
+    void (async () => {
+      const imgs: { img: ImageBitmap; name: string }[] = [];
+      for (const path of list) {
+        try {
+          const bytes = await readFileBytes(path);
+          const mime = /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/png";
+          const img = await decodeImage(bytes, mime);
+          imgs.push({ img, name: path.replace(/^.*[\\/]/, "") });
+        } catch {
+          /* 跳过读不出的 */
+        }
       }
-    }
-    if (imgs.length === 0) {
-      setToast("这些图片都读不出来");
-      return;
-    }
-    // 格子按「最长边 / 每行张数」定，保持方形，间距 8px
-    const cell = Math.max(24, Math.floor((docW - 8 * (perRow + 1)) / perRow));
-    const rows = Math.ceil(imgs.length / perRow);
-    const sheet = createSurface(docW, docH);
-    const ctx = mustCtx(sheet);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, docW, docH);
-    ctx.font = "11px system-ui, sans-serif";
-    ctx.fillStyle = "#333";
-    let y = 8;
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < perRow; c += 1) {
-        const item = imgs[r * perRow + c];
-        if (!item) continue;
-        const x = 8 + c * (cell + 8);
-        const k = Math.min(cell / item.img.width, cell / item.img.height);
-        const w = Math.max(1, Math.round(item.img.width * k));
-        const h = Math.max(1, Math.round(item.img.height * k));
-        ctx.drawImage(item.img, x + (cell - w) / 2, y + (cell - h) / 2, w, h);
-        ctx.fillText(item.name.slice(0, 18), x, y + cell + 10);
+      if (imgs.length === 0) {
+        setToast("这些图片都读不出来");
+        return;
       }
-      y += cell + 22;
-      if (y > docH) break;
-    }
-    onCommit(placeRaster(doc, `联系表（${imgs.length} 张）`, sheet), "联系表 II");
-    setToast(`已排入 ${imgs.length} 张缩略图（每行 ${perRow} 张）`);
-  }, [doc, docW, docH, onCommit]);
+      const cols = Math.max(1, opts.columns);
+      const rows = opts.rows > 0 ? opts.rows : Math.ceil(imgs.length / cols);
+      const gap = opts.autoSpacing ? 8 : opts.gap;
+      const titleH = opts.caption ? 22 : 0;
+      const cell = opts.autoSpacing
+        ? Math.max(24, Math.floor(Math.min(
+            (docW - gap * (cols + 1)) / cols,
+            (docH - gap * (rows + 1) - titleH * rows) / Math.max(1, rows),
+          )))
+        : opts.cell;
+      const sheet = createSurface(docW, docH);
+      const ctx = mustCtx(sheet);
+      ctx.fillStyle = opts.background;
+      ctx.fillRect(0, 0, docW, docH);
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.fillStyle = "#333";
+      let y = gap;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          // 「先行后列」与「先列后行」是 PS 放置顺序的两个真选项。
+          const index = opts.order === "across" ? r * cols + c : c * rows + r;
+          const item = imgs[index];
+          if (!item) continue;
+          const x = gap + c * (cell + gap);
+          const k = Math.min(cell / item.img.width, cell / item.img.height);
+          const w = Math.max(1, Math.round(item.img.width * k));
+          const h = Math.max(1, Math.round(item.img.height * k));
+          ctx.drawImage(item.img, x + (cell - w) / 2, y + (cell - h) / 2, w, h);
+          if (opts.caption) ctx.fillText(item.name.slice(0, 18), x, y + cell + 10);
+        }
+        y += cell + titleH + gap;
+        if (y > docH) break;
+      }
+      onCommit(placeRaster(doc, `联系表（${imgs.length} 张）`, sheet), "联系表 II");
+      setToast(`已排入 ${imgs.length} 张缩略图（${cols} 列 × ${rows} 行）`);
+    })();
+  }, [contactSheetPaths, doc, docW, docH, onCommit]);
+
+  /** 智能滤镜混合选项：只改栈内那一支，重渲染走 filterOps 同一口径。 */
+  const submitSmartFilterBlend = useCallback((
+    index: number,
+    opts: { blend: BlendId; opacity: number; enabled: boolean },
+  ) => {
+    const next = setSmartFilterOptions(doc, index, opts);
+    if (next !== doc) onCommit(next, "智能滤镜混合选项");
+    else setToast("当前图层没有这一支智能滤镜");
+  }, [doc, onCommit]);
+
+  /** 视频 > 解释素材：浮窗确认帧率后真改写帧序列时序。 */
+  const submitInterpretFootage = useCallback((fps: number) => {
+    const v = activeVideoLayer(doc);
+    setInterpretFootageOpen(false);
+    if (!v) return;
+    onCommit(setFrameRate(doc, v.id, fps), "解释素材帧率");
+  }, [doc, onCommit]);
 
   /** 文件 > 导入 > 注释：从 .txt / .md 读入文档备注。 */
   const importNotes = useCallback(async () => {
@@ -7183,6 +7924,36 @@ export default function EditorShell({
         return;
       }
       onCommit(next, zh.selection.trimmed);
+    },
+    [doc, onCommit],
+  );
+
+  /** 文件 > 自动 > 条件模式更改：命中源模式才真转换，否则明确告诉用户没转。 */
+  const submitConditionalMode = useCallback(
+    (sources: ColorModeId[], target: ColorModeId, opts: ColorModeOptions) => {
+      const { doc: next, result } = applyConditionalMode(doc, sources, target, opts);
+      setConditionalModeOpen(false);
+      if (result === "convert") {
+        onCommit(next, zh.dialog.conditionalModeTitle);
+        setToast(`${zh.dialog.cmConverted} ${target}`);
+        return;
+      }
+      setToast(result === "same" ? zh.dialog.cmSame : zh.dialog.cmUnmatched);
+    },
+    [doc, onCommit],
+  );
+
+  /** 文件 > 自动 > 适配图像：宽/高都是上限，等比取较小比例，不放大。 */
+  const submitFitImage = useCallback(
+    (maxWidth: number, maxHeight: number) => {
+      const next = fitImageToBounds(doc, maxWidth, maxHeight);
+      setFitImageOpen(false);
+      if (next === doc) {
+        setToast(zh.dialog.fitImageNothing);
+        return;
+      }
+      onCommit(next, zh.dialog.fitImageTitle);
+      setToast(`${zh.dialog.fitImageDone} ${next.width}×${next.height}`);
     },
     [doc, onCommit],
   );
@@ -8126,7 +8897,14 @@ export default function EditorShell({
         case "layer.rasterize.fillContent":
           return { run: () => setToast("填充图层本身就是像素，没有需要栅格化的内容") };
         case "layer.rasterize.video":
-          return { run: () => setToast("当前层不是视频层") };
+          return {
+            run: () => {
+              const v = activeVideoLayer(doc);
+              if (!v) { setToast("当前图层不是视频层"); return; }
+              // 与「视频图层 > 栅格化」同一条真落库路径，菜单之间不许有假入口。
+              onCommit(rasterizeVideoLayer(doc, v.id), "栅格化视频图层");
+            },
+          };
         case "layer.rasterize.vectorMask":
           return {
             run: () => {
@@ -8398,7 +9176,7 @@ export default function EditorShell({
         case "layer.layerStyle.scaleEffects":
           return { run: () => setStyleDialog("scale") };
         case "layer.smartFilter.blendingOptions":
-          return { run: () => setStyleDialog("blend") };
+          return { run: () => setSmartFilterBlendIndex(0) };
 
         /* ---------------------- 第十七批：视频图层（帧序列） ---------------- */
         case "layer.videoLayers.newBlankVideoLayer":
@@ -8454,13 +9232,8 @@ export default function EditorShell({
         case "layer.videoLayers.interpretFootage":
           return {
             run: () => {
-              const v = activeVideoLayer(doc);
-              if (!v) { setToast("当前图层不是视频层"); return; }
-              const raw = window.prompt("帧率（fps，1-60）", String(v.video.fps));
-              if (raw === null) return;
-              const fps = Number.parseFloat(raw);
-              if (!Number.isFinite(fps) || fps <= 0) { setToast("请输入有效帧率"); return; }
-              onCommit(setFrameRate(doc, v.id, fps), "解释素材帧率");
+              if (!activeVideoLayer(doc)) { setToast("当前图层不是视频层"); return; }
+              setInterpretFootageOpen(true);
             },
           };
         case "layer.videoLayers.showAlteredVideo":
@@ -8839,25 +9612,9 @@ export default function EditorShell({
             },
           };
         case "file.automate.fitImage":
-          return {
-            run: () => {
-              const longest = Math.max(doc.width, doc.height);
-              const raw = window.prompt("长边缩放到多少像素（不放大）", String(longest));
-              if (raw === null) return;
-              const v = Number.parseInt(raw, 10);
-              if (!Number.isFinite(v) || v < 1) { setToast("请输入正整数"); return; }
-              const next = fitImage(doc, v);
-              if (next === doc) { setToast("当前已经很小于目标尺寸，保持原样"); return; }
-              onCommit(next, "适配图像");
-              setToast(`已缩放到 ${next.width}×${next.height}`);
-            },
-          };
+          return { run: () => setFitImageOpen(true) };
         case "file.automate.conditionalModeChange":
-          return {
-            run: () => {
-              setImageOps("indexed");
-            },
-          };
+          return { run: () => setConditionalModeOpen(true) };
         case "file.automate.lensCorrection":
           return { run: () => setFilterFx("filter.lensCorrection") };
         case "file.fileInfo":
@@ -8943,6 +9700,8 @@ export default function EditorShell({
             },
           };
         case "window.panel.brushes":
+          return { run: () => toggleDock("brushes"), checked: dockOpen.brushes };
+        case "window.panel.brushPresetGallery":
           return { run: () => setBrushPanelOpen(true), checked: brushPanelOpen };
         case "window.panel.character":
           return { run: () => setTextPanel("character") };
@@ -8969,7 +9728,11 @@ export default function EditorShell({
         case "window.panel.shapes":
           return { run: () => setUtilPanel("shapes"), checked: utilPanel === "shapes" };
         case "window.panel.info":
-          return { run: () => setUtilPanel("info"), checked: utilPanel === "info" };
+          return { run: () => toggleDock("info"), checked: dockOpen.info };
+        case "window.panel.penDiagnostics":
+          return { run: () => setPenDiagOpen((v) => !v), checked: penDiagOpen };
+        case "window.panel.guides":
+          return { run: () => toggleDock("guides"), checked: dockOpen.guides };
         case "window.panel.measurementLog":
           return { run: () => setUtilPanel("measurementLog"), checked: utilPanel === "measurementLog" };
         case "window.panel.notes":
@@ -8983,7 +9746,10 @@ export default function EditorShell({
         case "window.panel.toolPresets":
           return { run: () => setUtilPanel("toolPresets"), checked: utilPanel === "toolPresets" };
         case "window.panel.paths":
-          return { run: () => setUtilPanel("paths"), checked: utilPanel === "paths" };
+          return {
+            run: () => setLayersPanelTab("paths"),
+            checked: layersPanelTab === "paths",
+          };
         case "window.panel.actions":
           return { run: () => setUtilPanel("actions"), checked: utilPanel === "actions" };
 
@@ -8991,7 +9757,7 @@ export default function EditorShell({
         case "window.workspace.graphicAndWeb":
           return {
             run: () => {
-              setDockOpen({ grade: false, props: true, color: true, layers: true, history: false, navigator: false, histogram: false, scopes: false });
+              setDockOpen({ grade: false, props: true, color: true, layers: true, history: false, navigator: false, histogram: false, scopes: false, info: false, guides: false, brushes: false });
               setPrefs({ activeWorkspace: "平面与 Web" });
               setToast("工作区：平面与 Web（颜色 + 属性 + 图层）");
             },
@@ -9000,7 +9766,7 @@ export default function EditorShell({
         case "window.workspace.motion":
           return {
             run: () => {
-              setDockOpen({ grade: false, props: false, color: false, layers: true, history: true, navigator: false, histogram: false, scopes: true });
+              setDockOpen({ grade: false, props: false, color: false, layers: true, history: true, navigator: false, histogram: false, scopes: true, info: false, guides: false, brushes: false });
               setPrefs({ activeWorkspace: "动效" });
               setToast("工作区：动效（图层 + 历史 + 示波器）");
             },
@@ -9289,6 +10055,13 @@ export default function EditorShell({
             })(),
           };
 
+        case "view.rotateViewTool":
+          return {
+            run: () => {
+              rotToolRef.current = true;
+              setToast("旋转视图：按住 R 拖动画布（Shift 吸附 15°，双击复位）");
+            },
+          };
         case "view.show.notes":
           return {
             run: () => {
@@ -9564,10 +10337,11 @@ export default function EditorShell({
         case "view.show.layerEdges":
           return { run: () => setShowLayerEdges((v) => !v), checked: showLayerEdges };
         case "view.show.selectionEdges":
-          return { run: () => setExtras((v) => !v), checked: extras };
+          return { run: () => setShowSelectionEdges((v) => !v), checked: showSelectionEdges };
         case "view.show.canvasGuides":
+          return { run: () => setShowCanvasGuides((v) => !v), checked: showCanvasGuides };
         case "view.show.artboardGuides":
-          return { run: () => setShowGuides((v) => !v), checked: showGuides };
+          return { run: () => setShowArtboardGuides((v) => !v), checked: showArtboardGuides };
         case "view.show.count":
           return {
             run: () => setShowCountersOverlay((v) => !v),
@@ -9576,7 +10350,7 @@ export default function EditorShell({
         case "view.show.slices":
           return { run: () => setShowSlicesOverlay((v) => !v), checked: showSlicesOverlay };
         case "view.show.brushPreview":
-          return { run: () => setShowGuides((v) => !v), checked: showGuides };
+          return { run: () => setShowBrushPreview((v) => !v), checked: showBrushPreview };
         case "view.fitLayersOnScreen":
           return {
             run: () => {
@@ -10341,8 +11115,18 @@ export default function EditorShell({
           };
         case "image.mode.grayscale":
           return { run: () => onCommit(grayscaleDocument(doc), zh.menu.grayscale) };
-        case "image.mode.rgb":
-          return { run: () => setToast(zh.menu.alreadyRgb), checked: true };
+        case "image.mode.rgb": {
+          const isRgb = !doc.colorMode || doc.colorMode === "rgb";
+          return {
+            run: () => {
+              const next = toRgbDocument(doc);
+              if (next === doc) { setToast(zh.menu.alreadyRgb); return; }
+              onCommit(next, zh.menu.rgbColor);
+              setToast(zh.menu.toRgb);
+            },
+            checked: isRgb,
+          };
+        }
         case "image.imageRotation.180":
           return { run: () => onCommit(rotateDocument(doc, 180), "旋转 180°") };
         case "image.imageRotation.90cw":
@@ -10458,6 +11242,21 @@ export default function EditorShell({
           return (doc.layers[at]?.kind === "pixel" || doc.layers[at]?.kind === "adjust") && !doc.layers[at]?.mask
             ? { run: () => onCommit(addMask(doc, "reveal"), zh.menu.addMask) }
             : undefined;
+        /* 渐变蒙版：一次点击就给当前层挂一张「中间露、四周藏」的蒙版，
+           调整层与普通层都能用 —— 这是 PS 里做局部调整最常用的手法。 */
+        case "layer.layerMask.radialGradient":
+        case "layer.layerMask.linearGradient": {
+          const l = doc.layers[at];
+          if (!l || l.kind === "group") return undefined;
+          const shape = id === "layer.layerMask.radialGradient" ? "radial" : "linear";
+          return {
+            run: () =>
+              onCommit(
+                applyGradientMask(doc, l.id, shape),
+                shape === "radial" ? "渐变蒙版：径向" : "渐变蒙版：线性",
+              ),
+          };
+        }
         case "layer.layerMask.revealAll":
           return (doc.layers[at]?.kind === "pixel" || doc.layers[at]?.kind === "adjust") && !doc.layers[at]?.mask
             ? { run: () => onCommit(addMask(doc, "reveal"), zh.menu.addMask) }
@@ -10857,8 +11656,43 @@ export default function EditorShell({
               setExtras(true);
               setShowGrid(true);
               setShowGuides(true);
+              setShowCanvasGuides(true);
+              setShowArtboardGuides(true);
+              setShowSelectionEdges(true);
+              setShowBrushPreview(true);
+              setShowSlicesOverlay(true);
+              setShowCountersOverlay(true);
+              setShowNotes(true);
+              setShowTargetPath(true);
+              setShowPixelGrid(true);
+              setShowLayerEdges(true);
+              setShowWarpMesh(true);
+              setShowWarpPins(true);
+              setSmartGuides(true);
             },
-            checked: extras && showGrid && showGuides,
+            checked: extras && showGrid && showGuides && showSelectionEdges && showBrushPreview,
+          };
+        case "view.show.none":
+          return {
+            run: () => {
+              setExtras(false);
+              setShowGrid(false);
+              setShowGuides(false);
+              setShowCanvasGuides(false);
+              setShowArtboardGuides(false);
+              setShowSelectionEdges(false);
+              setShowBrushPreview(false);
+              setShowSlicesOverlay(false);
+              setShowCountersOverlay(false);
+              setShowNotes(false);
+              setShowTargetPath(false);
+              setShowPixelGrid(false);
+              setShowLayerEdges(false);
+              setShowWarpMesh(false);
+              setShowWarpPins(false);
+              setSmartGuides(false);
+            },
+            checked: !extras && !showGrid && !showGuides && !showSelectionEdges && !showBrushPreview,
           };
         case "view.newGuide":
           return {
@@ -10928,7 +11762,7 @@ export default function EditorShell({
           return {
             run: () => {
               pickWorkspace("photo");
-              setDockOpen({ grade: false, props: true, color: true, layers: true, history: false, navigator: false, histogram: false, scopes: false });
+              setDockOpen({ grade: false, props: true, color: true, layers: true, history: false, navigator: false, histogram: false, scopes: false, info: false, guides: false, brushes: false });
             },
           };
         case "window.theme.toggle":
@@ -11404,6 +12238,11 @@ export default function EditorShell({
     doSelectAll,
     doSmooth,
     submitTrim,
+    submitConditionalMode,
+    submitFitImage,
+    submitContactSheet,
+    submitSmartFilterBlend,
+    submitInterpretFootage,
     dockOpen,
     exportPng,
     fg,
@@ -11485,8 +12324,69 @@ export default function EditorShell({
 
   /* ---------------------------------------------------------------- 快捷键 */
 
+  /**
+   * 按命令 id 找到菜单里已应用状态的那一项。
+   *
+   * 菜单树本身就是「哪些命令现在可用」的唯一真相（applyState 已经把不可用的
+   * onSelect 摘掉、并写上了禁用原因），快捷键没理由另建一套可用性判断。
+   */
+  const menuCommandFor = (id: string): (() => void) | undefined => {
+    const stack: MenuEntry[] = [];
+    for (const g of menuGroups) stack.push(...g.items);
+    while (stack.length > 0) {
+      const it = stack.pop() as MenuEntry & { id?: string; children?: MenuEntry[]; onSelect?: () => void };
+      if (it.kind === "sep") continue;
+      if (it.id === id) return it.onSelect;
+      if (it.children) stack.push(...it.children);
+    }
+    return undefined;
+  };
+
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
+    /* 菜单快捷键分发：菜单右侧写着的「Ctrl+I」之类，按下就得真生效。
+       放在最前面，且只在有修饰键 / 功能键时接管，不干扰工具字母键。 */
+    {
+      const t = e.target as HTMLElement | null;
+      const typing =
+        t?.tagName === "TEXTAREA" ||
+        Boolean(t?.isContentEditable) ||
+        (t instanceof HTMLInputElement &&
+          ["text", "search", "url", "email", "password", "tel", "number"].includes(t.type));
+      if (!typing) {
+        const acc = eventAccel(e);
+        if (acc) {
+          const id = ACCEL_MAP.get(acc);
+          const run = id ? menuCommandFor(id) : undefined;
+          if (run) {
+            e.preventDefault();
+            e.stopPropagation();
+            run();
+            return;
+          }
+        }
+      }
+    }
+    /* 按住 R = 旋转视图（PS 的旋转工具）。放在最前面：后面有一堆分支会抢先 return，
+       而且这里不能 return —— 单击 R 仍然要能切到模糊 / 锐化。 */
+    {
+      const t0 = e.target as HTMLElement | null;
+      const typing0 =
+        t0?.tagName === "TEXTAREA" ||
+        Boolean(t0?.isContentEditable) ||
+        (t0 instanceof HTMLInputElement &&
+          ["text", "search", "url", "email", "password", "tel"].includes(t0.type));
+      if (
+        !typing0 &&
+        e.key.toLowerCase() === "r" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        rotToolRef.current = true;
+      }
+    }
     if (e.key === " ") {
       const el = e.target as HTMLElement | null;
       const typing =
@@ -11495,6 +12395,13 @@ export default function EditorShell({
       return;
     }
     if (e.key === "Escape") {
+      // 待确认的裁剪框：Esc 取消，文档不动
+      if (cropHoldRef.current) {
+        setCropBox(null);
+        scheduleRenderRef.current();
+        setToast("已取消裁剪");
+        return;
+      }
       // 矢量蒙版路径编辑：Esc 退出，拖拽未提交的改动直接丢弃
       if (vmEditRef.current) {
         vmEditRef.current = null;
@@ -11566,6 +12473,16 @@ export default function EditorShell({
 
     // Enter：钢笔范围先闭合，其次多边形套索，最后才轮到自由变换落库
     if (e.key === "Enter") {
+      // 待确认的裁剪框：Enter 才真正落库
+      if (cropHoldRef.current) {
+        e.preventDefault();
+        const h = cropHoldRef.current;
+        setCropBox(null);
+        const next = cropDocument(doc, { x: h.x, y: h.y, width: h.w, height: h.h });
+        if (next !== doc) onCommit(next, zh.selection.cropped);
+        scheduleRenderRef.current();
+        return;
+      }
       if (penDraw) {
         e.preventDefault();
         closePen();
@@ -11838,6 +12755,12 @@ export default function EditorShell({
       return;
     }
     if (e.altKey) return;
+    // Ctrl+Alt+P：数位板诊断（P 已被偏好设置占用，带上 Ctrl+Alt 区分）
+    if (e.key.toLowerCase() === "p" && e.ctrlKey && e.altKey) {
+      e.preventDefault();
+      setPenDiagOpen((v) => !v);
+      return;
+    }
     // P：随时呼出偏好设置（不占 ctrl 组合，PS 的老习惯）
     if (e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -11875,6 +12798,7 @@ export default function EditorShell({
       setBrush((b) => ({ ...b, size: Math.min(MAX_BRUSH, b.size + 4) }));
       return;
     }
+    // 按住 R 已在上方登记（这里只负责单击时继续走工具切换）
     if (e.key.toLowerCase() === "x") {
       swapColors();
       return;
@@ -11893,8 +12817,16 @@ export default function EditorShell({
     const down = (e: KeyboardEvent) => keyRef.current(e);
     const up = (e: KeyboardEvent) => {
       if (e.key === " ") setSpaceDown(false);
+      if (e.key.toLowerCase() === "r") {
+        rotToolRef.current = false;
+        rotToolDragRef.current = null;
+      }
     };
-    const blur = () => setSpaceDown(false);
+    const blur = () => {
+      setSpaceDown(false);
+      rotToolRef.current = false;
+      rotToolDragRef.current = null;
+    };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
@@ -11919,6 +12851,84 @@ export default function EditorShell({
     ? Math.max(1, Math.round(textSet.size * textSet.lineHeight)) * scale
     : 0;
   const textBoxRows = textEdit ? Math.max(1, textEdit.value.split("\n").length) : 1;
+
+  /**
+   * 历史缩略图（PS 历史面板的「快照格」）。
+   *
+   * 每步都拿合成图会拖慢画笔，所以：只做最近 30 步、只取该步最上面一个
+   * 可见像素层、缩到 68px 宽、并且延后 90ms 才跑 —— 连续下笔时这个
+   * 定时器会被不断重置，等于「等你手停下来再拍快照」。
+   */
+  const [historyThumbs, setHistoryThumbs] = useState<(string | null)[]>([]);
+  const histCount = historyLabels.length;
+  useEffect(() => {
+    if (!histCount) {
+      setHistoryThumbs((prev) => (prev.length ? [] : prev));
+      return;
+    }
+    let stopped = false;
+    const timers: number[] = [];
+    /**
+     * 缩略图只在「手停下来」之后算，而且分批算。
+     *
+     * 一帧里连算 30 步的 getImageData + toDataURL 会占掉 30~40ms，
+     * 正好压在抬笔那一帧 —— 表现就是"一松笔画面顿一下"。
+     * 现在延后 420ms 起算、每批 2 步、批间隔 8ms，单帧最多 2 个小图的成本。
+     */
+    const timer = window.setTimeout(() => {
+      const out: (string | null)[] = new Array(histCount).fill(null);
+      const start = Math.max(0, histCount - 30);
+      const idx: number[] = [];
+      for (let i = start; i < histCount; i++) idx.push(i);
+      let cursor = 0;
+      const step = () => {
+        if (stopped) return;
+        const till = Math.min(idx.length, cursor + 2);
+        for (; cursor < till; cursor++) {
+          const i = idx[cursor];
+          const hd = onPeekHistory(i);
+          if (!hd) continue;
+          let top: (typeof hd.layers)[number] | undefined;
+          for (const l of hd.layers) {
+            if (l.kind === "pixel" && l.visible) top = l;
+          }
+          if (!top || top.kind !== "pixel" || !top.surface || !top.surface.width) continue;
+          const src = top.surface;
+          const w = 68;
+          const h = Math.max(1, Math.round((w * src.height) / src.width));
+          const c = document.createElement("canvas");
+          c.width = w;
+          c.height = h;
+          const g = c.getContext("2d");
+          if (!g) continue;
+          g.imageSmoothingEnabled = true;
+          g.imageSmoothingQuality = "low";
+          try {
+            g.drawImage(src, 0, 0, w, h);
+          } catch {
+            continue;
+          }
+          try {
+            out[i] = c.toDataURL("image/jpeg", 0.72);
+          } catch {
+            /* 画布被污染（极少见）就退回圆点 */
+          }
+        }
+        if (cursor < idx.length) {
+          const t = window.setTimeout(step, 8);
+          timers.push(t);
+          return;
+        }
+        if (!stopped) setHistoryThumbs(out);
+      };
+      step();
+    }, 420);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      for (const t of timers) window.clearTimeout(t);
+    };
+  }, [histCount, historyIndex, revision, onPeekHistory]);
 
   return (
     <div className={hidePanels ? "editor is-immersive" : "editor"}>
@@ -12065,14 +13075,55 @@ export default function EditorShell({
           flyout={(id) => (
             <ToolFlyout
               tool={id}
-              brush={brush}
-              onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
-              fg={fg}
-              bg={bg}
-              onFg={setFg}
-              onBg={setBg}
-              onSwap={swapColors}
-              onResetColors={resetColors}
+              ctx={{
+                brush,
+                onBrush: (patch) => setBrush((b) => ({ ...b, ...patch })),
+                mixer: mixerParams,
+                onMixer: (patch) => setMixerParams((m2) => ({ ...m2, ...patch })),
+                retouch,
+                onRetouch: (patch) => setRetouch((r) => ({ ...r, ...patch })),
+                smudgeStrength,
+                onSmudgeStrength: setSmudgeStrength,
+                penSimulatePressure,
+                onPenSimulatePressure: setPenSimulatePressure,
+                smudgeAngle,
+                onSmudgeAngle: setSmudgeAngle,
+                adjustBrush,
+                onAdjustBrush: (patch) => setAdjustBrush((a) => ({ ...a, ...patch })),
+                perspective,
+                onPerspective: updatePerspective,
+                shape,
+                onShape: (patch) => setShape((s2) => ({ ...s2, ...patch })),
+                text: textSet,
+                onText: (patch) => setTextSet((t) => ({ ...t, ...patch })),
+                fg,
+                bg,
+                onFg: setFg,
+                onBg: setBg,
+                onSwap: swapColors,
+                onResetColors: resetColors,
+                gradientStyle,
+                onGradientStyle: setGradientStyle,
+                gradientReverse,
+                onGradientReverse: setGradientReverse,
+                gradientDither,
+                onGradientDither: setGradientDither,
+                gradientBlend,
+                onGradientBlend: setGradientBlend,
+                gradientOpacity,
+                onGradientOpacity: setGradientOpacity,
+                tolerance,
+                onTolerance: setTolerance,
+                selectionMode,
+                onSelectionMode: setSelectionMode,
+                feather,
+                onFeather: setFeather,
+                contiguous,
+                onContiguous: setContiguous,
+                sampleAllLayers,
+                onSampleAllLayers: setSampleAllLayers,
+                docSize,
+              }}
               onFit={fit}
               onActual={() => zoom(1)}
             />
@@ -12083,6 +13134,59 @@ export default function EditorShell({
           {showOptionsBar && (
           <OptionsBar
             tool={tool}
+            /* 缩放工具选项条：四个视图动作直接调已有的 zoom / fit */
+            onZoomIn={() => zoom(Math.min(64, zoomLiveRef.current * ZOOM_STEP))}
+            onZoomOut={() => zoom(Math.max(0.02, zoomLiveRef.current / ZOOM_STEP))}
+            onZoomActual={() => zoom(1)}
+            onZoomFit={() => fit()}
+            /* 标尺：轴限制、读数、测量比例、清除 */
+            measureAxis={measureAxis}
+            onMeasureAxis={setMeasureAxis}
+            measureReadout={
+              measureLine
+                ? (() => {
+                    const dx = measureLine.x1 - measureLine.x0;
+                    const dy = measureLine.y1 - measureLine.y0;
+                    const dist = Math.hypot(dx, dy);
+                    const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    const sc = doc.measureScale;
+                    const len = sc
+                      ? `${((dist / sc.px) * sc.real).toFixed(2)} ${sc.unit}`
+                      : `${dist.toFixed(1)} px`;
+                    return `${len} · ${ang.toFixed(1)}°`;
+                  })()
+                : ""
+            }
+            measureScaleNote={
+              doc.measureScale
+                ? `测量比例：${doc.measureScale.px}px = ${doc.measureScale.real}${doc.measureScale.unit}`
+                : "测量比例未设置：读数按像素显示"
+            }
+            onMeasureScaleOpen={() => setImageOps("measureScale")}
+            onMeasureClear={() => {
+              setMeasureLine(null);
+              measureStartRef.current = null;
+            }}
+            /* 计数：颜色 / 大小 / 总数 / 清除 */
+            countColor={countColor}
+            onCountColor={setCountColor}
+            countSize={countSize}
+            onCountSize={setCountSize}
+            countTotal={counters.length}
+            countHint={zh.options.countHint}
+            onCountClear={() => setCounters([])}
+            autoSelectLayer={autoSelectLayer}
+            onAutoSelectLayer={setAutoSelectLayer}
+            /* 对齐 / 分布：与「图层 > 对齐」同一条内核，入口放到移动选项栏（PS 同款） */
+            onAlignLayer={(edge) => onCommit(alignLayers(doc, edge), "对齐图层")}
+            onDistributeLayers={(edge) => {
+              const ids = doc.selectedLayerIds ?? [];
+              if (ids.length < 3) {
+                setToast("分布需要先选中三层以上（Ctrl 点图层）");
+                return;
+              }
+              onCommit(distributeLayers(doc, edge), "分布图层");
+            }}
             brush={brush}
             onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
             mixer={mixerParams}
@@ -12242,6 +13346,18 @@ export default function EditorShell({
                 onPointerCancel={onUp}
                 onPointerLeave={hideCursor}
                 onDoubleClick={(e) => {
+                  // 裁剪：在待确认的框里双击 = 应用（PS 一样，不必非得按 Enter）
+                  if (tool === "crop" && cropHoldRef.current) {
+                    const h = cropHoldRef.current;
+                    const q = docXY(e.clientX, e.clientY);
+                    if (q.x > h.x && q.x < h.x + h.w && q.y > h.y && q.y < h.y + h.h) {
+                      e.preventDefault();
+                      setCropBox(null);
+                      const next = cropDocument(doc, { x: h.x, y: h.y, width: h.w, height: h.h });
+                      if (next !== doc) onCommit(next, zh.selection.cropped);
+                      return;
+                    }
+                  }
                   // 钢笔：双击收尾并描边，和 PS 的「结束路径」手感一致
                   if (tool === "pen" && penPathRef.current.length >= 2) {
                     e.preventDefault();
@@ -12268,6 +13384,8 @@ export default function EditorShell({
               <canvas ref={playbackCanvasRef} className="editor-playback" aria-hidden="true" />
               {/* 蚂蚁线 / 裁剪遮罩浮层：只负责画，不接事件 */}
               <canvas ref={overlayRef} className="editor-overlay" aria-hidden="true" />
+              {/* 已松手的裁剪框：SVG 常驻显示（不依赖拖动时才跑的 rAF），八个手柄可继续拖 */}
+              <CropOverlay docW={docW} docH={docH} scale={scale} />
 
               {/**
                * 调色范围手柄：总览开关打开时无条件叠出所有二级范围轮廓；
@@ -12350,6 +13468,19 @@ export default function EditorShell({
                   aria-hidden="true"
                 />
               )}
+              {/* 路径页选中的路径：矢量线浮层，不落像素也不进历史 */}
+              {pathOverlayDs.length > 0 && (
+                <svg
+                  className="editor-path-overlay"
+                  viewBox={`0 0 ${docW} ${docH}`}
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  {pathOverlayDs.map((p) => (
+                    <path key={p.key} d={p.d} />
+                  ))}
+                </svg>
+              )}
               {/* 注释标记（显示 > 注释）：有备注才画 */}
               {showNotes && doc.note && (
                 <div className="editor-note-marker" title={doc.note}>
@@ -12396,15 +13527,15 @@ export default function EditorShell({
                       <circle
                         cx={c.x * scale}
                         cy={c.y * scale}
-                        r={9}
+                        r={countSize}
                         fill="rgba(0,0,0,0.55)"
-                        stroke="#ffd166"
+                        stroke={countColor}
                         strokeWidth={1.5}
                       />
                       <text
                         x={c.x * scale}
                         y={c.y * scale + 4}
-                        fill="#ffd166"
+                        fill={countColor}
                         fontSize={11}
                         textAnchor="middle"
                       >
@@ -12472,20 +13603,24 @@ export default function EditorShell({
               {/* 参考线：从标尺里拉出来的对齐线，纯浮层，不进像素也不进历史 */}
               {extras && showGuides && (guides.x.length > 0 || guides.y.length > 0) && (
                 <div className="editor-guides" aria-hidden="true">
-                  {guides.x.map((gx, i) => (
-                    <div
-                      key={`gx-${i}`}
-                      className="editor-guide is-v"
-                      style={{ left: gx * scale }}
-                    />
-                  ))}
-                  {guides.y.map((gy, i) => (
-                    <div
-                      key={`gy-${i}`}
-                      className="editor-guide is-h"
-                      style={{ top: gy * scale }}
-                    />
-                  ))}
+                  {guides.x.map((gx, i) =>
+                    (guideInArtboardX(gx) ? showArtboardGuides : showCanvasGuides) ? (
+                      <div
+                        key={`gx-${i}`}
+                        className="editor-guide is-v"
+                        style={{ left: gx * scale }}
+                      />
+                    ) : null,
+                  )}
+                  {guides.y.map((gy, i) =>
+                    (guideInArtboardY(gy) ? showArtboardGuides : showCanvasGuides) ? (
+                      <div
+                        key={`gy-${i}`}
+                        className="editor-guide is-h"
+                        style={{ top: gy * scale }}
+                      />
+                    ) : null,
+                  )}
                 </div>
               )}
               {/* 像素网格：放大到 800% 以上才画，否则格子会糊成一片灰 */}
@@ -12625,6 +13760,44 @@ export default function EditorShell({
             />
           }
           scopes={<ScopesPanel source={compRef.current} />}
+          info={<InfoPanel read={readInfo} />}
+          brushes={
+            <BrushGallery
+              docked
+              brush={brush}
+              onPatch={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+            />
+          }
+          guides={
+            <GuidesPanel
+              guides={guides}
+              width={docW}
+              height={docH}
+              show={showGuides}
+              locked={guidesLocked}
+              snap={snapGuides}
+              onShow={setShowGuides}
+              onLock={setGuidesLocked}
+              onSnap={setSnapGuides}
+              onRemove={(axis, index) => {
+                setGuides((g) => {
+                  const next = { x: [...g.x], y: [...g.y] };
+                  next[axis].splice(index, 1);
+                  return next;
+                });
+                scheduleRenderRef.current();
+              }}
+              onClear={() => {
+                setGuides({ x: [], y: [] });
+                setToast("已清除全部参考线");
+                scheduleRenderRef.current();
+              }}
+              onNew={(axis) => setGuideDialog({ axis, pos: String(axis === "y" ? Math.round(docW / 2) : Math.round(docH / 2)) })}
+              onFocus={(axis, pos) => {
+                setToast(`参考线 ${axis === "y" ? "垂直" : "水平"} ${Math.round(pos)} px`);
+              }}
+            />
+          }
           grade={
             gradeLayer ? (
               <GradePanel
@@ -12776,6 +13949,170 @@ export default function EditorShell({
               onViewAlpha={setViewAlpha}
               tab={layersPanelTab}
               onTabChange={setLayersPanelTab}
+              activePathId={activePathId}
+              onActivePath={setActivePathId}
+              /* 路径落像素：填充 / 描边都写进活动层，走 replaceLayerSurface，
+                 撤销栈拿到的是完整快照，路径本身仍然保留（PS 同款语义）。 */
+              /* 按路径建立矢量蒙版：路径不落像素，只变成这层的形状约束 */
+              onPathMakeMask={(vm, name) => {
+                const cur = activeLayer(doc);
+                if (!cur) {
+                  setToast("先选中一个图层");
+                  return;
+                }
+                const mask = newVectorMask("path", vm.points, vm.closed);
+                if (vm.holes && vm.holes.length > 0) mask.holes = vm.holes;
+                mask.density = vm.density;
+                mask.feather = vm.feather;
+                onCommit(
+                  updateLayer(doc, cur.id, { vectorMask: mask }),
+                  zh.panel.pathVectorMask,
+                );
+                setToast(`已按${name ? `「${name}」` : "当前路径"}建立矢量蒙版`);
+              }}
+              onPathFill={(vm, name) => {
+                const cur = activeLayer(doc);
+                if (!cur || cur.kind !== "pixel") {
+                  setToast("先选中一个像素图层（路径只能落到像素层上）");
+                  return;
+                }
+                const next = fillPathSurface(cur.surface, vm, doc.width, doc.height, fg, 1);
+                if (!next) {
+                  setToast("这条路径没有可填充的区域");
+                  return;
+                }
+                onCommit(
+                  { ...replaceLayerSurface(doc, cur.id, next), dirty: true },
+                  zh.panel.pathFill,
+                );
+                setToast(`已用前景色 ${fg} 填充${name ? `「${name}」` : "路径"}`);
+              }}
+              onPathStroke={(vm, name) => {
+                const cur = activeLayer(doc);
+                if (!cur || cur.kind !== "pixel") {
+                  setToast("先选中一个像素图层（路径只能落到像素层上）");
+                  return;
+                }
+                const width = Math.max(1, brushRef.current.size);
+                const next = strokePathSurface(
+                  cur.surface,
+                  vm,
+                  doc.width,
+                  doc.height,
+                  fg,
+                  width,
+                  1,
+                );
+                if (!next) {
+                  setToast("这条路径没有可描边的轮廓");
+                  return;
+                }
+                onCommit(
+                  { ...replaceLayerSurface(doc, cur.id, next), dirty: true },
+                  zh.panel.pathStroke,
+                );
+                setToast(`已按 ${Math.round(width)}px 描边${name ? `「${name}」` : "路径"}`);
+              }}
+              onPathLoadSelection={(vm, e) => {                const sel = pathToSelection(vm, doc.width, doc.height);
+                if (!sel) {
+                  setToast("这条路径没有可载入的区域");
+                  return;
+                }
+                const mode = e.shiftKey && e.altKey
+                  ? "intersect"
+                  : e.shiftKey
+                    ? "add"
+                    : e.altKey
+                      ? "subtract"
+                      : "new";
+                onCommit(
+                  setSelection(
+                    doc,
+                    mode === "new" ? sel : combineSelection(doc.selection, sel, mode),
+                  ),
+                  zh.panel.pathLoadSel,
+                );
+                setToast("已把路径载入为选区");
+              }}
+              pathSel={pathSel}
+              onPathSel={setPathSel}
+              /* 上下移动一位：列表第一条就是最上面那条，与 PS 的叠放顺序一致 */
+              onPathMove={(id, dir) => {
+                const paths = doc.paths ?? [];
+                const i = paths.findIndex((p) => p.id === id);
+                const j = i + dir;
+                if (i < 0 || j < 0 || j >= paths.length) return;
+                const next = [...paths];
+                const [moved] = next.splice(i, 1);
+                next.splice(j, 0, moved);
+                onCommit(
+                  { ...doc, paths: next },
+                  dir < 0 ? zh.panel.pathMoveUp : zh.panel.pathMoveDown,
+                );
+              }}
+              /* 布尔运算：对选中的路径依次归并成一条，名字沿用第一条（PS 也保留顶层的名字） */
+              onPathBool={(op) => {
+                const paths = doc.paths ?? [];
+                const picked = pathSel
+                  .map((id) => paths.find((p) => p.id === id))
+                  .filter((p): p is NonNullable<typeof p> => !!p);
+                if (picked.length < 2) {
+                  setToast("选中两条以上路径再做布尔运算");
+                  return;
+                }
+                let acc = picked[0].path;
+                for (let i = 1; i < picked.length; i += 1) {
+                  const nextVm = combinePaths(acc, picked[i].path, op, doc.width, doc.height);
+                  if (!nextVm) {
+                    setToast("路径为空，运算没有结果");
+                    return;
+                  }
+                  acc = nextVm;
+                }
+                const keepId = picked[0].id;
+                const merged = { ...picked[0].path, ...acc, density: 100, feather: 0, enabled: true };
+                const nextPaths = paths
+                  .filter((p) => !pathSel.includes(p.id) || p.id === keepId)
+                  .map((p) => (p.id === keepId ? { ...p, path: merged } : p));
+                const labels: Record<string, string> = {
+                  union: zh.panel.pathUnion,
+                  subtract: zh.panel.pathSubtract,
+                  intersect: zh.panel.pathIntersect,
+                  exclude: zh.panel.pathExclude,
+                };
+                onCommit({ ...doc, paths: nextPaths }, labels[op]);
+                setPathSel([keepId]);
+                setActivePathId(keepId);
+                setToast(`已${labels[op]}：${picked.length} 条合成 1 条`);
+              }}
+              onPathSaveWork={() => {                const wp = doc.workPathVector;
+                if (!wp || wp.points.length < 2) {
+                  setToast("还没有工作路径：用钢笔工具画一条，或「文字 > 创建工作路径」");
+                  return;
+                }
+                const paths = doc.paths ?? [];
+                const entry = makeDocPath(wp, nextPathName(paths.map((p) => p.name)));
+                onCommit({ ...doc, paths: [...paths, entry] }, zh.panel.pathSaveWork);
+                setActivePathId(entry.id);
+                setToast(`工作路径已存为「${entry.name}」`);
+              }}
+              onPathFromSelection={() => {
+                const sel = doc.selection;
+                if (!sel || isSelectionEmpty(sel)) {
+                  setToast("先建立一个选区，再「从选区生成路径」");
+                  return;
+                }
+                const vm = selectionToPath(sel);
+                if (!vm) {
+                  setToast("选区轮廓为空，生成不了路径");
+                  return;
+                }
+                const paths = doc.paths ?? [];
+                const entry = makeDocPath(vm, nextPathName(paths.map((p) => p.name)));
+                onCommit({ ...doc, paths: [...paths, entry] }, zh.panel.pathFromSelection);
+                setActivePathId(entry.id);
+                setToast(`已由选区生成「${entry.name}」`);
+              }}
               onLayerContextMenu={openLayerMenu}
               onMaskContextMenu={openMaskMenu}
             />
@@ -12785,6 +14122,7 @@ export default function EditorShell({
               labels={historyLabels}
               index={historyIndex}
               onJump={onHistoryJump}
+              thumbs={historyThumbs}
             />
           }
         />
@@ -12794,8 +14132,14 @@ export default function EditorShell({
         doc={doc}
         scale={scale}
         tool={tool}
+        rotation={viewRot}
+        onRotateReset={() => {
+          setViewRotation(0);
+          applyPanDom();
+        }}
         onSizeClick={() => setSizeDialog("image")}
         onCanvasClick={() => setSizeDialog("canvas")}
+        historyBytes={historyBytes}
       />
 
       {palette && (
@@ -13216,11 +14560,19 @@ export default function EditorShell({
           {(
             [
               ["图层边缘", showLayerEdges, setShowLayerEdges],
-              ["选区边缘", extras, setExtras],
+              ["选区边缘（蚂蚁线）", showSelectionEdges, setShowSelectionEdges],
+              ["网格", showGrid, setShowGrid],
               ["参考线", showGuides, setShowGuides],
+              ["画布参考线", showCanvasGuides, setShowCanvasGuides],
+              ["画板参考线", showArtboardGuides, setShowArtboardGuides],
               ["计数标记", showCountersOverlay, setShowCountersOverlay],
+              ["智能参考线", smartGuides, setSmartGuides],
               ["切片", showSlicesOverlay, setShowSlicesOverlay],
               ["注释", showNotes, setShowNotes],
+              ["像素网格", showPixelGrid, setShowPixelGrid],
+              ["画笔预览", showBrushPreview, setShowBrushPreview],
+              ["变形网格", showWarpMesh, setShowWarpMesh],
+              ["编辑图钉", showWarpPins, setShowWarpPins],
               ["目标路径", showTargetPath, setShowTargetPath],
             ] as [string, boolean, (v: (b: boolean) => boolean) => void][]
           ).map(([label, value, setter]) => (
@@ -13291,6 +14643,10 @@ export default function EditorShell({
           onClose={() => setUtilPanel(null)}
           onion={onion}
           onOnion={(patch) => setOnion((s) => ({ ...s, ...patch }))}
+          tool={tool}
+          brush={brush}
+          onToolChange={(t) => setTool(t as ToolId)}
+          onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
         />
       )}
       {playbackOpen && (
@@ -15772,19 +17128,61 @@ export default function EditorShell({
           mode={sizeDialog}
           width={doc.width}
           height={doc.height}
-          onApply={(w, h, anchor) =>
+          dpi={doc.dpi}
+          onApply={(w, h, anchor, opts) => {
+            // 关掉「重新采样」时 PS 只改打印分辨率，像素数一寸不动。
+            if (sizeDialog === "image" && opts && !opts.resample) {
+              onCommit({ ...doc, dpi: opts.dpi, dirty: true }, zh.dialog.imageSizeTitle);
+              return;
+            }
             onCommit(
               sizeDialog === "image"
-                ? resizeDocument(doc, w, h)
+                ? resizeDocument(doc, w, h, opts?.method ?? "auto")
                 : resizeCanvas(doc, w, h, anchor),
               sizeDialog === "image" ? zh.dialog.imageSizeTitle : zh.dialog.canvasSizeTitle,
-            )
-          }
+            );
+          }}
           onClose={() => setSizeDialog(null)}
         />
       )}
       {trimOpen && (
         <TrimDialog onApply={submitTrim} onClose={() => setTrimOpen(false)} />
+      )}
+      {conditionalModeOpen && (
+        <ConditionalModeDialog
+          doc={doc}
+          onApply={submitConditionalMode}
+          onClose={() => setConditionalModeOpen(false)}
+        />
+      )}
+      {fitImageOpen && (
+        <FitImageDialog
+          doc={doc}
+          onApply={submitFitImage}
+          onClose={() => setFitImageOpen(false)}
+        />
+      )}
+      {contactSheetPaths && (
+        <ContactSheetDialog
+          count={contactSheetPaths.length}
+          onApply={submitContactSheet}
+          onClose={() => setContactSheetPaths(null)}
+        />
+      )}
+      {smartFilterBlendIndex !== null && (
+        <SmartFilterBlendDialog
+          doc={doc}
+          initialIndex={smartFilterBlendIndex}
+          onApply={submitSmartFilterBlend}
+          onClose={() => setSmartFilterBlendIndex(null)}
+        />
+      )}
+      {interpretFootageOpen && activeVideoLayer(doc) && (
+        <InterpretFootageDialog
+          fps={activeVideoLayer(doc)!.video.fps}
+          onApply={submitInterpretFootage}
+          onClose={() => setInterpretFootageOpen(false)}
+        />
       )}
       {saveSelOpen && (
         <SaveSelectionDialog
@@ -15960,6 +17358,7 @@ export default function EditorShell({
           onClose={() => setBrushPanelOpen(false)}
         />
       )}
+      {penDiagOpen && <PenDiagnostics open onClose={() => setPenDiagOpen(false)} />}
       {prefsOpen && (
         <Preferences
           page={prefsPage}
@@ -15979,6 +17378,9 @@ export default function EditorShell({
               navigator: false,
               histogram: false,
               scopes: false,
+              info: false,
+              guides: false,
+              brushes: false,
             })
           }
           onClearRecent={() => {

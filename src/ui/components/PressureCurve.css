@@ -1,0 +1,130 @@
+/* 压感曲线编辑器 */
+.pc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.pc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pc-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2, #3a4048);
+  letter-spacing: 0.02em;
+}
+
+.pc-presets {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pc-preset {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  cursor: pointer;
+}
+
+.pc-preset:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pc-plot {
+  width: 100%;
+  height: 120px;
+  background: var(--surface-3, #f7f8fa);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  touch-action: none;
+}
+
+.pc-grid {
+  stroke: rgba(15, 20, 30, 0.08);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.pc-axis {
+  stroke: rgba(15, 20, 30, 0.26);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.pc-curve {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.pc-curve-size {
+  stroke: #4c8dff;
+}
+
+.pc-curve-op {
+  stroke: #ff9a3c;
+}
+
+.pc-dot {
+  stroke: #ffffff;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+}
+
+.pc-dot-size {
+  fill: #4c8dff;
+}
+
+.pc-dot-op {
+  fill: #ff9a3c;
+}
+
+.pc-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-3, #6b7280);
+}
+
+.pc-leg::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 2px;
+}
+
+.pc-leg-size::before {
+  background: #4c8dff;
+}
+
+.pc-leg-op::before {
+  background: #ff9a3c;
+}
+
+.pc-hint {
+  margin-left: auto;
+  opacity: 0.75;
+}
+
+.pc-demo {
+  width: 100%;
+  height: 46px;
+  border-radius: 8px;
+  background: var(--surface-3, #f4f5f7);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}

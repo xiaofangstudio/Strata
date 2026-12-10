@@ -9,7 +9,7 @@ import { loadAppInfo, type AppInfo } from "./core/appInfo";
 import { applyEntry, captureDoc, History } from "./core/history";
 import { zh, useLang, resolveLang } from "./i18n";
 import { currentPrefs, usePrefs, UI_FONT_STACKS } from "./stores/prefs";
-import type { StrataDoc } from "./core/document";
+import { docFromBlank, type StrataDoc } from "./core/document";
 import { useRecentFiles } from "./stores/recent";
 import { openFileToDoc } from "./engine/openFile";
 import { readFileBytes } from "./engine/image";
@@ -79,6 +79,13 @@ export default function App() {
   /** 启动时扫描仓库：有新版本就横幅提示（同一版本关掉后不再打扰） */
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState("");
+  /**
+   * 欢迎窗：启动时盖在工程页上的一张小卡片，不再单独占一整页。
+   * true 就在编辑器上浮一层；用户点「×」或完成新建 / 打开即收起。
+   */
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  /** 启动时先落下的那张空白草稿（有真实文件打开时会被替换掉）。 */
+  const scratchRef = useRef<string | null>(null);
   const [updatePos, setUpdatePos] = useState<{ x: number; y: number } | null>(null);
   const updateDragRef = useRef<{ sx: number; sy: number; x: number; y: number; w: number; h: number } | null>(null);
   const bannerRef = useRef<HTMLDivElement | null>(null);
@@ -272,6 +279,34 @@ export default function App() {
     };
   }, [prefs.windowFrost, prefs.frostColor]);
 
+  /*
+   * 开窗自适应。
+   *
+   * 为什么需要：配置里写死 1440×900，在 1080p + 150% 缩放的机器上，
+   * 逻辑桌面只有 ~1067×667，窗口比桌面还宽还高，底边状态栏（内存、尺寸）
+   * 直接被顶到屏幕外 —— 用户看到的"数值没变"其实就是没看见。
+   * screen.avail* 给的是逻辑像素，正好和 Tauri 的 LogicalSize 对齐：
+   * 先夹一遍尺寸，再把最小尺寸降到 860×520，小屏也能完整看到窗口。
+   */
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        if (cancelled) return;
+        // 尺寸换算（显示器逻辑尺寸 / DPI 缩放 / 任务栏余量）全在 Rust 侧做，
+        // 前端只负责在界面加载完之后戳一下。
+        await invoke("fit_window_to_screen");
+      } catch {
+        /* 环境不支持：保持配置里的尺寸，不影响使用 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 沉浸光效：光标进入光效宿主时，把相对坐标写进 --mx/--my（rAF 合帧，光斑跟随不抖）。
   useEffect(() => {
     if (!prefs.hoverGlow) return;
@@ -344,10 +379,45 @@ export default function App() {
     const stack = new History(currentPrefs().historyLimit);
     stack.reset(captureDoc(final, zh.editor.open));
     stacks.current.set(final.id, stack);
+
+    // 欢迎窗的空白草稿让位：整个会话只有它一张、而且一个像素都没改过，
+    // 就直接换成用户真正要打开的这份，别在标签栏里留一个多余的空壳。
+    const scratch = scratchRef.current;
+    const onlyScratch =
+      scratch !== null &&
+      scratch !== final.id &&
+      docsRef.current.length === 1 &&
+      docsRef.current[0]?.id === scratch &&
+      !docsRef.current[0]?.dirty;
+    if (onlyScratch) {
+      stacks.current.delete(scratch);
+      scratchRef.current = null;
+      setDocs([final]);
+      setActiveId(final.id);
+      setRevision((n) => n + 1);
+      return;
+    }
+
     setDocs((prev) => [...prev, final]);
     setActiveId(final.id);
     setRevision((n) => n + 1);
   }, []);
+
+  /**
+   * 启动即把工程页立起来（2026-12-10）。
+   *
+   * 以前开机先来一整屏「开始页」，要等用户点「创建画布」才进编辑器；
+   * 现在反过来：先落一张 1920×1080 的空白草稿，工具栏、面板、菜单全部就位，
+   * 欢迎窗只作为一张浮在工程页上的小卡片出现。带文件启动时这张草稿会被
+   * 真实文档替换（见 openDoc 里的 scratch 让位逻辑），不会留下空标签。
+   */
+  useEffect(() => {
+    if (scratchRef.current) return;
+    const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
+    scratchRef.current = blank.id;
+    openDoc(blank);
+    setWelcomeOpen(true);
+  }, [openDoc]);
 
   // 启动探测：恢复稿只在应用私有目录，不读用户工程目录。
   useEffect(() => {
@@ -506,22 +576,48 @@ export default function App() {
   const closeDoc = useCallback((id: string) => {
     stacks.current.delete(id);
     const next = docsRef.current.filter((d) => d.id !== id);
+    // 最后一份也关掉：补一张空白草稿并浮出欢迎窗，工程页始终不塌。
+    if (next.length === 0) {
+      const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
+      const stack = new History(currentPrefs().historyLimit);
+      stack.reset(captureDoc(blank, zh.editor.open));
+      stacks.current.set(blank.id, stack);
+      scratchRef.current = blank.id;
+      setDocs([blank]);
+      setActiveId(blank.id);
+      setRevision((n) => n + 1);
+      setWelcomeOpen(true);
+      return;
+    }
     setDocs(next);
     if (activeRef.current === id) {
-      setActiveId(next.length > 0 ? next[next.length - 1].id : null);
+      setActiveId(next[next.length - 1].id);
     }
     setRevision((n) => n + 1);
   }, []);
 
   const selectDoc = useCallback((id: string) => setActiveId(id), []);
 
-  /** 关闭全部文档：一次性清空标签与各自的撤销栈，回到开始页面。 */
+  /**
+   * 关掉全部文档。
+   *
+   * 2026-12-10 起工程页是常驻的：清空标签之后立刻补一张空白草稿，
+   * 把欢迎窗浮上来 —— 不再退回「开始页独占一整屏」的老形态。
+   */
   const closeAll = useCallback(() => {
     stacks.current.clear();
-    setDocs([]);
-    setActiveId(null);
+    const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
+    const stack = new History(currentPrefs().historyLimit);
+    stack.reset(captureDoc(blank, zh.editor.open));
+    stacks.current.set(blank.id, stack);
+    scratchRef.current = blank.id;
+    setDocs([blank]);
+    setActiveId(blank.id);
     setRevision((n) => n + 1);
+    setWelcomeOpen(true);
   }, []);
+
+  /** 关闭最后一份文档时同样补一张空白草稿，工程页不塌回全屏欢迎页。 */
 
   /** 清理某份文档的历史记录（编辑 > 清理 > 历史记录）。当前状态成为新的起点。 */
   const clearHistory = useCallback((id: string) => {
@@ -550,7 +646,7 @@ export default function App() {
     const mark = (on: boolean) => document.body.classList.toggle("is-tuning", on);
     const down = (e: PointerEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && t.closest('input[type="range"]')) mark(true);
+      if (t && t.closest('.rng-box, input[type="range"]')) mark(true);
     };
     const up = () => {
       mark(false);
@@ -751,7 +847,22 @@ export default function App() {
           onHistoryJump={jumpHistory}
           onPeekHistory={peekHistory}
           revision={revision}
+          historyBytes={stack ? stack.bytes : 0}
         />
+        {/* 欢迎窗：浮在工程页上的一张小卡片，不占页、不可拖动 */}
+        {welcomeOpen && (
+          <StartPage
+            overlay
+            info={info}
+            themeMode={mode}
+            onToggleTheme={toggle}
+            onOpenDoc={(next) => {
+              setWelcomeOpen(false);
+              openDoc(next);
+            }}
+            onClose={() => setWelcomeOpen(false)}
+          />
+        )}
       </>
     );
   }
@@ -774,11 +885,17 @@ export default function App() {
     );
   }
 
-  // 正在打开（带文件启动 / 单实例转发）或还在判意图：只显示占位。
+  // 正在打开（带文件启动 / 单实例转发）：只显示一行进度，不再铺满整屏假界面。
   if (bootPath) {
-    return <>{bgLayer}<BootScreen label={`${zh.launch.opening}：${bootPath}`} /></>;
+    return (
+      <>
+        {bgLayer}
+        <span className="boot-toast">{`${zh.launch.opening}：${bootPath}`}</span>
+      </>
+    );
   }
-  if (launch === null) return <>{bgLayer}<BootScreen /></>;
+  // 还在判启动意图：给一片干净底色，等下一帧直接进工程页（不放加载动画）。
+  if (launch === null) return <>{bgLayer}</>;
 
   // Droplet 已装载：进入批处理界面，关掉即卸下配方回到普通启动。
   if (droplet) {

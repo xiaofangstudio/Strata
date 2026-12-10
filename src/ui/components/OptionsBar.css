@@ -110,7 +110,7 @@
   padding: 0 var(--sp-2);
   font-size: var(--fs-xs);
   color: var(--text);
-  text-align: right;
+  text-align: left;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-xs);
@@ -239,6 +239,9 @@
   position: fixed;
   z-index: 120;
   width: 236px;
+  /* 色轮版比方块版高一截：给一条硬上限，宁可内部滚动，也不能越过屏幕底边 */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -299,8 +302,12 @@
 /* 「画笔设置」入口：与「⋯ 更多」同宽，钉在参数区之后，随时点得到 */
 .optbar-brush-panel {
   flex: none;
-  min-width: 84px;
-  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
   white-space: nowrap;
 }
 
@@ -310,6 +317,10 @@
   top: calc(100% + 6px);
   z-index: 40;
   width: 300px;
+  /* 画笔的「更多」很长：限高 + 内部滚动，别让面板顶到屏幕底边还截断最后一行 */
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -335,6 +346,39 @@
     opacity: 0;
     transform: translateY(-4px);
   }
+}
+
+/* 对齐 / 分布的小图标按钮：正方形、无边框、悬停才浮起来 */
+.opt-ico-btn {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.opt-ico-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+  border-color: var(--border);
+}
+
+.opt-ico-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* 选项条里的竖分隔线（对齐组 / 分布组之间） */
+.opt-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--border);
 }
 
 .opt-note {
@@ -499,3 +543,138 @@
   font: inherit;
   font-size: var(--fs-sm);
 }
+
+/* ---------- scrubby 数字框：全局替代滑块 ----------
+   按住左键横向拖动改值（光标 ew-resize），松手未拖动=单击进入输入；
+   底部 2px 细线只表示进度，不占热区。 */
+.opt.scrub {
+  gap: 6px;
+  cursor: ew-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scrub-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 72px;
+  height: 24px;
+  padding: 0 5px;
+  /* 静息态只留一条底线：它是数值字段，不是滑轨。
+     鼠标移上来才浮现浅底，拖拽时靠边框发亮给反馈。 */
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom-color: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.scrub-box:hover {
+  background: var(--hover);
+  border-color: var(--border);
+  border-bottom-color: var(--accent);
+}
+
+.opt.scrub.is-edit .scrub-box,
+.scrub-box:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+/* 进度线退场（2026-12-10）：条状进度会让数值框远看还是滑块 */
+.scrub-fill {
+  display: none;
+}
+
+.scrub-input {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+  cursor: ew-resize;
+}
+
+.opt.scrub.is-edit .scrub-input {
+  cursor: text;
+}
+
+.scrub-suffix {
+  position: relative;
+  z-index: 1;
+  margin-left: 3px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-2, var(--text-3));
+  opacity: 0.95;
+}
+
+/* 选项条数字框定宽：84px 能放下「1920px」这类最长值 */
+.optbar .opt .scrub-box {
+  width: 84px;
+  min-width: 84px;
+  flex: none;
+}
+
+.optbar .opt .scrub-input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 选项条里的「最近笔刷」条：收窄到 230px，把三组参数留在一行里。
+   多了这 110px 能让「颜色 / 大小 / 硬度 / 不透明度」不再折行。 */
+.optbar .brp {
+  max-width: min(230px, 30vw);
+  flex: 0 1 auto;
+}
+
+/* 强一点：无论 picker.css 何时加载，选项条里都限到 200px */
+.optbar .optbar-items .brp {
+  max-width: 200px !important;
+  flex: 0 1 auto !important;
+}
+
+/* 再挤一点：数字框 80、组间距 12 —— 四组参数终于排得进一行 */
+.optbar .optbar-items {
+  column-gap: 12px !important;
+}
+
+.optbar .optbar-items .opt .scrub-box {
+  width: 74px !important;
+  min-width: 74px !important;
+}
+
+/* 「更多」里的笔尖预设条 */
+.opt-prez {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 6px;
+}
+
+.opt-prez-label {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.opt-prez .brp {
+  max-width: 100% !important;
+}
+
+

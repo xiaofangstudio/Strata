@@ -1,0 +1,277 @@
+.pd-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 2px 10px;
+  color: var(--text);
+  touch-action: none;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: 100%;
+  scrollbar-width: thin;
+}
+
+.pd-caps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pd-cap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.pd-cap i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: 0.5;
+}
+
+.pd-cap.ok {
+  color: var(--text);
+}
+
+.pd-cap.ok i {
+  background: #58d68d;
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(88, 214, 141, 0.5);
+}
+
+.pd-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.pd-row b {
+  color: var(--accent);
+  font-size: 15px;
+}
+
+.pd-dim {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.pd-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.pd-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.pd-metric span {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.pd-metric b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.pd-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), #9ad8ff);
+  transition: width 120ms linear;
+}
+
+/* 曲线映射后的压力：叠一条更亮的细条在上面，能一眼看出曲线把压力抬了还是压了 */
+.pd-bar u {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: #f5f7fa;
+  opacity: 0.85;
+  transition: width 120ms linear;
+}
+
+.pd-curve {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 8px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.pd-curve-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.pd-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.pd-buttons-head {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.pd-sel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.pd-sel {
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-2, var(--surface-3));
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 6px;
+}
+
+.pd-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.pd-devices-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.pd-btn.tiny {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+
+.pd-dev-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pd-dev-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-3);
+}
+
+.pd-dev-list b {
+  font-weight: 500;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.pd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pd-btn {
+  flex: 1;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #10202c;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.pd-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pd-btn.ghost {
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.pd-note {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.pd-wt {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.pd-wt b {
+  color: var(--accent);
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+.pd-copy-msg {
+  align-self: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}

@@ -60,24 +60,35 @@ function buildOverlay(
   base: HTMLCanvasElement,
   sample: Uint8Array,
   hole: Uint8Array,
+  params: CafParams,
 ): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = doc.width;
   canvas.height = doc.height;
   const ctx = mustCtx(canvas);
   ctx.drawImage(base, 0, 0);
+  // 「显示取样区域」关掉时画布只显示原图与结果，没有任何蒙版染色。
+  if (!params.overlayShow) return canvas;
   const image = ctx.getImageData(0, 0, doc.width, doc.height);
+  const a = Math.max(0, Math.min(1, params.overlayOpacity / 100));
+  const excluded = params.overlayIndicates === "excluded";
   for (let i = 0; i < hole.length; i += 1) {
     const o = i * 4;
     if (hole[i]) {
       image.data[o] = image.data[o] * 0.6 + 255 * 0.4;
       image.data[o + 1] = image.data[o + 1] * 0.6 + 60 * 0.4;
       image.data[o + 2] = image.data[o + 2] * 0.6 + 60 * 0.4;
-    } else if (sample[i]) {
-      image.data[o] = image.data[o] * 0.75 + 40 * 0.25;
-      image.data[o + 1] = image.data[o + 1] * 0.75 + 230 * 0.25;
-      image.data[o + 2] = image.data[o + 2] * 0.75 + 110 * 0.25;
+      continue;
     }
+    // 「指示」切换取样区 / 已排除区：染的是哪一半真的跟着变。
+    const mark = excluded ? !sample[i] : sample[i];
+    if (!mark) continue;
+    const cr = excluded ? 255 : 40;
+    const cg = excluded ? 90 : 230;
+    const cb = excluded ? 90 : 110;
+    image.data[o] = image.data[o] * (1 - a) + cr * a;
+    image.data[o + 1] = image.data[o + 1] * (1 - a) + cg * a;
+    image.data[o + 2] = image.data[o + 2] * (1 - a) + cb * a;
   }
   ctx.putImageData(image, 0, 0);
   return canvas;
@@ -150,8 +161,10 @@ export default function ContentAwareFillDialog({ doc, onApply, onClose }: Props)
 
   const picked = useMemo(() => selectionToHole(doc), [doc]);
   const baseSample = useMemo(
-    () => (picked ? autoSamplingMask(doc, picked.hole, state.params.padding) : null),
-    [doc, picked, state.params.padding],
+    () => (picked
+      ? autoSamplingMask(doc, picked.hole, state.params.padding, state.params.sampleMode)
+      : null),
+    [doc, picked, state.params.padding, state.params.sampleMode],
   );
   const committedSample = useMemo(
     () =>
@@ -171,15 +184,17 @@ export default function ContentAwareFillDialog({ doc, onApply, onClose }: Props)
   const overlay = useMemo(
     () =>
       committedSample && picked && baseCanvas
-        ? buildOverlay(doc, baseCanvas, committedSample, picked.hole)
+        ? buildOverlay(doc, baseCanvas, committedSample, picked.hole, state.params)
         : null,
-    [doc, baseCanvas, committedSample, picked],
+    [doc, baseCanvas, committedSample, picked, state.params],
   );
   const sampleCount = useMemo(() => (sample ? countMask(sample) : 0), [sample]);
 
   const previewPlan = useMemo(
-    () => (sample ? planCaf(doc, sample, 640) : null),
-    [doc, sample],
+    () => (sample
+      ? planCaf(doc, sample, 640, state.params.sampleAllLayers ? baseCanvas : null)
+      : null),
+    [doc, sample, baseCanvas, state.params.sampleAllLayers],
   );
   const { filled, version } = useCafPreview(previewPlan, state.params);
   const resultCanvas = useMemo(
@@ -289,10 +304,10 @@ export default function ContentAwareFillDialog({ doc, onApply, onClose }: Props)
 
   const confirm = () => {
     if (!sample) return;
-    const fullPlan = planCaf(doc, sample);
+    const fullPlan = planCaf(doc, sample, 0, state.params.sampleAllLayers ? baseCanvas : null);
     if (!fullPlan) return;
     const result = computeCaf(fullPlan, state.params);
-    const next = applyCaf(doc, fullPlan, result);
+    const next = applyCaf(doc, fullPlan, result, state.params.outputTo);
     if (next !== doc) onApply(next, zh.inpaint.workspaceTitle);
   };
 
@@ -381,6 +396,118 @@ export default function ContentAwareFillDialog({ doc, onApply, onClose }: Props)
               {zh.inpaint.sampleCount}：{sampleCount.toLocaleString()}
             </div>
             {!sampleCount && <div className="caf-warn">{zh.inpaint.noSample}</div>}
+
+            <div className="caf-section-title">{zh.inpaint.samplingOverlay}</div>
+            <label className="caf-check">
+              <input
+                type="checkbox"
+                checked={state.params.overlayShow}
+                onChange={(e) => patch({ overlayShow: e.target.checked })}
+              />
+              {zh.inpaint.showSamplingArea}
+            </label>
+            <NumericField
+              label={zh.inpaint.overlayOpacity}
+              value={state.params.overlayOpacity}
+              min={0}
+              max={100}
+              onChange={(v) => patch({ overlayOpacity: Math.round(v) })}
+            />
+            <div className="caf-field">
+              <span>{zh.inpaint.overlayIndicates}</span>
+              <select
+                value={state.params.overlayIndicates}
+                onChange={(e) => patch({ overlayIndicates: e.target.value as CafParams["overlayIndicates"] })}
+              >
+                <option value="sampling">{zh.inpaint.indicateSampling}</option>
+                <option value="excluded">{zh.inpaint.indicateExcluded}</option>
+              </select>
+            </div>
+
+            <div className="caf-section-title">{zh.inpaint.samplingOptions}</div>
+            <div className="caf-segment">
+              {([
+                ["auto", zh.inpaint.sampleAuto],
+                ["rect", zh.inpaint.sampleRect],
+                ["custom", zh.inpaint.sampleCustom],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  className={state.params.sampleMode === value ? "is-active" : ""}
+                  onClick={() => patch({ sampleMode: value })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className="caf-check">
+              <input
+                type="checkbox"
+                checked={state.params.sampleAllLayers}
+                onChange={(e) => patch({ sampleAllLayers: e.target.checked })}
+              />
+              {zh.inpaint.sampleAllLayers}
+            </label>
+
+            <div className="caf-section-title">{zh.inpaint.fillSettings}</div>
+            <div className="caf-field">
+              <span>{zh.inpaint.colorAdapt}</span>
+              <select
+                value={state.params.colorAdapt}
+                onChange={(e) => patch({ colorAdapt: e.target.value as CafParams["colorAdapt"] })}
+              >
+                {([
+                  ["none", zh.inpaint.adaptNone],
+                  ["default", zh.inpaint.adaptDefault],
+                  ["high", zh.inpaint.adaptHigh],
+                  ["veryHigh", zh.inpaint.adaptVeryHigh],
+                ] as const).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </div>
+            <div className="caf-field">
+              <span>{zh.inpaint.rotationAdapt}</span>
+              <select
+                value={state.params.rotationAdapt}
+                onChange={(e) => patch({ rotationAdapt: e.target.value as CafParams["rotationAdapt"] })}
+              >
+                {([
+                  ["none", zh.inpaint.rotNone],
+                  ["low", zh.inpaint.rotLow],
+                  ["medium", zh.inpaint.rotMedium],
+                  ["high", zh.inpaint.rotHigh],
+                  ["full", zh.inpaint.rotFull],
+                ] as const).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </div>
+            <label className="caf-check">
+              <input
+                type="checkbox"
+                checked={state.params.scaleAdapt}
+                onChange={(e) => patch({ scaleAdapt: e.target.checked })}
+              />
+              {zh.inpaint.scaleAdapt}
+            </label>
+            <label className="caf-check">
+              <input
+                type="checkbox"
+                checked={state.params.mirrorAdapt}
+                onChange={(e) => patch({ mirrorAdapt: e.target.checked })}
+              />
+              {zh.inpaint.mirrorAdapt}
+            </label>
+
+            <div className="caf-section-title">{zh.inpaint.outputSettings}</div>
+            <div className="caf-field">
+              <span>{zh.inpaint.outputTo}</span>
+              <select
+                value={state.params.outputTo}
+                onChange={(e) => patch({ outputTo: e.target.value as CafParams["outputTo"] })}
+              >
+                <option value="newLayer">{zh.inpaint.outputNewLayer}</option>
+                <option value="currentLayer">{zh.inpaint.outputCurrentLayer}</option>
+                <option value="duplicateLayer">{zh.inpaint.outputDuplicateLayer}</option>
+              </select>
+            </div>
 
             <div className="caf-section-title">{zh.inpaint.settings}</div>
             <NumericField

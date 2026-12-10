@@ -109,6 +109,81 @@
 
 /* 面板里的颜色浮层已 portal 到 body，位置由控件自己算，这里不再需要定位覆盖 */
 
+/* ---------- 参数区 ---------- */
+/* 该工具的参数从选项条的同一份构造函数来，这里只负责纵向排开 */
+.fly-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fly-fields .opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.fly-fields .opt.scrub {
+  justify-content: space-between;
+}
+
+/* 勾选项（填充 / 描边 / 连续 / 全部图层…）：框在前、字在后，别被 space-between 拉开 */
+.fly-fields .opt:has(input[type="checkbox"]),
+.fly-fields .opt:has(.opt-check) {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.fly-fields .scrub-box,
+.fly-fields .rng {
+  width: 88px;
+  min-width: 88px;
+  flex: none;
+  margin-left: auto;
+}
+
+.fly-fields .opt-modes {
+  justify-content: flex-end;
+}
+
+/* 「更多」折叠区：次要参数 */
+.fly-more {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.fly-more > summary {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0 6px;
+}
+
+.fly-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fly-more > summary::before {
+  content: "▸ ";
+}
+
+.fly-more[open] > summary::before {
+  content: "▾ ";
+}
+
+.fly-fields.is-sub {
+  gap: 8px;
+  opacity: 0.96;
+}
+
+.fly-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .fly-note {
   margin: 0;
   font-size: var(--fs-xs);

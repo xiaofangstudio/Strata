@@ -205,10 +205,10 @@ html[data-window-frost="on"] .start-foot {
   z-index: 9999;
   max-width: min(92vw, 560px);
   padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid var(--toast-border, rgba(255, 255, 255, 0.24));
   border-radius: 10px;
-  background: rgba(28, 28, 34, 0.86);
-  color: #fff;
+  background: var(--toast-bg, rgba(28, 28, 34, 0.86));
+  color: var(--toast-ink, #fff);
   font: 500 12px/1.5 var(--ui-font);
   text-align: center;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);

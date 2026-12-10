@@ -59,6 +59,7 @@ const GROUP_LABELS: Record<FilterGroup, string> = {
   other: "其他",
   render: "渲染",
   video: "视频",
+  retouch: "人像修图",
 };
 
 const GROUP_ORDER: FilterGroup[] = [

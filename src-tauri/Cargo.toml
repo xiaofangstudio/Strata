@@ -1,6 +1,6 @@
 [package]
 name = "strata"
-version = "2.8.0"
+version = "3.0.19"
 description = "Strata · Windows 优先、全中文、永久免费开源（MIT）的修图与绘画工具"
 authors = ["小方工作室"]
 license = "MIT"
@@ -41,6 +41,11 @@ heic-rs = { version = "=0.1.4", default-features = false, features = ["std", "pa
 # 会因为找不到 windows crate 的 Win32 符号 / 导入库而失败（「只能一次成功」的硬前提）。
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61.3", features = ["Win32_Devices_ImageAcquisition", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
+# 数位板枚举读 HKLM\...\Enum\HID，winreg 是纯 Rust 封装，不引 C 绑定，
+# 三平台构建里只有 Windows 分支会编译它。
+winreg = "0.55"
+# Wintab: 动态加载 wintab32.dll 做设备探测（不静态链接，没装驱动也能启动）
+libloading = "0.8"
 # 直接调用系统 Acrylic 并拿到 Result：Tauri 的 setEffects 内部会丢弃 apply_acrylic
 # 的错误并一律返回 Ok，前端无法判断磨砂是否真的生效（那就是「假功能」）。
 # 只挂 Windows target，macOS / Linux 不编译这个 crate。
@@ -63,3 +68,4 @@ lto = true
 codegen-units = 1
 strip = true
 incremental = false
+

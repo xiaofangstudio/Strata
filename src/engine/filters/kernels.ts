@@ -1560,3 +1560,90 @@ export function extrude(src: RgbaBuffer, size: number, depth: number, seed = 17)
   }
   return out;
 }
+
+/* ---------------------------------------------------------------- 人像修图 */
+
+/**
+ * 红眼修复：红色主导、饱和度高的像素把红通道拉向 g/b 均值，并轻微压暗。
+ * 阈值越高越只动「最红」的点（防止连嘴唇、红衣一起洗掉）。透明度原样保留。
+ */
+export function redEyeRemove(src: RgbaBuffer, strength: number, threshold: number): RgbaBuffer {
+  const out = cloneBuffer(src);
+  const d = out.data;
+  const k = Math.max(0, Math.min(1, strength / 100));
+  const th = Math.max(0, Math.min(1, threshold / 100));
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) continue;
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    if (r < 40) continue;
+    const chroma = (r - Math.min(g, b)) / Math.max(1, r);
+    if (chroma < 0.28 + th * 0.55) continue;
+    const t = (g + b) / 2;
+    d[i] = r * (1 - k) + t * k;
+    d[i + 1] = g * (1 - k * 0.3);
+    d[i + 2] = b * (1 - k * 0.3);
+  }
+  return out;
+}
+
+/**
+ * 智能磨皮：频率分离 + 肤色蒙版。
+ * low = 盒式模糊；high = 原图 − low；结果 = low + high × texture（保纹理）。
+ * 只在 YCbCr 判定为肤色的区域生效，蒙版做两遍 3×3 羽化，脸颊边界不会出现硬缝。
+ */
+export function skinSmooth(src: RgbaBuffer, radius: number, strength: number, texture: number): RgbaBuffer {
+  const w = src.width;
+  const h = src.height;
+  const low = boxBlur(src, Math.max(1, radius));
+  const out = cloneBuffer(src);
+  const s = src.data;
+  const l = low.data;
+  const o = out.data;
+  const k = Math.max(0, Math.min(1, strength / 100));
+  const tk = Math.max(0, Math.min(1, texture / 100));
+  let mask = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p += 1) {
+    const i = p * 4;
+    const r = s[i];
+    const g = s[i + 1];
+    const b = s[i + 2];
+    const yy = 0.299 * r + 0.587 * g + 0.114 * b;
+    const cb = b - yy;
+    const cr = r - yy;
+    mask[p] = s[i + 3] > 40 && yy > 45 && cr > 3 && cr < 70 && cb > -38 && cb < 26 ? 1 : 0;
+  }
+  const tmp = new Float32Array(w * h);
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        let sum = 0;
+        let cnt = 0;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= h) continue;
+          for (let dx = -1; dx <= 1; dx += 1) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= w) continue;
+            sum += mask[ny * w + nx];
+            cnt += 1;
+          }
+        }
+        tmp[y * w + x] = sum / cnt;
+      }
+    }
+    mask = tmp.slice(0);
+  }
+  for (let p = 0; p < w * h; p += 1) {
+    const m = mask[p] * k;
+    if (m <= 0.002) continue;
+    const i = p * 4;
+    for (let c = 0; c < 3; c += 1) {
+      const hi = s[i + c] - l[i + c];
+      const soft = l[i + c] + hi * tk;
+      o[i + c] = s[i + c] * (1 - m) + soft * m;
+    }
+  }
+  return out;
+}

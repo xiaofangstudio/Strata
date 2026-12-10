@@ -15,6 +15,7 @@ import {
   type VariationTarget,
 } from "../../core/variations";
 import type { AdjustState } from "../../core/layer";
+import RangeInput from "./RangeInput";
 import "./VariationsEditor.css";
 
 const TW = 104;
@@ -213,16 +214,15 @@ export default function VariationsEditor({
 
       <div className="va-row">
         <span className="va-label">{zh.dialog.varCoarse}</span>
-        <input
-          type="range"
+        <RangeInput
+          className="va-range"
           min={0}
           max={8}
           step={1}
           value={coarse}
           aria-label={zh.dialog.varCoarse}
-          onChange={(e) => setParam("coarse", Number(e.target.value))}
-          onPointerUp={commit}
-          onKeyUp={commit}
+          onChange={(v) => setParam("coarse", v)}
+          onDragEnd={commit}
         />
         <span className="va-step">{((variationStep(coarse) * 100) | 0)}%</span>
       </div>

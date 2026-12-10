@@ -64,3 +64,14 @@ PhotoCraft/
 Compositor/
 reference/
 *.lnk
+
+# ---- 本机验收临时文件 ----
+/_audit_*.jpg
+/_crop_verify.jpg
+/_dev.log
+/_fit*.png
+/_hist_head.jpg
+/_shortcut.png
+/_toast_full.jpg
+/shots_*.jpg
+/shots_*.png

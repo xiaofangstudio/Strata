@@ -26,6 +26,7 @@ import {
   useColorSwatches,
 } from "../color-swatches";
 import ColorPicker, { ColorWarningsRow, HexBox, NumBox } from "./ColorPicker";
+import ColorWheel from "./ColorWheel";
 import ToolIcon from "./ToolIcon";
 import "./ColorPanel.css";
 
@@ -53,6 +54,31 @@ export default function ColorPanel({
 }: ColorPanelProps) {
   const [target, setTarget] = useState<Target>("fg");
   const [tab, setTab] = useState<Tab>("color");
+  /**
+   * 拾色器：固定为 PS 经典「色相环 + 三角」（2026-12-10 用户拍板）。
+   *
+   * 之前留着一颗方形 SV 的切换按钮，两套手感混在一个面板里；
+   * 现在只留色相环，`wheel` 常量保住下面所有判断，少一次分支。
+   */
+  const wheel = true;
+  /* 三角形态：默认 PS 那种「白点内缩」的不等边三角；切成等边后三顶点同半径，
+     三角面积更大、色域覆盖更均匀（有人觉得 PS 的三角取色够不着最亮）。 */
+  const [evenTri, setEvenTri] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("strata.picker.triangle") === "even";
+    } catch {
+      return false;
+    }
+  });
+  const toggleTri = () => {
+    const next = !evenTri;
+    setEvenTri(next);
+    try {
+      window.localStorage.setItem("strata.picker.triangle", next ? "even" : "ps");
+    } catch {
+      /* 同上 */
+    }
+  };
   const swatches = useColorSwatches();
 
   const active = normalizeHex(target === "fg" ? fg : bg) ?? "#000000";
@@ -137,6 +163,17 @@ export default function ColorPanel({
                   <rect x="4" y="4" width="7" height="7" fill="#fff" stroke="currentColor" />
                 </svg>
               </button>
+              {wheel && (
+                <button
+                  type="button"
+                  className="cp-mini cp-mini-tri"
+                  title={evenTri ? "三角：等边（覆盖更全）· 点按切回 PS 形态" : "三角：PS 形态 · 点按切成等边（覆盖更全）"}
+                  aria-label="切换三角形态"
+                  onClick={toggleTri}
+                >
+                  {evenTri ? "▲" : "△"}
+                </button>
+              )}
             </div>
             <span className="cp-fgbg-gap" />
             <button
@@ -150,7 +187,11 @@ export default function ColorPanel({
             </button>
           </div>
 
-          <ColorPicker variant="sv" hex={active} onChange={apply} />
+          {wheel ? (
+            <ColorWheel hex={active} onChange={apply} size={158} even={evenTri} />
+          ) : (
+            <ColorPicker variant="sv" hex={active} onChange={apply} />
+          )}
 
           <div className="cp-values">
             <span className="cp-preview" style={{ background: active }} />

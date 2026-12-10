@@ -14,6 +14,18 @@ import type { VectorMask } from "./vectorMask";
 /** 选区遮罩：与画布同尺寸，alpha 分量即「选中程度」。无选区时为 null。 */
 export type { SelectionMask };
 
+/**
+ * 路径面板里的一行（PS 的「路径」）。
+ *
+ * 结构复用矢量蒙版：文档坐标点列 + 洞环 + 闭合标记。路径**不占像素**，
+ * 只有「填充 / 描边 / 载入选区 / 建立矢量蒙版」时才落到画布上。
+ */
+export interface DocPath {
+  id: string;
+  name: string;
+  path: VectorMask;
+}
+
 export interface StrataDoc {
   /** 文档唯一标识 */
   id: string;
@@ -48,6 +60,11 @@ export interface StrataDoc {
    * 文字 > 创建工作路径 把字形轮廓描迹后存这里；不再把选区冒充路径。
    */
   workPathVector?: VectorMask;
+  /**
+   * 已存储的路径（路径面板的列表）。工作路径不进这里 —— 它在被「存储」之前
+   * 只活在 `workPathVector` 里，与 PS 一致。旧工程没有此字段，按空数组处理。
+   */
+  paths?: DocPath[];
   /** 文档备注（窗口 > 面板 > 注释） */
   note?: string;
   /**

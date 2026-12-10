@@ -12,6 +12,8 @@ use tauri::{Emitter, Manager};
 mod exr;
 mod wia;
 mod session;
+// 数位板枚举：WebView 拿不到板子型号，只有原生层能读 HID 设备表。
+mod pen;
 // 移植自 ArtCraft PhotoCraft 的纯 Rust RAW 解码与 ICC 色彩管理模块。
 // 这两个库自带大量本应用暂未用到的公开 API，抑制移植副本的死代码告警。
 #[allow(dead_code, unused_imports)]
@@ -288,11 +290,68 @@ fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
     Ok(out)
 }
 
+/// 把主窗口按当前显示器的逻辑尺寸收紧一次。
+///
+/// 为什么需要单独一条命令：配置里写死 1440×900，在 1080p + 150% 缩放的机器上
+/// 逻辑桌面只有 ~1067×667，窗口比桌面还大，底边状态栏被顶到屏幕外。
+/// 放在 setup 里跑过一版不生效（那一刻 current_monitor 还是 None），
+/// 所以改成前端加载完再调一次，monitor 这时一定拿得到。
+#[tauri::command]
+fn fit_window_to_screen(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::{LogicalSize, Manager};
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "找不到主窗口".to_string())?;
+    let mon = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+        .ok_or_else(|| "拿不到显示器信息".to_string())?;
+    let scale = mon.scale_factor();
+    let mw = mon.size().width as f64 / scale;
+    let mh = mon.size().height as f64 / scale;
+    // 给任务栏和标题栏留余量；下限保证界面还能正常排版
+    let w = (mw - 24.0).clamp(860.0, 1440.0);
+    let h = (mh - 72.0).clamp(520.0, 900.0);
+    win.set_min_size(Some(LogicalSize::new(860.0, 520.0)))
+        .map_err(|e| e.to_string())?;
+    win.set_size(LogicalSize::new(w, h))
+        .map_err(|e| e.to_string())?;
+    let _ = win.center();
+    Ok(())
+}
+
 /// 启动 Strata。
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        /*
+         * 开窗时按当前显示器的逻辑尺寸收紧一次。
+         *
+         * 为什么：配置里写死 1440×900，在 1080p + 150% 缩放的机器上，
+         * 逻辑可用高度只有 ~660，窗口比桌面还高 —— 底边的状态栏（内存、尺寸）
+         * 被顶到屏幕外，用户根本看不到，还以为是数值坏了。
+         * 这里按 monitor 的实际尺寸换算成逻辑像素再夹一遍，小屏也能一眼看全。
+         */
+        .setup(|app| {
+            use tauri::{LogicalSize, Manager};
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(m)) = win.current_monitor() {
+                    let scale = m.scale_factor();
+                    let mw = m.size().width as f64 / scale;
+                    let mh = m.size().height as f64 / scale;
+                    // 给任务栏和标题栏留出余量
+                    let w = (mw - 40.0).clamp(860.0, 1440.0);
+                    let h = (mh - 90.0).clamp(540.0, 900.0);
+                    let _ = win.set_min_size(Some(LogicalSize::new(860.0, 520.0)));
+                    let _ = win.set_size(LogicalSize::new(w, h));
+                    let _ = win.center();
+                }
+            }
+            Ok(())
+        })
         // 单实例：Strata 已经在跑时再双击一张图，不再新起一个进程，
         // 而是把要打开的文件转给已经在跑的那个窗口。
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -312,6 +371,7 @@ pub fn run() {
             }
         }))
         .invoke_handler(tauri::generate_handler![
+            fit_window_to_screen,
             read_file_bytes,
             write_file_bytes,
             write_file_bytes_atomic,
@@ -333,6 +393,8 @@ pub fn run() {
             wia::wia_devices,
             wia::wia_device_count,
             wia::wia_acquire,
+            pen::pen_scan,
+            pen::wintab_probe,
             decode::decode_heic,
             decode::decode_raw,
             decode::develop_raw_display,

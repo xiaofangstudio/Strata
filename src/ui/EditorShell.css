@@ -227,18 +227,10 @@
   overflow: hidden;
   display: grid;
   place-items: center;
+  /* 工作区就是一块中性灰台面：棋盘格只属于画布纸面本身（透明像素才需要它）。
+     整片视口铺棋盘等于告诉用户「哪儿都是透明的」，还会和画布的投影打架。 */
   background: var(--canvas-bg);
-  background-image:
-    linear-gradient(45deg, var(--editor-mat) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--editor-mat) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--editor-mat) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--editor-mat) 75%);
-  background-size: 20px 20px;
-  background-position:
-    0 0,
-    0 10px,
-    10px -10px,
-    -10px 0;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #000 8%, transparent);
   padding: var(--sp-4);
   touch-action: none;
 }
@@ -595,8 +587,13 @@
   transform: translateX(-50%);
   padding: var(--sp-2) var(--sp-5);
   font-size: var(--fs-sm);
+  /* 长提示（裁剪那种一整句）不许横穿整屏，最多两行居中 */
+  max-width: min(72vw, 560px);
+  text-align: center;
   color: var(--toast-ink);
   background: var(--toast-bg);
+  border: 1px solid var(--toast-border);
+  backdrop-filter: blur(10px);
   border-radius: var(--r-full);
   box-shadow: var(--shadow-md);
   animation: toast-in var(--dur) var(--ease);
@@ -681,6 +678,27 @@
   opacity: 0.85;
   mix-blend-mode: screen;
   filter: drop-shadow(0 0 1px rgba(60, 140, 255, 0.9));
+}
+
+/* 路径页选中的路径：矢量线，不对应缩放（缩到 10% 也是 1px 细线） */
+.editor-path-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  /* 画布层分别是 z-index 1/2/3：浮层不写 z 会被压在下面（等于完全看不见） */
+  z-index: 4;
+}
+
+.editor-path-overlay path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.35));
 }
 
 /* 注释标记：左上角一个小铅笔角标 */

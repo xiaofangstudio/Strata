@@ -64,14 +64,28 @@ export function flattenAllMasks(doc: StrataDoc): { doc: StrataDoc; count: number
   return { doc: next, count };
 }
 
-/** 等比缩放到「长边 = maxSide」（不放大）。 */
-export function fitImage(doc: StrataDoc, maxSide: number): StrataDoc {
-  const side = Math.max(1, Math.round(maxSide));
-  const longest = Math.max(doc.width, doc.height);
-  if (longest <= side) return doc;
-  const k = side / longest;
+/**
+ * 文件 > 自动 > 适配图像（Fit Image）。
+ *
+ * 对话框给「宽度 / 高度」两个上限，但结果必须等比 —— PS 取两个方向里
+ * 较小的缩放比，保证结果同时落进两个框；任一维填 0 表示那边不限。
+ * 不放大：原本就比两个上限都小就原样返回。
+ */
+export function fitImageToBounds(
+  doc: StrataDoc,
+  maxWidth: number,
+  maxHeight: number,
+): StrataDoc {
+  const wLimit = Number.isFinite(maxWidth) && maxWidth > 0 ? Math.floor(maxWidth) : 0;
+  const hLimit = Number.isFinite(maxHeight) && maxHeight > 0 ? Math.floor(maxHeight) : 0;
+  if (!wLimit && !hLimit) return doc;
+  const kx = wLimit ? wLimit / doc.width : Infinity;
+  const ky = hLimit ? hLimit / doc.height : Infinity;
+  const k = Math.min(1, kx, ky);
+  if (k >= 1) return doc;
   const w = Math.max(1, Math.round(doc.width * k));
   const h = Math.max(1, Math.round(doc.height * k));
+  if (w === doc.width && h === doc.height) return doc;
   const layers = doc.layers.map((l) => {
     if (l.kind !== "pixel") return l;
     const s = createSurface(w, h);
@@ -93,6 +107,11 @@ export function fitImage(doc: StrataDoc, maxSide: number): StrataDoc {
     selection = m;
   }
   return { ...doc, width: w, height: h, layers, selection, dirty: true };
+}
+
+/** 等比缩放到「长边 = maxSide」（不放大）—— Fit Image 的旧调用口径。 */
+export function fitImage(doc: StrataDoc, maxSide: number): StrataDoc {
+  return fitImageToBounds(doc, maxSide, maxSide);
 }
 
 /**

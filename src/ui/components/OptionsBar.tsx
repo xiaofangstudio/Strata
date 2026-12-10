@@ -8,6 +8,12 @@
  * 不做假控件：当前工具没有任何参数时，明确写「此工具暂无可调参数」。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  SAMPLE_SIZES,
+  getSampleSize,
+  sampleLabel,
+  setSampleSize,
+} from "../../engine/input/eyedropperSample";
 import { type MixerSettings } from "../../engine/mixerBrush";
 import { zh } from "../../i18n";
 import {
@@ -108,6 +114,31 @@ interface Props {
   onBg: (hex: string) => void;
   onSwap: () => void;
   onResetColors: () => void;
+  /** 缩放 / 抓手工具：视图快捷动作（PS 选项条的放大/缩小/100%/适合屏幕） */
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomActual?: () => void;
+  onZoomFit?: () => void;
+  /** 标尺工具：轴限制、当前读数、测量比例入口、清除 */
+  measureAxis?: "free" | "x" | "y";
+  onMeasureAxis?: (v: "free" | "x" | "y") => void;
+  measureReadout?: string;
+  measureScaleNote?: string;
+  onMeasureScaleOpen?: () => void;
+  onMeasureClear?: () => void;
+  /** 计数工具：标记颜色 / 大小 / 总数 / 清除 */
+  countColor?: string;
+  onCountColor?: (v: string) => void;
+  countSize?: number;
+  onCountSize?: (v: number) => void;
+  countTotal?: number;
+  countHint?: string;
+  onCountClear?: () => void;
+  /** 移动工具：自动选择图层 */
+  autoSelectLayer?: boolean;
+  onAutoSelectLayer?: (v: boolean) => void;
+  onAlignLayer?: (edge: "top" | "verticalCenters" | "bottom" | "left" | "horizontalCenters" | "right") => void;
+  onDistributeLayers?: (edge: "horizontally" | "vertically") => void;
   /** 渐变类型（线性 / 径向 / 角度 / 对称 / 菱形）与反向 */
   gradientStyle: GradientStyle;
   onGradientStyle: (s: GradientStyle) => void;
@@ -193,8 +224,50 @@ export default function OptionsBar({
   docSize,
   onOpenBrushPanel,
   onOpenPlayback,
+  onZoomIn,
+  onZoomOut,
+  onZoomActual,
+  onZoomFit,
+  measureAxis,
+  onMeasureAxis,
+  measureReadout,
+  measureScaleNote,
+  onMeasureScaleOpen,
+  onMeasureClear,
+  countColor,
+  onCountColor,
+  countSize,
+  onCountSize,
+  countTotal,
+  countHint,
+  onCountClear,
+  autoSelectLayer,
+  onAutoSelectLayer,
+  onAlignLayer,
+  onDistributeLayers,
 }: Props) {
   const ctx: Ctx = {
+    onZoomIn,
+    onZoomOut,
+    onZoomActual,
+    onZoomFit,
+    measureAxis,
+    onMeasureAxis,
+    measureReadout,
+    measureScaleNote,
+    onMeasureScaleOpen,
+    onMeasureClear,
+    countColor,
+    onCountColor,
+    countSize,
+    onCountSize,
+    countTotal,
+    countHint,
+    onCountClear,
+    autoSelectLayer,
+    onAutoSelectLayer,
+    onAlignLayer,
+    onDistributeLayers,
     brush,
     onBrush,
     mixer,
@@ -264,9 +337,14 @@ export default function OptionsBar({
           type="button"
           className="btn-ghost btn-sm optbar-brush-panel"
           title={zh.options.brushPanel.openHint}
+          aria-label={zh.options.brushPanel.open}
           onClick={onOpenBrushPanel}
         >
-          {zh.options.brushPanel.open}
+          {/* 只放图标：选项条本来就挤，文字按钮会白占一百多像素把参数挤到第二行 */}
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3.2 12.8 10.4 5.6 12.4 7.6 5.2 14.8Z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+            <circle cx="12.4" cy="3.4" r="1.6" fill="currentColor" />
+          </svg>
         </button>
       )}
 
@@ -285,7 +363,32 @@ export default function OptionsBar({
 
 /* ---------------- 各项控件 ---------------- */
 
-interface Ctx {
+export interface Ctx {
+  /** 缩放工具：视图快捷动作 */
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomActual?: () => void;
+  onZoomFit?: () => void;
+  /** 标尺工具 */
+  measureAxis?: "free" | "x" | "y";
+  onMeasureAxis?: (v: "free" | "x" | "y") => void;
+  measureReadout?: string;
+  measureScaleNote?: string;
+  onMeasureScaleOpen?: () => void;
+  onMeasureClear?: () => void;
+  /** 计数工具 */
+  countColor?: string;
+  onCountColor?: (v: string) => void;
+  countSize?: number;
+  onCountSize?: (v: number) => void;
+  countTotal?: number;
+  countHint?: string;
+  onCountClear?: () => void;
+  /** 移动工具：自动选择图层 */
+  autoSelectLayer?: boolean;
+  onAutoSelectLayer?: (v: boolean) => void;
+  onAlignLayer?: (edge: "top" | "verticalCenters" | "bottom" | "left" | "horizontalCenters" | "right") => void;
+  onDistributeLayers?: (edge: "horizontally" | "vertically") => void;
   brush: BrushSettings;
   onBrush: (patch: Partial<BrushSettings>) => void;
   mixer: MixerSettings;
@@ -512,7 +615,37 @@ function StrokeSelect({
   );
 }
 
-function buildControls(tool: ToolId, c: Ctx): Built {
+/** 吸管「取样大小」：点取样 / 3×3 / 5×5 / 11×11 / 51×51 / 101×101。 */
+function EyedropperOptions() {
+  const [size, setSize] = useState(() => getSampleSize());
+  useEffect(() => {
+    const onEvt = (e: Event) => {
+      const d = (e as CustomEvent<number>).detail;
+      if (typeof d === "number") setSize(d);
+    };
+    window.addEventListener("strata:eyedropper-sample", onEvt as EventListener);
+    return () => window.removeEventListener("strata:eyedropper-sample", onEvt as EventListener);
+  }, []);
+  return (
+    <label className="opt">
+      <span className="opt-label">取样大小</span>
+      <select
+        className="opt-select"
+        value={size}
+        aria-label="取样大小"
+        onChange={(e) => setSize(setSampleSize(Number(e.target.value)))}
+      >
+        {SAMPLE_SIZES.map((s) => (
+          <option key={s} value={s}>
+            {sampleLabel(s)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function buildControls(tool: ToolId, c: Ctx): Built {
   // 涂抹：沿用画笔的笔尖 / 尺寸 / 硬度 / 流量，颜色由画布决定，另给一个推挤力度
   if (isSmudgeTool(tool)) {
     return {
@@ -744,7 +877,6 @@ function buildControls(tool: ToolId, c: Ctx): Built {
     return {
       main: [
         <BrushTipPreview key="tip" brush={c.brush} isEraser={isEraser} />,
-        <BrushPresetGroup key="preset" brush={c.brush} onPatch={c.onBrush} />,
         <BrushGalleryButton key="gallery" brush={c.brush} onPatch={c.onBrush} />,
         <ColorField
           key="color"
@@ -788,6 +920,12 @@ function buildControls(tool: ToolId, c: Ctx): Built {
       extra: (
         <>
           <p className="opt-note">{isEraser ? zh.options.eraserHint : zh.options.brushHint}</p>
+          {/* 笔尖预设条搬到「更多」里：它在选项条上占 200px，会把大小 / 硬度 /
+              不透明度挤到第二行。要换笔尖，点「更多」一步就到。 */}
+          <div className="opt-prez">
+            <span className="opt-prez-label">{zh.options.preset}</span>
+            <BrushPresetGroup brush={c.brush} onPatch={c.onBrush} />
+          </div>
           <div className="opt-extra-row">
             <Slider
               key="flow"
@@ -1718,11 +1856,265 @@ function buildControls(tool: ToolId, c: Ctx): Built {
     };
   }
 
-  if (tool === "move") return { main: [], extra: <p className="opt-note">{zh.options.moveHint}</p> };
+  if (tool === "move") {
+    /**
+     * 对齐 / 分布：PS 把这一排放在移动工具选项栏里，选中多层时最顺手。
+     * 图标是自绘的「一条基准线 + 两个块」，看形状就知道往哪边靠，
+     * 不用读文字（选项栏宽度本来就紧张）。
+     */
+    const glyph: Record<string, ReactNode> = {
+      left: (
+        <>
+          <path d="M2.5 2v12" />
+          <rect x="3.6" y="3.6" width="7" height="3.2" />
+          <rect x="3.6" y="9.2" width="10" height="3.2" />
+        </>
+      ),
+      horizontalCenters: (
+        <>
+          <path d="M8 1.6v12.8" />
+          <rect x="4.2" y="3.6" width="7.6" height="3.2" />
+          <rect x="2.4" y="9.2" width="11.2" height="3.2" />
+        </>
+      ),
+      right: (
+        <>
+          <path d="M13.5 2v12" />
+          <rect x="5.4" y="3.6" width="7" height="3.2" />
+          <rect x="2.4" y="9.2" width="10" height="3.2" />
+        </>
+      ),
+      top: (
+        <>
+          <path d="M2 2.5h12" />
+          <rect x="3.6" y="3.6" width="3.2" height="7" />
+          <rect x="9.2" y="3.6" width="3.2" height="10" />
+        </>
+      ),
+      verticalCenters: (
+        <>
+          <path d="M1.6 8h12.8" />
+          <rect x="3.6" y="4.2" width="3.2" height="7.6" />
+          <rect x="9.2" y="2.4" width="3.2" height="11.2" />
+        </>
+      ),
+      bottom: (
+        <>
+          <path d="M2 13.5h12" />
+          <rect x="3.6" y="5.4" width="3.2" height="7" />
+          <rect x="9.2" y="2.4" width="3.2" height="10" />
+        </>
+      ),
+      horizontally: (
+        <>
+          <rect x="1.8" y="4" width="3" height="8" />
+          <rect x="6.5" y="4" width="3" height="8" />
+          <rect x="11.2" y="4" width="3" height="8" />
+        </>
+      ),
+      vertically: (
+        <>
+          <rect x="4" y="1.8" width="8" height="3" />
+          <rect x="4" y="6.5" width="8" height="3" />
+          <rect x="4" y="11.2" width="8" height="3" />
+        </>
+      ),
+    };
+    const btn = (
+      key: string,
+      title: string,
+      onClick: (() => void) | undefined,
+      disabled = false,
+    ) => (
+      <button
+        key={key}
+        type="button"
+        className="opt-ico-btn"
+        title={title}
+        aria-label={title}
+        disabled={disabled || !onClick}
+        onClick={onClick}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+        >
+          {glyph[key]}
+        </svg>
+      </button>
+    );
+    return {
+      main: [
+        <Check
+          key="auto"
+          label={zh.options.autoSelectLayer}
+          on={c.autoSelectLayer ?? true}
+          onChange={(v) => c.onAutoSelectLayer?.(v)}
+          hint={zh.options.autoSelectLayerHint}
+        />,
+        <span key="align" className="opt-divider" />,
+        btn("top", "顶对齐", c.onAlignLayer && (() => c.onAlignLayer?.("top"))),
+        btn(
+          "verticalCenters",
+          "垂直居中对齐",
+          c.onAlignLayer && (() => c.onAlignLayer?.("verticalCenters")),
+        ),
+        btn("bottom", "底对齐", c.onAlignLayer && (() => c.onAlignLayer?.("bottom"))),
+        btn("left", "左对齐", c.onAlignLayer && (() => c.onAlignLayer?.("left"))),
+        btn(
+          "horizontalCenters",
+          "水平居中对齐",
+          c.onAlignLayer && (() => c.onAlignLayer?.("horizontalCenters")),
+        ),
+        btn("right", "右对齐", c.onAlignLayer && (() => c.onAlignLayer?.("right"))),
+        <span key="dist" className="opt-divider" />,
+        btn(
+          "horizontally",
+          "水平分布（需三层以上）",
+          c.onDistributeLayers && (() => c.onDistributeLayers?.("horizontally")),
+        ),
+        btn(
+          "vertically",
+          "垂直分布（需三层以上）",
+          c.onDistributeLayers && (() => c.onDistributeLayers?.("vertically")),
+        ),
+      ],
+      extra: <p className="opt-note">{zh.options.autoSelectLayerHint}</p>,
+    };
+  }
   if (tool === "hand") return { main: [], extra: <p className="opt-note">{zh.options.handHint}</p> };
-  if (tool === "zoom") return { main: [], extra: <p className="opt-note">{zh.options.zoomHint}</p> };
+  /**
+   * 缩放工具：PS 选项条上就是几个视图按钮（放大 / 缩小 / 100% / 适合屏幕）。
+   * 以前这里只有一句说明，等于把最常用的四个动作藏在右上角的缩放条里。
+   */
+  if (tool === "zoom") {
+    return {
+      main: [
+        <button
+          key="zin"
+          type="button"
+          className="btn-ghost btn-xs"
+          title={zh.menu.zoomIn}
+          onClick={c.onZoomIn}
+        >
+          {zh.menu.zoomIn}
+        </button>,
+        <button
+          key="zout"
+          type="button"
+          className="btn-ghost btn-xs"
+          title={zh.menu.zoomOut}
+          onClick={c.onZoomOut}
+        >
+          {zh.menu.zoomOut}
+        </button>,
+        <button
+          key="z100"
+          type="button"
+          className="btn-ghost btn-xs"
+          title={zh.menu.actualSize}
+          onClick={c.onZoomActual}
+        >
+          100%
+        </button>,
+        <button
+          key="zfit"
+          type="button"
+          className="btn-ghost btn-xs"
+          title={zh.menu.resetView}
+          onClick={c.onZoomFit}
+        >
+          {zh.menu.resetView}
+        </button>,
+      ],
+      extra: <p className="opt-note">{zh.options.zoomHint}</p>,
+    };
+  }
+  /**
+   * 标尺工具：轴限制 + 使用测量比例 + 实时读数 + 清除。
+   * 读数在选项条上再显一遍，是因为测量线在画布上常常拖到边缘、标签被裁掉。
+   */
+  if (tool === "ruler") {
+    return {
+      main: [
+        <SegGroup<"free" | "x" | "y">
+          key="axis"
+          label={zh.options.axis}
+          value={c.measureAxis ?? "free"}
+          options={[
+            { value: "free", label: zh.options.axisFree },
+            { value: "x", label: "X" },
+            { value: "y", label: "Y" },
+          ]}
+          onChange={(v) => c.onMeasureAxis?.(v)}
+        />,
+        <button
+          key="scale"
+          type="button"
+          className="btn-ghost btn-xs"
+          onClick={c.onMeasureScaleOpen}
+        >
+          {zh.options.measureScaleBtn}
+        </button>,
+        <span key="read" className="opt">
+          <span className="opt-label">{c.measureReadout || "—"}</span>
+        </span>,
+      ],
+      extra: (
+        <>
+          <p className="opt-note">{c.measureScaleNote}</p>
+          <button type="button" className="btn-ghost btn-xs" onClick={c.onMeasureClear}>
+            {zh.options.toolClear}
+          </button>
+        </>
+      ),
+    };
+  }
+  /** 计数工具：标记颜色 / 大小 / 当前总数 / 清除（PS 的「计数组」按项目另开，这里先给单组）。 */
+  if (tool === "count") {
+    return {
+      main: [
+        <ColorField
+          key="cc"
+          label={zh.options.countColor}
+          hex={c.countColor ?? "#ffd166"}
+          onChange={(v) => c.onCountColor?.(v)}
+        />,
+        <Slider
+          key="cs"
+          label={zh.options.countSize}
+          min={6}
+          max={32}
+          value={c.countSize ?? 9}
+          onChange={(v) => c.onCountSize?.(v)}
+          suffix="px"
+        />,
+        <span key="n" className="opt">
+          <span className="opt-label">
+            {zh.tools.count} {c.countTotal ?? 0}
+          </span>
+        </span>,
+      ],
+      extra: (
+        <>
+          <p className="opt-note">{c.countHint}</p>
+          <button type="button" className="btn-ghost btn-xs" onClick={c.onCountClear}>
+            {zh.options.toolClear}
+          </button>
+        </>
+      ),
+    };
+  }
   if (tool === "eyedropper")
-    return { main: [], extra: <p className="opt-note">{zh.tools.eyedropperHint}</p> };
+    return {
+      main: [<EyedropperOptions key="sample" />],
+      extra: <p className="opt-note">{zh.tools.eyedropperHint}</p>,
+    };
 
   return { main: [], extra: <p className="opt-note">{zh.options.none}</p> };
 }
@@ -1796,3 +2188,4 @@ function MoreMenu({ children }: { children: ReactNode }) {
     </div>
   );
 }
+

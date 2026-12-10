@@ -914,15 +914,13 @@ export default function CameraRawDialog({ doc, onPreview, onApply, onClose }: Pr
       <div className="cr-param" key={id}>
         <div className="cr-param-head">
           <span className="cr-param-label">{info.label}</span>
-          <span className="cr-param-value">
-            {Number.isInteger(info.step) ? Math.round(value) : value.toFixed(info.dec ?? 2)}{info.unit ?? ""}
-          </span>
         </div>
         <RangeInput
           value={value}
           min={info.min}
           max={info.max}
           step={info.step}
+          suffix={info.unit ?? undefined}
           onChange={onChange}
         />
       </div>

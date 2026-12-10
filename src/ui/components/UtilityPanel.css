@@ -253,3 +253,80 @@
   font-family: var(--font-mono, monospace);
   font-size: var(--fs-xs, 12px);
 }
+
+/* ---------- 工具预设（工具 + 笔刷参数） ---------- */
+
+.tp-save {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.tp-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  outline: none;
+}
+
+.tp-input:focus {
+  border-color: var(--accent);
+}
+
+.tp-chip {
+  display: inline-flex;
+  align-items: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  overflow: hidden;
+}
+
+.tp-apply {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.tp-apply:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.tp-del {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-right: 2px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--r-full);
+  cursor: pointer;
+}
+
+.tp-del:hover {
+  color: var(--danger, #e5484d);
+  background: var(--hover);
+}
+
+.util-chip.is-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

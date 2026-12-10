@@ -142,6 +142,7 @@ export default function ToolRail({
       aria-label={zh.tools.rail}
       style={{ ["--tool-cols" as string]: prefs.columns }}
     >
+      <div className="toolrail-scroll">
       {TOOL_GROUPS.map((group, gi) => {
         const list = toolsInGroup(group).filter((t) => visible(t.id));
         if (list.length === 0) return null;
@@ -178,17 +179,19 @@ export default function ToolRail({
           </Fragment>
         );
       })}
+      </div>
 
-      <span className="toolrail-spacer" />
-      <ColorSwatch fg={fg} bg={bg} onFg={onFg} onBg={onBg} onSwap={onSwap} />
-      <button
-        type="button"
-        className="toolrail-gear"
-        title={`${zh.preferences.title}（P）`}
-        onClick={onOpenPrefs}
-      >
-        <ToolIcon id="gear" size={16} />
-      </button>
+      <div className="toolrail-foot">
+        <ColorSwatch fg={fg} bg={bg} onFg={onFg} onBg={onBg} onSwap={onSwap} />
+        <button
+          type="button"
+          className="toolrail-gear"
+          title={`${zh.preferences.title}（P）`}
+          onClick={onOpenPrefs}
+        >
+          <ToolIcon id="gear" size={16} />
+        </button>
+      </div>
 
       {fly &&
         flyout &&
@@ -241,12 +244,19 @@ function ColorSwatch({ fg, bg, onFg, onBg, onSwap }: SwatchProps) {
       if (!el) return;
       const r = el.getBoundingClientRect();
       const W = 236;
-      const H = 336;
+      // 色轮版比老方块版高一截：先按 500 估，挂上之后再用真实高度校一次
+      const H = 500;
       let left = Math.round(r.right + 10);
       if (left + W > window.innerWidth - 8) left = Math.max(8, Math.round(r.left - 10 - W));
       let top = Math.round(r.bottom - H);
       top = Math.max(8, Math.min(top, Math.max(8, window.innerHeight - H - 8)));
       setPos({ left, top });
+      requestAnimationFrame(() => {
+        const h = popRef.current?.offsetHeight ?? 0;
+        if (!h) return;
+        const clamped = Math.max(8, Math.min(top, window.innerHeight - 8 - h));
+        if (clamped !== top) setPos({ left, top: clamped });
+      });
     };
     place();
 

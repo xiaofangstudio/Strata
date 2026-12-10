@@ -102,10 +102,11 @@
   /* 视图 > 网格的线色：浅色主题下用淡淡的中性黑，够看又不抢画面 */
   --grid-line: rgba(0, 0, 0, 0.1);
 
-  /* 编辑器视口的底纹，以及轻提示（深底浅字，两套主题要反转） */
+  /* 编辑器视口的底纹，以及轻提示（浅色主题=白底灰字，深色主题=深底浅字） */
   --editor-mat: rgba(128, 128, 140, 0.09);
-  --toast-bg: rgba(28, 28, 33, 0.92);
-  --toast-ink: #ffffff;
+  --toast-bg: rgba(255, 255, 255, 0.97);
+  --toast-ink: #55555f;
+  --toast-border: rgba(20, 20, 30, 0.12);
 
   /* 画布纸面：无论哪套主题都是白纸，因为它如实代表画布本身 */
   --paper: #ffffff;
@@ -143,8 +144,9 @@
   --grid-line: rgba(255, 255, 255, 0.12);
 
   --editor-mat: rgba(255, 255, 255, 0.05);
-  --toast-bg: rgba(238, 238, 242, 0.94);
-  --toast-ink: #17171c;
+  --toast-bg: rgba(28, 28, 33, 0.94);
+  --toast-ink: #f4f4f8;
+  --toast-border: rgba(255, 255, 255, 0.12);
 
   --paper: #ffffff;
   --mask: rgba(0, 0, 0, 0.6);

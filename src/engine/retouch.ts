@@ -414,13 +414,73 @@ export class RetouchStroke {
     this.ly = y;
     this.lp = this.pressure;
     this.started = true;
-    if (this.anchor && !this.sampled) {
-      // 取样点与落笔点的差就是整笔的搬运偏移；之后源窗随笔尖一起走
-      this.offX = Math.round(this.anchor.x - x);
-      this.offY = Math.round(this.anchor.y - y);
-      this.sampled = true;
+    if (!this.sampled) {
+      if (this.anchor) {
+        // Alt + 单击给过取样点：它和落笔点的差就是整笔的搬运偏移，源窗随笔尖走
+        this.offX = Math.round(this.anchor.x - x);
+        this.offY = Math.round(this.anchor.y - y);
+        this.sampled = true;
+      } else if (CODE[this.settings.mode] === 1) {
+        // 没给取样点 —— 直接点污点，按 PS「污点修复」的做法自己在周围找干净纹理
+        this.autoSample(x, y, this.ar);
+        this.sampled = true;
+      }
     }
     this.drawDab();
+  }
+
+  /**
+   * 自动取样（污点修复）：在笔尖周围一圈候选点里，挑和「落笔处」最像的一块。
+   *
+   * 判据是最小平方差 —— 落笔处通常是痘印 / 灰点，四周的干净纹理彼此更像，
+   * 所以差值最小的那块八成就是好皮肤。候选半径从 2r 起（避开污点本身），
+   * 只取整块源窗落在画布内的候选，越界的一律不参与。
+   */
+  private autoSample(x: number, y: number, r: number): void {
+    const w = this.w;
+    const h = this.h;
+    const R = Math.max(3, Math.round(r));
+    const ring = Math.max(R * 2, 8);
+    const probe = Math.max(2, Math.round(R / 2));
+    const sx = Math.round(x);
+    const sy = Math.round(y);
+    const inside = (px: number, py: number) =>
+      px - R >= 0 && py - R >= 0 && px + R < w && py + R < h;
+    let best = Infinity;
+    let bx = 0;
+    let by = 0;
+    const STEPS = 24;
+    for (let ringK = 1; ringK <= 2; ringK += 1) {
+      const dist = ring * ringK;
+      for (let i = 0; i < STEPS; i += 1) {
+        const a = (i / STEPS) * Math.PI * 2 + (ringK - 1) * 0.13;
+        const cx = Math.round(sx + Math.cos(a) * dist);
+        const cy = Math.round(sy + Math.sin(a) * dist);
+        if (!inside(cx, cy)) continue;
+        let sum = 0;
+        let n = 0;
+        for (let gy = -R; gy <= R; gy += probe) {
+          for (let gx = -R; gx <= R; gx += probe) {
+            const ti = ((sy + gy) * w + (sx + gx)) * 4;
+            const ci = ((cy + gy) * w + (cx + gx)) * 4;
+            const dr = this.orig[ti] - this.orig[ci];
+            const dg = this.orig[ti + 1] - this.orig[ci + 1];
+            const db = this.orig[ti + 2] - this.orig[ci + 2];
+            sum += dr * dr + dg * dg + db * db;
+            n += 1;
+          }
+        }
+        const score = n ? sum / n : Infinity;
+        if (score < best) {
+          best = score;
+          bx = cx;
+          by = cy;
+        }
+      }
+      if (best < Infinity) break;
+    }
+    this.offX = bx - sx;
+    this.offY = by - sy;
   }
 
   /** 追加一个采样点。 */

@@ -21,7 +21,10 @@ type GroupId =
   | "history"
   | "navigator"
   | "histogram"
-  | "scopes";
+  | "scopes"
+  | "info"
+  | "guides"
+  | "brushes";
 
 export type { GroupId };
 export interface DockFloatRect {
@@ -48,6 +51,12 @@ interface Props {
   histogram: ReactNode;
   /** 色彩示波器（波形 / Parade / 矢量） */
   scopes: ReactNode;
+  /** 信息（坐标 / 尺寸 / 颜色读数 / 选区） */
+  info: ReactNode;
+  /** 参考线（列表 / 新建 / 显示锁定吸附） */
+  guides: ReactNode;
+  /** 画笔库（嵌进坞里的笔刷卡片墙） */
+  brushes: ReactNode;
   /** 钉死在坞底的固定条（图层操作那排）——不参与任何面板的伸缩 */
   footer?: ReactNode;
   /** 受控开关（「窗口 > 面板」菜单直接控制）；不传则坞内自持。 */
@@ -75,13 +84,16 @@ const MAX_W = 720;
 /** 各面板默认高度（px）。 */
 const DEFAULT_HEIGHTS: Record<GroupId, number> = {
   grade: 470,
-  navigator: 152,
-  scopes: 214,
-  histogram: 150,
-  color: 196,
+  navigator: 176,
+  scopes: 252,
+  histogram: 208,
+  color: 360,
   props: 168,
   layers: 300,
   history: 190,
+  info: 220,
+  guides: 220,
+  brushes: 280,
 };
 
 /** 各面板允许的最小高度。 */
@@ -94,6 +106,9 @@ const MIN_H: Record<GroupId, number> = {
   props: 80,
   layers: 120,
   history: 90,
+  info: 90,
+  guides: 120,
+  brushes: 170,
 };
 
 function readHeights(): Record<string, number> {
@@ -104,6 +119,14 @@ function readHeights(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    }
+    /* 拾色器换成色相环之后，老存档里 196 的颜色组会把环裁掉一半。
+       做一次性迁移：只在没迁移过、且颜色组确实偏矮时抬到能完整放下环的高度；
+       用户自己拖过的高于这个值的一律不动。 */
+    const MIGRATE_KEY = "strata.dock.heights.wheel";
+    if (!localStorage.getItem(MIGRATE_KEY)) {
+      if (out.color !== undefined && out.color < 340) out.color = 340;
+      localStorage.setItem(MIGRATE_KEY, "1");
     }
     return out;
   } catch {
@@ -116,7 +139,7 @@ function readHeights(): Record<string, number> {
 const ORDER_KEY = "strata.dock.order";
 const DETACHED_KEY = "strata.dock.detached";
 const ALL_GROUPS: GroupId[] = [
-  "grade", "navigator", "scopes", "histogram", "color", "props", "layers", "history",
+  "grade", "navigator", "scopes", "histogram", "info", "guides", "brushes", "color", "props", "layers", "history",
 ];
 
 function isGroupId(v: unknown): v is GroupId {
@@ -268,6 +291,37 @@ const RAIL: { id: GroupId; label: string; icon: ReactNode }[] = [
       </svg>
     ),
   },
+  {
+    id: "info",
+    label: "信息",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M8 4.6v.2M8 7v4.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "guides",
+    label: "参考线",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.2" opacity="0.55" />
+        <path d="M6 2.2v11.6" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.2 2" />
+        <path d="M2.2 10h11.6" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.2 2" />
+      </svg>
+    ),
+  },
+  {
+    id: "brushes",
+    label: "画笔",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M11.6 2.4 13.6 4.4 6.6 11.4 3.4 12.6 4.6 9.4Z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+        <path d="M9.2 4.8 11.2 6.8" stroke="currentColor" strokeWidth="1.1" />
+      </svg>
+    ),
+  },
 ];
 
 /** 拆离出来的面板浮窗：标题栏拖动、右下角缩放、归位与关闭都是真操作。 */
@@ -411,6 +465,9 @@ export default function RightDock({
   navigator,
   histogram,
   scopes,
+  info,
+  guides,
+  brushes,
   footer,
   open: outer,
   onToggle,
@@ -430,6 +487,9 @@ export default function RightDock({
     navigator: false,
     histogram: false,
     scopes: false,
+    info: false,
+    guides: false,
+    brushes: false,
   });
   const open = outer ?? inner;
 
@@ -464,6 +524,21 @@ export default function RightDock({
 
   const groupRefs = useRef(new Map<GroupId, HTMLDivElement>());
   const visibleOrderRef = useRef<GroupId[]>([]);
+
+  /* 菜单 / 快捷键打开的面板也要被带到眼前：轨道点击有 scrollIntoView，
+     但「窗口 > 面板」走的是外部 onToggle，同样得滚。只在 false→true 时滚一次。 */
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    const prev = prevOpenRef.current;
+    for (const id of ALL_GROUPS) {
+      if (open[id] && !prev[id]) {
+        window.setTimeout(() => {
+          groupRefs.current.get(id)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }, 80);
+      }
+    }
+    prevOpenRef.current = open;
+  }, [open]);
 
   // 无论如何都写一份本地：命名工作区恢复的顺序同样成为下次启动的默认布局。
   useEffect(() => {
@@ -669,6 +744,9 @@ export default function RightDock({
     props: { node: properties, cls: "is-props" },
     layers: { node: layers, cls: "is-layers" },
     history: { node: history, cls: "is-history" },
+    info: { node: info, cls: "is-info" },
+    guides: { node: guides, cls: "is-guides" },
+    brushes: { node: brushes, cls: "is-brushes" },
   };
   // 顺序由 order 决定；拆出去的面板在坞里消失，但开关仍为 true，归位后原地回来。
   const groups = order
@@ -704,7 +782,15 @@ export default function RightDock({
             aria-pressed={open[g.id]}
             title={g.label}
             aria-label={g.label}
-            onClick={() => toggle(g.id)}
+            onClick={() => {
+              toggle(g.id);
+              // 新打开的面板可能在滚动区外，把它带到眼前（不然点了像没反应）
+              if (!open[g.id]) {
+                window.setTimeout(() => {
+                  groupRefs.current.get(g.id)?.scrollIntoView({ block: "nearest" });
+                }, 60);
+              }
+            }}
           >
             {g.icon}
           </button>
@@ -731,7 +817,7 @@ export default function RightDock({
                  * 底下会空出一大片（看起来像凭空多了一块深色方块）。
                  * 它仍然按自己拖出来的高度为基准，只是多出来的部分归它。
                  */
-                flex: i === groups.length - 1 ? "1 1 auto" : "0 0 auto",
+                flex: i === groups.length - 1 && g.id === "layers" ? "1 1 auto" : "0 0 auto",
                 minHeight: MIN_H[g.id] ?? 80,
               }}
             >

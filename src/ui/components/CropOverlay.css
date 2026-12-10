@@ -1,0 +1,15 @@
+/* 裁剪框覆盖层：贴在画布正上方，纯粹显示，不吃指针事件 */
+.crop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* 白线压在白底照片上会看不见：给描边垫一层很薄的暗影，深浅背景都能读 */
+.crop-overlay .crop-line {
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.85));
+}

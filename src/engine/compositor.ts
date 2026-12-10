@@ -290,16 +290,22 @@ export function composeDoc(
 
   // 深挖空要穿透到全局栈底：快照最底层的像素（背景层），不是空白透明。
   // PS 深挖空 = 挖到背景图层；没有背景层时才落到透明。
-  if (!globalBaseBuf) globalBaseBuf = document.createElement("canvas");
-  if (globalBaseBuf.width !== target.width) globalBaseBuf.width = target.width;
-  if (globalBaseBuf.height !== target.height) globalBaseBuf.height = target.height;
-  const gbc = mustCtx(globalBaseBuf);
-  gbc.clearRect(0, 0, target.width, target.height);
-  const bottom = list[0];
-  if (bottom && bottom.kind === "pixel" && bottom.visible) {
-    gbc.globalAlpha = Math.max(0, Math.min(1, bottom.opacity / 100));
-    gbc.drawImage(bottom.surface, 0, 0);
-    gbc.globalAlpha = 1;
+  // 只有真的存在「深挖空」图层才做这份全幅快照 —— 否则一张 24MP 的图每帧白抄一遍。
+  const needsDeep = list.some((l) => l.knockoutMode === "deep" && l.visible && l.opacity > 0);
+  if (needsDeep) {
+    if (!globalBaseBuf) globalBaseBuf = document.createElement("canvas");
+    if (globalBaseBuf.width !== target.width) globalBaseBuf.width = target.width;
+    if (globalBaseBuf.height !== target.height) globalBaseBuf.height = target.height;
+    const gbc = mustCtx(globalBaseBuf);
+    gbc.clearRect(0, 0, target.width, target.height);
+    const bottom = list[0];
+    if (bottom && bottom.kind === "pixel" && bottom.visible) {
+      gbc.globalAlpha = Math.max(0, Math.min(1, bottom.opacity / 100));
+      gbc.drawImage(bottom.surface, 0, 0);
+      gbc.globalAlpha = 1;
+    }
+  } else {
+    globalBaseBuf = null;
   }
 
   paintStack(ctx, list, target.width, target.height, null, 0);
@@ -325,13 +331,14 @@ export function composeDoc(
 function applyKnockout(
   ctx: CanvasRenderingContext2D,
   layer: StrataLayer,
-  localBase: HTMLCanvasElement,
+  localBase: HTMLCanvasElement | null,
   w: number,
   h: number,
 ): void {
   const mode = layer.knockoutMode ?? "none";
   if (mode === "none" || !layer.visible || layer.opacity <= 0) return;
-  const bottomSrc = mode === "deep" && globalBaseBuf ? globalBaseBuf : localBase;
+  const bottomSrc = mode === "deep" ? globalBaseBuf : localBase;
+  if (!bottomSrc) return;
   // 本层不透明形状 = 挖空窗口
   const shape = clipBaseOf(layer, w, h);
   const tmp = knockoutBuffer(99, w, h);
@@ -358,9 +365,22 @@ function paintStack(
   parent: string | null,
   depth: number,
 ): void {
+  /**
+   * 本层级真正要用到的两样「重家伙」：挖空快照、剪贴基底。
+   *
+   * 两者都是整幅画布的拷贝。过去无条件是每层一次 baseShape、每层一份 localBase ——
+   * 一张只有背景层的 1920×1080 空白文档，一帧也要搬运三整幅像素，
+   * 手感上就是「什么都没画却很钝」。这里先扫一遍本层，只有存在相应图层才付这份钱。
+   */
+  const level = layers.filter((l) => (l.parent ?? null) === parent);
+  const needsKnock = level.some(
+    (l) => (l.knockoutMode ?? "none") !== "none" && l.visible && l.opacity > 0,
+  );
+  const needsClip = level.some((l) => l.clip);
+
   // 层级起始快照：供浅挖空穿透用
-  const localBase = knockoutBuffer(depth, width, height);
-  {
+  const localBase = needsKnock ? knockoutBuffer(depth, width, height) : null;
+  if (localBase) {
     const lc = mustCtx(localBase);
     lc.clearRect(0, 0, width, height);
     lc.drawImage(ctx.canvas, 0, 0);
@@ -394,7 +414,7 @@ function paintStack(
           ? { ...eff, blend: baseBlend }
           : eff;
       paintStyledLayer(ctx, drawn, clip);
-      if (!l.clip) {
+      if (!l.clip && needsClip) {
         base = clipBaseOf(eff, width, height);
         baseBlend = l.blend;
       }
@@ -409,7 +429,7 @@ function paintStack(
         ? { ...l, blend: baseBlend }
         : l;
     paintStyledLayer(ctx, drawn, clip);
-    if (!l.clip) {
+    if (!l.clip && needsClip) {
       base = clipBaseOf(l, width, height);
       baseBlend = l.blend;
     }

@@ -93,7 +93,15 @@
 .bsp-tab.is-on {
   color: var(--accent);
   background: var(--accent-soft);
+  /* 左侧一条实心色条：白底浅色主题下 10% 的底色几乎看不见，
+     没有这条竖线用户会以为「点了没反应」 */
+  box-shadow: inset 3px 0 0 var(--accent);
   font-weight: 600;
+}
+
+.bsp-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .bsp-pane {
@@ -184,4 +192,166 @@
   .bsp-fields {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.bsp-pressure-curve {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.bsp-pressure-curve h4 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 压感曲线加进来之后「平滑」页会超过窗高：内容区自己滚，别把预设按钮顶出可视区 */
+.bsp {
+  overflow-y: auto;
+  min-height: 0;
+  max-height: 100%;
+  scrollbar-width: thin;
+  padding-right: 4px;
+}
+
+.bsp-preview {
+  flex: 0 0 auto;
+}
+
+/* ---------- 我的笔刷预设（面板底部一条） ---------- */
+
+.bsp-presets {
+  margin: 10px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.bsp-presets-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bsp-presets-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bsp-presets-count {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.bsp-presets-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.bsp-presets-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  outline: none;
+}
+
+.bsp-presets-input:focus {
+  border-color: var(--accent);
+}
+
+.bsp-presets-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.bsp-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  overflow: hidden;
+}
+
+.bsp-preset-apply {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.bsp-preset-apply:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.bsp-preset-del {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-right: 2px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--r-full);
+  cursor: pointer;
+}
+
+.bsp-preset-del:hover {
+  color: var(--danger, #e5484d);
+  background: var(--hover);
+}
+
+.bsp-presets-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.bsp-presets-msg {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* 压感页里的「鼠标笔压」开关 */
+.bsp-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-2, var(--text));
+  cursor: pointer;
+  user-select: none;
+}
+
+.bsp-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
 }

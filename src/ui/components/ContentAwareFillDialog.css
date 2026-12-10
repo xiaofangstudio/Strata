@@ -161,3 +161,37 @@
 .caf-spacer {
   flex: 1 1 auto;
 }
+
+/* 取样叠加 / 填充设置 / 输出设置：PS 右侧面板的复选框与下拉 */
+.caf-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 5px 0;
+  font-size: var(--fs-xs);
+  color: var(--text-1);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.caf-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 6px 0;
+  font-size: var(--fs-xs);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.caf-field select {
+  min-width: 92px;
+  max-width: 55%;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2, var(--panel));
+  color: var(--text-1);
+  font: inherit;
+}

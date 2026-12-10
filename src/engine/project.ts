@@ -29,6 +29,7 @@ import type { AlphaChannel } from "../core/channels";
 import { nextAlphaChannelId } from "../core/channelOps";
 import { decodeImage } from "./image";
 import { createSurface, mustCtx } from "./surface";
+import { normalizeDocPaths } from "./paths";
 
 /** 工程文件扩展名（小写，不含点）。 */
 export const STRATA_EXTENSION = "strata";
@@ -115,6 +116,10 @@ interface ProjectFile {
   alphaChannels?: { name: string; mask: string }[];
   /** 真矢量工作路径（文字 > 创建工作路径，v6 起）；旧工程无此字段 */
   workPathVector?: unknown;
+  /** 已存储的路径列表（路径面板，v7 起）：纯点列 JSON，与分辨率无关 */
+  paths?: unknown;
+  /** 文档颜色模式：图像 > 模式 / 条件模式更改 的结果必须随工程保存 */
+  colorMode?: StrataDoc["colorMode"];
 }
 
 /**
@@ -292,12 +297,17 @@ export async function encodeProject(doc: StrataDoc): Promise<Uint8Array> {
     active,
     layers,
   };
+  if (doc.colorMode) file.colorMode = doc.colorMode;
   // 空选区不必落盘（占一张整幅 PNG）；有选区才写
   if (doc.selection && !isSelectionEmpty(doc.selection)) {
     file.selection = canvasToB64(doc.selection);
   }
   // 真矢量工作路径：存路径点列 JSON，不存位图（分辨率无关）
   if (doc.workPathVector) file.workPathVector = doc.workPathVector;
+  // 已存储的路径：同样只存点列，旧工程没有就整个字段省略
+  if (doc.paths && doc.paths.length > 0) {
+    file.paths = doc.paths.map((p) => ({ id: p.id, name: p.name, path: p.path }));
+  }
   // Alpha 通道跟着工程走：每条一张 PNG，旧版本没有这个字段也能正常打开
   if (doc.alphaChannels && doc.alphaChannels.length > 0) {
     file.alphaChannels = doc.alphaChannels.map((c) => ({
@@ -403,9 +413,11 @@ export async function decodeProject(bytes: Uint8Array): Promise<StrataDoc> {
     selection,
     alphaChannels,
     workPathVector: normalizeVectorMask(file.workPathVector) ?? undefined,
+    paths: normalizeDocPaths(file.paths),
     dpi: file.dpi,
     bitsPerChannel: file.bitsPerChannel ?? 8,
     rawDevelop: file.rawDevelop,
+    colorMode: file.colorMode,
     dirty: false,
   };
 }

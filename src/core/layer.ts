@@ -299,8 +299,28 @@ export const ADJUST_DEFS: readonly AdjustDef[] = [
     label: "色相 / 饱和度",
     family: "color",
     params: [
-      { id: "hue", label: "色相", min: -180, max: 180, step: 1, def: 0, unit: "°" },
-      { id: "saturate", label: "饱和度", min: -100, max: 100, step: 1, def: 0 },
+      { id: "hue", label: "色相", min: -180, max: 180, step: 1, def: 0, unit: "°", group: "全图" },
+      { id: "saturate", label: "饱和度", min: -100, max: 100, step: 1, def: 0, group: "全图" },
+      { id: "lightness", label: "明度", min: -100, max: 100, step: 1, def: 0, group: "全图" },
+      {
+        id: "colorize", label: "着色", min: 0, max: 1, step: 1, def: 0, group: "全图",
+        choices: [
+          { label: "关", value: 0 },
+          { label: "开", value: 1 },
+        ],
+      },
+      /* 六个色域：内核 applyHueSat 早就支持按色带权重混入，这里只是把参数
+         补全 —— 之前只露了全图两根杆，等于把八通道功能藏了一半。 */
+      ...( ["red", "yellow", "green", "cyan", "blue", "magenta"] as const ).flatMap(
+        (key, i) => {
+          const name = ["红色", "黄色", "绿色", "青色", "蓝色", "洋红"][i];
+          return [
+            { id: `${key}Hue`, label: "色相", min: -180, max: 180, step: 1, def: 0, unit: "°", group: name },
+            { id: `${key}Sat`, label: "饱和度", min: -100, max: 100, step: 1, def: 0, group: name },
+            { id: `${key}Light`, label: "明度", min: -100, max: 100, step: 1, def: 0, group: name },
+          ];
+        },
+      ),
     ],
   },
   {

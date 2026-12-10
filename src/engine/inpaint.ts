@@ -48,6 +48,17 @@ export interface InpaintOptions {
    * 未提供时沿用旧行为：除洞以外整张图都能借。洞内像素永远不能当源。
    */
   sample?: Uint8Array;
+  /**
+   * 颜色适应强度：0 = 不做 gain/bias 适应，1 = PS「默认值」，>1 更强。
+   * 只放宽最小二乘适应出来的 gain/bias 允许范围，不换亮度基准。
+   */
+  adapt?: number;
+  /**
+   * PatchMatch 允许的补丁变换。0 = 恒等（默认，旧行为逐位不变）；
+   * 1/2/3 = 旋转 90/180/270，4 = 水平镜像，5/6 = 放大/缩小取样。
+   * 每个候选块用同一变换做距离比较与投票，所以是真匹配而不是后处理滤镜。
+   */
+  transforms?: readonly number[];
 }
 
 const DEFAULTS = { patch: 3, iterations: 4, search: 64, seed: 0x5eed };
@@ -65,6 +76,24 @@ function mulberry32(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/**
+ * 补丁变换：把目标补丁内的相对偏移 (dx,dy) 映射到取样补丁的相对偏移。
+ * 0 恒等；1/2/3 旋转；4 水平镜像；5 放大取样（目标跨两倍）；6 缩小取样。
+ */
+export function mapInpaintOffset(dx: number, dy: number, tr: number): [number, number] {
+  // 取负时把 -0 归一成 0，避免同一坐标在比较/序列化时炸出两种结果。
+  const neg = (v: number) => (v === 0 ? 0 : -v);
+  switch (tr) {
+    case 1: return [dy, neg(dx)];
+    case 2: return [neg(dx), neg(dy)];
+    case 3: return [neg(dy), dx];
+    case 4: return [neg(dx), dy];
+    case 5: return [dx * 2, dy * 2];
+    case 6: return [dx >> 1, dy >> 1];
+    default: return [dx, dy];
+  }
 }
 
 /** 由矩形生成掩膜（1 = 要填）。 */
@@ -122,6 +151,9 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
   const iters = Math.max(0, Math.round(opts.iterations ?? DEFAULTS.iterations));
   const search = Math.max(4, Math.round(opts.search ?? DEFAULTS.search));
   const rnd = mulberry32(opts.seed ?? DEFAULTS.seed);
+  const adapt = opts.adapt ?? 1;
+  // 恒等永远可用；其余变换按 PS 的「旋转适应 / 缩放 / 镜像」勾选项打开。
+  const transforms = [0, ...(opts.transforms ?? []).filter((t) => t >= 1 && t <= 6)];
 
   // 洞（要填的）与源（可以借的）
   const targets: number[] = [];
@@ -172,6 +204,7 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
 
   const nnx = new Int32Array(w * h);
   const nny = new Int32Array(w * h);
+  const nnT = new Uint8Array(w * h);
   const nnc = new Float64Array(w * h);
 
   const pickSource = () => sources[(rnd() * sources.length) | 0];
@@ -180,7 +213,7 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
    * 补丁差异度。目标侧用 `out`（洞内是扩散打底的结果），参考侧用 `src`
    * （参考中心保证落在真实像素上）。
    */
-  const patchDist = (tx: number, ty: number, sx: number, sy: number): number => {
+  const patchDist = (tx: number, ty: number, sx: number, sy: number, tr: number): number => {
     let sum = 0;
     let n = 0;
     const td = out.data;
@@ -188,12 +221,15 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
     for (let dy = -patch; dy <= patch; dy += 1) {
       const tyy = ty + dy;
       if (tyy < 0 || tyy >= h) continue;
-      const syy = sy + dy;
       for (let dx = -patch; dx <= patch; dx += 1) {
         const txx = tx + dx;
         if (txx < 0 || txx >= w) continue;
+        const [ox, oy] = mapInpaintOffset(dx, dy, tr);
+        const sxx = sx + ox;
+        const syy = sy + oy;
+        if (sxx < 0 || sxx >= w || syy < 0 || syy >= h) continue;
         const ti = tyy * w + txx;
-        const si = (syy * w + sx + dx) * 4;
+        const si = (syy * w + sxx) * 4;
         const tj = ti * 4;
         const wt = isMask(ti) ? BASE_WEIGHT : 1;
         const dr = td[tj] - sd[si];
@@ -218,11 +254,13 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
       const s = pickSource();
       const sx = s % w;
       const sy = (s / w) | 0;
-      const d = patchDist(x, y, sx, sy);
+      const tr = transforms[k % transforms.length];
+      const d = patchDist(x, y, sx, sy, tr);
       if (d < best) {
         best = d;
         bx = sx;
         by = sy;
+        nnT[i] = tr;
       }
     }
     nnx[i] = bx;
@@ -231,14 +269,17 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
   }
 
   // ---- 迭代：传播 + 随机搜索 ----
-  const tryCandidate = (i: number, x: number, y: number, sx: number, sy: number): void => {
-    if (sx < patch || sy < patch || sx >= w - patch || sy >= h - patch) return;
+  const tryCandidate = (i: number, x: number, y: number, sx: number, sy: number, tr: number): void => {
+    // 放大取样（tr=5）要两倍边距，否则映射后的源补丁会越出画面。
+    const margin = tr === 5 ? patch * 2 : patch;
+    if (sx < margin || sy < margin || sx >= w - margin || sy >= h - margin) return;
     if (!allowed(sy * w + sx)) return;
-    const d = patchDist(x, y, sx, sy);
+    const d = patchDist(x, y, sx, sy, tr);
     if (d < nnc[i]) {
       nnc[i] = d;
       nnx[i] = sx;
       nny[i] = sy;
+      nnT[i] = tr;
     }
   };
 
@@ -253,18 +294,26 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
       const nx = forward ? x - 1 : x + 1;
       const ny = forward ? y - 1 : y + 1;
       if (nx >= 0 && nx < w && isMask(y * w + nx)) {
-        tryCandidate(i, x, y, nnx[y * w + nx] + (forward ? 1 : -1), nny[y * w + nx]);
+        tryCandidate(i, x, y, nnx[y * w + nx] + (forward ? 1 : -1), nny[y * w + nx], nnT[y * w + nx]);
       }
       if (ny >= 0 && ny < h && isMask(ny * w + x)) {
-        tryCandidate(i, x, y, nnx[ny * w + x], nny[ny * w + x] + (forward ? 1 : -1));
+        tryCandidate(i, x, y, nnx[ny * w + x], nny[ny * w + x] + (forward ? 1 : -1), nnT[ny * w + x]);
       }
 
-      // 随机搜索：以当前解为中心，半径逐轮减半
+      // 随机搜索：以当前解为中心，半径逐轮减半。
+      // 默认 transforms 只有恒等，这一段与旧实现逐位一致；勾选变换后每个半径
+      // 额外试一次变换候选，匹配距离和最终投票都按同一变换取样。
       let rad = search;
       while (rad > 0.5) {
         const sx = nnx[i] + Math.round((rnd() * 2 - 1) * rad);
         const sy = nny[i] + Math.round((rnd() * 2 - 1) * rad);
-        tryCandidate(i, x, y, sx, sy);
+        tryCandidate(i, x, y, sx, sy, nnT[i]);
+        for (let t = 1; t < transforms.length; t += 1) {
+          const tr = transforms[t];
+          const tsx = nnx[i] + Math.round((rnd() * 2 - 1) * rad);
+          const tsy = nny[i] + Math.round((rnd() * 2 - 1) * rad);
+          tryCandidate(i, x, y, tsx, tsy, tr);
+        }
         rad *= 0.5;
       }
     }
@@ -283,12 +332,16 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
     const y = (i / w) | 0;
     const sx = nnx[i];
     const sy = nny[i];
+    const tr = nnT[i];
+    // adapt=1 时与旧的 [0.7,1.3] / ±48 逐位一致；0 = 完全不适应；>1 更强。
+    const gainSpan = 0.3 * Math.max(0, adapt);
+    const biasSpan = 48 * Math.max(0, adapt);
 
     // Image Melding：用补丁里「目标侧已知像素 vs 对应源像素」做最小二乘，
     // 得到局部 gain/bias，把借来的纹理adapt到洞边的明暗与色温上。
     let gain = 1;
     let bias = 0;
-    if (opts.meld) {
+    if (opts.meld && adapt > 0) {
       let nk = 0;
       let sumX = 0;
       let sumY = 0;
@@ -302,7 +355,11 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
           if (txx < 0 || txx >= w) continue;
           const ti = tyy * w + txx;
           if (isMask(ti)) continue;
-          const si = ((sy + dy) * w + sx + dx) * 4;
+          const [ox, oy] = mapInpaintOffset(dx, dy, tr);
+          const sxx = sx + ox;
+          const syy = sy + oy;
+          if (sxx < 0 || sxx >= w || syy < 0 || syy >= h) continue;
+          const si = (syy * w + sxx) * 4;
           const tj = ti * 4;
           const sv = (sd[si] + sd[si + 1] + sd[si + 2]) / 3;
           const tv = (out.data[tj] + out.data[tj + 1] + out.data[tj + 2]) / 3;
@@ -317,9 +374,9 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
         const den = sumXX - (sumX * sumX) / nk;
         if (den > 1) {
           gain = (sumXY - (sumX * sumY) / nk) / den;
-          gain = Math.max(0.7, Math.min(1.3, Number.isFinite(gain) ? gain : 1));
+          gain = Math.max(1 - gainSpan, Math.min(1 + gainSpan, Number.isFinite(gain) ? gain : 1));
           bias = (sumY - gain * sumX) / nk;
-          bias = Math.max(-48, Math.min(48, Number.isFinite(bias) ? bias : 0));
+          bias = Math.max(-biasSpan, Math.min(biasSpan, Number.isFinite(bias) ? bias : 0));
         }
       }
     }
@@ -335,7 +392,11 @@ export function inpaint(src: Raster, mask: Uint8Array, opts: InpaintOptions = {}
         if (txx < 0 || txx >= w) continue;
         const ti = tyy * w + txx;
         if (!isMask(ti)) continue;
-        const si = ((sy + dy) * w + sx + dx) * 4;
+        const [ox, oy] = mapInpaintOffset(dx, dy, tr);
+        const sxx = sx + ox;
+        const syy = sy + oy;
+        if (sxx < 0 || sxx >= w || syy < 0 || syy >= h) continue;
+        const si = (syy * w + sxx) * 4;
         accR[ti] += (gain * sd[si] + bias) * wgt;
         accG[ti] += (gain * sd[si + 1] + bias) * wgt;
         accB[ti] += (gain * sd[si + 2] + bias) * wgt;

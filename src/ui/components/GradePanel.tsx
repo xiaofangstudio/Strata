@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { composeForDisplay } from "../../engine/displayCompose";
+import RangeInput from "./RangeInput";
 import { createSurface, mustCtx } from "../../engine/surface";
 import {
   curveOf,
@@ -717,7 +718,6 @@ function GradeSlider({
   onCommit: (v: number) => void;
   onReset?: () => void;
 }) {
-  const read = (el: HTMLInputElement) => Number(el.value);
 
   /**
    * 拖动期间的显示值。
@@ -745,58 +745,33 @@ function GradeSlider({
   return (
     <label className="gs">
       {label && <span className="gs-label">{label}</span>}
-      <input
+      <RangeInput
         className="gs-range"
-        type="range"
         min={min}
         max={max}
         step={step}
         value={shown}
-        onChange={(e) => {
-          const v = read(e.currentTarget);
+        aria-label={label}
+        onChange={(v) => {
           setLive(v);
           onInput(v);
         }}
-        onPointerUp={(e) => {
-          commitIfChanged(read(e.currentTarget));
+        onDragEnd={(v) => {
+          commitIfChanged(v);
           setLive(null);
         }}
-        onKeyUp={(e) => {
-          commitIfChanged(read(e.currentTarget));
-          setLive(null);
-        }}
-        onDoubleClick={() => {
-          lastCommitted.current = Number.NaN;
-          onReset?.();
-        }}
-        title={onReset ? "双击复位" : undefined}
       />
-      {/**
-       * 数字框：**边打边预览，离开才落库**。
-       *
-       * 以前是 onChange 直接 commit —— 输入 "120" 会落三次历史，每落一次
-       * 都要把全部图层像素拷一遍，于是"打个数字就卡"。现在打字只更新画面预览，
-       * blur / 回车才真正进撤销栈。
-       */}
-      <input
-        className="gs-num"
-        type="number"
-        min={min}
-        max={max}
-        step={step}
-        value={Number.isFinite(shown) ? Math.round(shown * 10) / 10 : 0}
-        onChange={(e) => {
-          const v = Number(e.currentTarget.value) || 0;
-          setLive(v);
-          onInput(v);
-        }}
-        onBlur={(e) => commitIfChanged(Number(e.currentTarget.value) || 0)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.currentTarget.blur();
-          }
-        }}
-      />
+      {onReset && (
+        <button
+          type="button"
+          className="gs-reset"
+          title="复位这一项"
+          aria-label={`${label ?? "数值"}复位`}
+          onClick={onReset}
+        >
+          ↺
+        </button>
+      )}
     </label>
   );
 }

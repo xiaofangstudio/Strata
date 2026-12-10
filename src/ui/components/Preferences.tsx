@@ -17,6 +17,13 @@ import { resetPrefs, setPrefs, usePrefs } from "../../stores/prefs";
 import type { ThemeMode } from "../../stores/theme";
 import { TOOLS, TOOL_GROUPS, type ToolId } from "../../tools/catalog";
 import type { BrushSettings } from "../../engine/paint";
+import {
+  type PerfMode,
+  getPerfMode,
+  perfModeLabel,
+  setPerfMode,
+} from "../../engine/input/perfMode";
+import { velocityEnabled, setVelocityEnabled } from "../../engine/input/mouseVelocity";
 import DraggableModal from "./DraggableModal";
 import ToolIcon from "./ToolIcon";
 import "./Preferences.css";
@@ -190,6 +197,8 @@ export default function Preferences({
   const prefs = usePrefs();
   const lang = useLang();
   const [tab, setTab] = useState<PrefPage>(page ?? "general");
+  const [perfMode, setPerfModeState] = useState<PerfMode>(() => getPerfMode());
+  const [velOn, setVelOn] = useState<boolean>(() => velocityEnabled());
   const go = (p: PrefPage) => {
     setTab(p);
     onPage?.(p);
@@ -226,11 +235,17 @@ export default function Preferences({
         <nav className="pref-tabs">
           {GROUPS.map((g) => (
             <div key={g.id} className="pref-group">
-              <span className="pref-group-title">{g.label}</span>
+              {/* 组的第一个页签常与组同名（如「常规」组里的「常规」页）：
+                  同名就不再重复印一遍标题，否则左栏会出现「常规 / 常规」两行。 */}
+              {g.pages[0]?.label !== g.label && (
+                <span className="pref-group-title">{g.label}</span>
+              )}
               {g.pages.map((t) => (
                 <button
                   key={t.id}
                   type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
                   className={`pref-tab${tab === t.id ? " is-on" : ""}`}
                   onClick={() => go(t.id)}
                 >
@@ -270,7 +285,7 @@ export default function Preferences({
                     aria-label="拖动判定阈值"
                     onChange={(v) => setPrefs({ dragThreshold: v })}
                   />
-                  <span className="pref-val">{prefs.dragThreshold} px</span>
+                  <span className="pref-val">px</span>
                 </div>
                 <p className="pref-note">指针移动超过这个距离才算「拖动」，越小越灵敏。</p>
               </section>
@@ -417,6 +432,26 @@ export default function Preferences({
           {tab === "brush" && (
             <>
               <section className="pref-sec">
+                <h3 className="pref-h">鼠标笔压</h3>
+                <div className="pref-row">
+                  <label className="pref-check">
+                    <input
+                      type="checkbox"
+                      checked={velOn}
+                      onChange={(e) => {
+                        setVelOn(e.target.checked);
+                        setVelocityEnabled(e.target.checked);
+                      }}
+                    />
+                    <span>用运笔速度模拟笔压（没有数位板时）</span>
+                  </label>
+                </div>
+                <p className="pref-note">
+                  鼠标本身没有压力值，画出来的线永远一样粗。打开后按 PS 的习惯补一层：
+                  快画变细、慢画压粗，起笔与收笔才有锋。接上真正的数位板后它不参与，压力仍走板子。
+                </p>
+              </section>
+              <section className="pref-sec">
                 <h3 className="pref-h">{zh.preferences.spacing}</h3>
                 <div className="pref-row">
                   <RangeInput
@@ -426,7 +461,7 @@ export default function Preferences({
                     aria-label={zh.preferences.spacing}
                     onChange={(v) => onBrush({ spacing: v })}
                   />
-                  <span className="pref-val">{brush.spacing}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">{zh.preferences.spacingHint}</p>
               </section>
@@ -440,7 +475,7 @@ export default function Preferences({
                     aria-label="不透明度"
                     onChange={(v) => onBrush({ opacity: v })}
                   />
-                  <span className="pref-val">{brush.opacity}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <h3 className="pref-h">流量</h3>
                 <div className="pref-row">
@@ -451,7 +486,7 @@ export default function Preferences({
                     aria-label="流量"
                     onChange={(v) => onBrush({ flow: v })}
                   />
-                  <span className="pref-val">{brush.flow}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">{zh.preferences.brushHint}</p>
               </section>
@@ -469,7 +504,7 @@ export default function Preferences({
                   aria-label="历史记录步数"
                   onChange={(v) => setPrefs({ historyLimit: v })}
                 />
-                <span className="pref-val">{prefs.historyLimit} 步</span>
+                <span className="pref-val">步</span>
               </div>
               <p className="pref-note">
                 只作用于之后新打开的文档 —— 已经在编辑的文档仍用它打开时的上限，
@@ -529,7 +564,7 @@ export default function Preferences({
                   aria-label="导出质量"
                   onChange={(v) => setPrefs({ exportQuality: v })}
                 />
-                <span className="pref-val">{prefs.exportQuality}</span>
+                <span className="pref-val"></span>
               </div>
               <p className="pref-note">质量只对 JPG / WebP 有效，PNG 始终无损。</p>
 
@@ -564,6 +599,28 @@ export default function Preferences({
               </div>
               <p className="pref-note">
                 导出 / 另存时会默认落到这里。留空则不做偏好，仍由系统保存框决定起始位置。
+              </p>
+            </section>
+          )}
+
+          {tab === "performance" && (
+            <section className="pref-sec">
+              <h3 className="pref-h">合成性能模式</h3>
+              <div className="pref-seg">
+                {(["quality", "balanced", "fast"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`pref-seg-btn${perfMode === m ? " is-on" : ""}`}
+                    onClick={() => setPerfModeState(setPerfMode(m))}
+                  >
+                    {perfModeLabel(m)}
+                  </button>
+                ))}
+              </div>
+              <p className="pref-note">
+                运笔 / 拖拽时画布会自动降采样保流畅：质量优先最糙只到 55%（画面临时更糊、但每次都完整些），
+                平衡可降到 26%，性能优先一路降到 18%（最适合大画布 + 渣机，停下就恢复全清晰）。
               </p>
             </section>
           )}
@@ -637,7 +694,7 @@ export default function Preferences({
                   aria-label="棋盘格大小"
                   onChange={(v) => setPrefs({ checkerSize: v })}
                 />
-                <span className="pref-val">{prefs.checkerSize} px</span>
+                <span className="pref-val">px</span>
               </div>
               <p className="pref-note">棋盘格越小越容易看出细小透明像素，越大画面越安静。</p>
               <p className="pref-note">色域：Strata 全流程使用 sRGB，导出不做额外的色彩空间转换。</p>
@@ -676,7 +733,7 @@ export default function Preferences({
                   aria-label="网格间距"
                   onChange={(v) => setPrefs({ gridSize: v })}
                 />
-                <span className="pref-val">{prefs.gridSize} px</span>
+                <span className="pref-val">px</span>
               </div>
               <p className="pref-note">
                 网格随画布缩放一起缩放，改完立刻生效（视图 &gt; 显示 &gt; 网格）。
@@ -695,7 +752,7 @@ export default function Preferences({
                   aria-label="默认字号"
                   onChange={(v) => setPrefs({ typeSize: v })}
                 />
-                <span className="pref-val">{prefs.typeSize} px</span>
+                <span className="pref-val">px</span>
               </div>
               <p className="pref-note">文字工具新建文本框时用这个字号。</p>
             </section>
@@ -712,7 +769,7 @@ export default function Preferences({
                   aria-label="拖动判定阈值"
                   onChange={(v) => setPrefs({ dragThreshold: v })}
                 />
-                <span className="pref-val">{prefs.dragThreshold} px</span>
+                <span className="pref-val">px</span>
               </div>
               <p className="pref-note">
                 与「常规」页是同一项：指针移动超过这个距离才算拖动，而不是点了一下。
@@ -847,7 +904,7 @@ export default function Preferences({
                     aria-label={zh.preferences.personal.bgFrost}
                     onChange={(v) => setPrefs({ bgFrost: v })}
                   />
-                  <span className="pref-val">{prefs.bgFrost}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">
                   {zh.preferences.personal.bgFrostHint}
@@ -960,7 +1017,7 @@ export default function Preferences({
                     aria-label={zh.preferences.personal.glassAlpha}
                     onChange={(v) => setPrefs({ glassAlpha: v })}
                   />
-                  <span className="pref-val">{prefs.glassAlpha}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">{zh.preferences.personal.glassAlphaHint}</p>
                 <div className="pref-row">
@@ -972,7 +1029,7 @@ export default function Preferences({
                     aria-label={zh.preferences.personal.glassBlur}
                     onChange={(v) => setPrefs({ glassBlur: v })}
                   />
-                  <span className="pref-val">{prefs.glassBlur}px</span>
+                  <span className="pref-val">px</span>
                 </div>
                 <p className="pref-note">{zh.preferences.personal.glassBlurHint}</p>
                 <div className="pref-row">
@@ -984,7 +1041,7 @@ export default function Preferences({
                     aria-label={zh.preferences.personal.glassSat}
                     onChange={(v) => setPrefs({ glassSat: v })}
                   />
-                  <span className="pref-val">{prefs.glassSat}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">{zh.preferences.personal.glassSatHint}</p>
                 <div className="pref-row">
@@ -996,7 +1053,7 @@ export default function Preferences({
                     aria-label={zh.preferences.personal.glassSheen}
                     onChange={(v) => setPrefs({ glassSheen: v })}
                   />
-                  <span className="pref-val">{prefs.glassSheen}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">{zh.preferences.personal.glassSheenHint}</p>
               </section>
@@ -1101,7 +1158,7 @@ export default function Preferences({
                     aria-label={zh.preferences.personal.uiScale}
                     onChange={(v) => setPrefs({ uiScale: v })}
                   />
-                  <span className="pref-val">{prefs.uiScale}%</span>
+                  <span className="pref-val">%</span>
                 </div>
                 <p className="pref-note">{zh.preferences.personal.uiScaleHint}</p>
               </section>

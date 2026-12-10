@@ -1,0 +1,180 @@
+/**
+ * 数值框（scrubby input）的通用外观。
+ *
+ * 结构：外层 .rng（调用方会给 className / style，多用于设置宽度与颜色条渐变）
+ *       └ .rng-box（真正的拖拽热区，26px 高，整块可拖）
+ *          ├ .rng-fill（底部 2px 进度线，纯视觉）
+ *          └ input.rng-input（数字，编辑态才接收键盘）
+ *
+ * 旧样式里大量 `height: 4px` 的滑轨规则会作用到 .rng 上，所以 .rng-box 的尺寸
+ * 用 !important 守住 —— 数字框必须是能按住的一块，而不是一根细线。
+ */
+
+.rng {
+  display: block;
+  min-width: 84px;
+  max-width: 100%;
+  cursor: ew-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.rng-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  width: 100% !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 7px !important;
+  background-color: var(--surface-2, #2a2a2e);
+  background-clip: padding-box;
+  border: 1px solid var(--border, #3a3a40);
+  border-radius: 6px !important;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.rng-box:hover {
+  border-color: var(--accent, #4c8dff);
+}
+
+.rng.is-edit .rng-box,
+.rng-box:focus-within {
+  border-color: var(--accent, #4c8dff);
+  background-color: var(--surface, #202024);
+}
+
+.rng.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rng-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent, #4c8dff);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.rng-input {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #f2f2f4);
+  text-align: left;
+  background: transparent !important;
+  border: none !important;
+  outline: none;
+  box-shadow: none !important;
+  cursor: ew-resize;
+}
+
+.rng.is-edit .rng-input {
+  cursor: text;
+  text-align: left;
+}
+
+/* 颜色条（拾色器里的 R/G/B、色相条）：渐变由调用方 style 传入，
+   这里只把数字压到暗底上保证可读 */
+.rng-box[style*="gradient"] .rng-input {
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* 旧样式里滑轨常把 height 压到 4~16px；数字框必须站得住 */
+.rng {
+  height: auto !important;
+  min-height: 24px;
+}
+
+.rng-box {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+}
+
+.gs-reset {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-3, #8a8a92);
+  background: transparent;
+  border: 1px solid var(--border, #3a3a40);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.gs-reset:hover {
+  color: var(--text, #f2f2f4);
+  border-color: var(--accent, #4c8dff);
+}
+
+/* 选项条里的数字框：别撑开太大，80px 刚好放下「112px」 */
+.optbar .opt .rng {
+  width: 84px;
+  min-width: 84px;
+  flex: none;
+}
+
+/* 对话框里的数字框：撑满可用宽度（原来滑条也是撑满） */
+.rng {
+  width: 100%;
+  max-width: 260px;
+}
+
+/* 进度线彻底退场：专业软件的数值框不该有一根"滑轨"，
+   否则远看仍像滑块。拖拽反馈交给边框高亮。 */
+.scrub-fill,
+.rng-fill {
+  display: none;
+}
+
+.rng-box[style*="gradient"] .rng-fill {
+  display: none;
+}
+
+/* 收口：对话框里紧凑 */
+.rng {
+  width: 100%;
+  max-width: 118px;
+}
+
+.rng-box[style*="gradient"] .rng-fill {
+  display: none;
+}
+
+.rng-box {
+  padding-bottom: 2px !important;
+}
+
+/* 数字框内的单位后缀 */
+.rng-suffix {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin-left: 3px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-2, var(--text-3));
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+

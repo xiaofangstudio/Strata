@@ -61,6 +61,7 @@
 
 .panel-tab.is-on {
   color: var(--accent);
+  background: var(--accent-soft);
   border-bottom-color: var(--accent);
 }
 
@@ -246,6 +247,26 @@
   transition:
     background var(--dur-fast) var(--ease),
     transform var(--dur-fast) var(--ease);
+}
+
+/* 历史缩略图：32×24，圆角压边，选中那步描蓝框 —— PS 历史面板的「快照格」 */
+.hist-thumb {
+  flex: none;
+  width: 34px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background:
+    repeating-conic-gradient(var(--panel-2) 0% 25%, var(--panel) 0% 50%) 50% / 8px 8px;
+}
+
+.hist-step.is-now .hist-thumb {
+  border-color: var(--accent);
+}
+
+.hist-step:has(.hist-thumb) {
+  height: 30px;
 }
 
 /* 当前步：蓝点 + 浅蓝底，一眼看出「现在站在哪」 */
@@ -1149,6 +1170,76 @@
 .ch-mono {
   background-image: none;
   background-color: #000;
+}
+
+/* ---------------- 路径页 ---------------- */
+
+/* 路径没有「可见性」这个概念（它本来就不占像素），缩略图就不用眼睛位了 */
+.path-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+/* 工作路径是临时对象：与 PS 一样用斜体区分，一眼知道它没存过 */
+.path-name.is-work {
+  font-style: italic;
+}
+
+/* 路径行里的上/下移：只在悬停或选中时露出来，平时不占视觉噪音 */
+.path-move {
+  display: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.ch-row:hover .path-move,
+.ch-row.is-viewed .path-move {
+  display: inline-flex;
+}
+
+.path-move .ch-act {
+  width: 18px;
+  height: 18px;
+}
+
+.path-move .ch-act:disabled {
+  opacity: 0.28;
+}
+
+/* 布尔运算区：选中两条以上才出现，压在页脚上方 */
+.path-bool {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.path-bool-label {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.path-bool-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-1);
+}
+
+.path-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  background: var(--field);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+  outline: none;
 }
 
 .ch-name {

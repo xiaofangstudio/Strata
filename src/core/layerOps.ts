@@ -727,6 +727,48 @@ export function setAdjust(doc: StrataDoc, id: string, adjust: AdjustState): Stra
   return updateLayer(doc, id, { adjust });
 }
 
+/**
+ * 用一张渐变蒙版遮住当前层。
+ *
+ * 这是 PS 里最常用的一招 —— 不想改全图，就给调整层（或像素层）挂一张
+ * 「中间可见、四周隐藏」的蒙版，效果只落在渐变范围内，位置和半径随时能改。
+ *
+ * @param shape radial = 中心向外的椭圆放射（暗角式打光 / 局部提亮）；
+ *              linear = 从上到下的直线渐变（压天空 / 压地面）。
+ */
+export function applyGradientMask(
+  doc: StrataDoc,
+  id: string,
+  shape: "radial" | "linear" = "radial",
+): StrataDoc {
+  const target = doc.layers.find((l) => l.id === id);
+  if (!target) return doc;
+  const w = doc.width;
+  const h = doc.height;
+  const mask = createSurface(w, h);
+  const g = mustCtx(mask);
+  // 蒙版底色是黑（不生效），渐变里的白才让这一层显出来
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, w, h);
+  if (shape === "radial") {
+    const cx = w / 2;
+    const cy = h / 2;
+    const r = Math.max(8, Math.min(w, h) * 0.55);
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+    grad.addColorStop(0, "#fff");
+    grad.addColorStop(0.55, "#fff");
+    grad.addColorStop(1, "#000");
+    g.fillStyle = grad;
+  } else {
+    const grad = g.createLinearGradient(0, h * 0.18, 0, h * 0.82);
+    grad.addColorStop(0, "#fff");
+    grad.addColorStop(1, "#000");
+    g.fillStyle = grad;
+  }
+  g.fillRect(0, 0, w, h);
+  return updateLayer(doc, id, { mask, maskActive: true });
+}
+
 /* ------------------------------------------------------------ 剪贴蒙版 */
 
 /**
@@ -1189,16 +1231,78 @@ export function trimDocumentEdges(
 /* ------------------------------------------------------- 图像 / 画布大小 */
 
 /** 重采样一张表面（放大 / 缩小时开启平滑插值，避免锯齿）。 */
+/** PS「图像大小 > 重新采样」的插值方法；每一档都走不同的真实像素路径。 */
+export type ResampleMethod =
+  | "auto"
+  | "preserveDetails"
+  | "bicubicSharper"
+  | "bicubicSmoother"
+  | "bicubic"
+  | "bilinear"
+  | "nearest";
+
+/** 3×3 拉普拉斯锐化，按 amount 混合回原图（不重复改源像素）。 */
+function unsharpSurface(surface: HTMLCanvasElement, amount: number): void {
+  const ctx = mustCtx(surface);
+  const img = ctx.getImageData(0, 0, surface.width, surface.height);
+  const src = new Uint8ClampedArray(img.data);
+  const w = surface.width;
+  const h = surface.height;
+  for (let y = 1; y < h - 1; y += 1) {
+    for (let x = 1; x < w - 1; x += 1) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c += 1) {
+        const sharp = 5 * src[i + c]
+          - src[i - 4 + c] - src[i + 4 + c]
+          - src[i - w * 4 + c] - src[i + w * 4 + c];
+        img.data[i + c] = src[i + c] + amount * (sharp - src[i + c]);
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/** 轻微 3×3 均值柔化，对应「两次立方（较平滑）」。 */
+function softenSurface(surface: HTMLCanvasElement): void {
+  const ctx = mustCtx(surface);
+  const img = ctx.getImageData(0, 0, surface.width, surface.height);
+  const src = new Uint8ClampedArray(img.data);
+  const w = surface.width;
+  const h = surface.height;
+  for (let y = 1; y < h - 1; y += 1) {
+    for (let x = 1; x < w - 1; x += 1) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c += 1) {
+        const mean = (src[i - 4 + c] + src[i + 4 + c]
+          + src[i - w * 4 + c] + src[i + w * 4 + c] + 2 * src[i + c]) / 6;
+        img.data[i + c] = src[i + c] + 0.6 * (mean - src[i + c]);
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 function scaleSurface(
   src: HTMLCanvasElement,
   width: number,
   height: number,
+  method: ResampleMethod = "auto",
 ): HTMLCanvasElement {
   const out = createSurface(width, height);
   const ctx = mustCtx(out);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  const upscaling = width > src.width || height > src.height;
+  if (method === "nearest") {
+    ctx.imageSmoothingEnabled = false;
+  } else {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = method === "bilinear" ? "medium"
+      : method === "auto" ? (upscaling ? "medium" : "high")
+      : "high";
+  }
   ctx.drawImage(src, 0, 0, width, height);
+  if (method === "bicubicSharper") unsharpSurface(out, 0.24);
+  else if (method === "preserveDetails") unsharpSurface(out, 0.12);
+  else if (method === "bicubicSmoother") softenSurface(out);
   return out;
 }
 
@@ -1208,26 +1312,34 @@ function scaleSurface(
  * 每个图层的像素与蒙版、以及选区遮罩，全部同比例缩放 —— 层间的对齐关系
  * 才不会散掉。对齐 PS 的「图像 > 图像大小」（重定图像像素）。
  */
-export function resizeDocument(doc: StrataDoc, width: number, height: number): StrataDoc {
+export function resizeDocument(
+  doc: StrataDoc,
+  width: number,
+  height: number,
+  method: ResampleMethod = "auto",
+): StrataDoc {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
   if (w === doc.width && h === doc.height) return doc;
+  // 蒙版与选区是硬的覆盖率，始终用邻近/高质量线性，不受锐化档影响，
+  // 否则边缘会被 unsharp 抬出白边。
+  const scaleMask = (src: HTMLCanvasElement) => scaleSurface(src, w, h, "bilinear");
   const layers = doc.layers.map((l) =>
     // 同上：调整层与组的占位面不参与缩放
     l.kind === "pixel"
       ? {
           ...l,
-          surface: scaleSurface(l.surface, w, h),
-          mask: l.mask ? scaleSurface(l.mask, w, h) : l.mask,
+          surface: scaleSurface(l.surface, w, h, method),
+          mask: l.mask ? scaleMask(l.mask) : l.mask,
         }
-      : { ...l, mask: l.mask ? scaleSurface(l.mask, w, h) : l.mask },
+      : { ...l, mask: l.mask ? scaleMask(l.mask) : l.mask },
   );
   return {
     ...doc,
     width: w,
     height: h,
     layers,
-    selection: doc.selection ? scaleSurface(doc.selection, w, h) : doc.selection,
+    selection: doc.selection ? scaleMask(doc.selection) : doc.selection,
     dirty: true,
   };
 }

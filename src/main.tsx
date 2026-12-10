@@ -20,16 +20,27 @@ if (!container) {
 }
 
 /**
- * 启动包装：启动页（Splash）是最先出现的正常启动画面，
- * 加载完成后淡出进入欢迎页（StartPage，在 App 内，保持原样）。
- * App 在启动页底下同步挂载初始化，加载进度对应的都是真实动作。
+ * 启动页（Splash）默认**不出现**。
+ *
+ * 理由：那几秒"正在准备样式令牌…"的进度是装饰，不是真实加载；真实加载早就在
+ * 几十毫秒内结束了，用户看到的只是一块挡住工作区的假界面。要临时看回它：
+ * 控制台执行 `localStorage.setItem("strata.splash","1")`，下次启动才会出现，
+ * 再 `removeItem` 就恢复默认。代码留着，触发开关关掉。
  */
+const SHOW_SPLASH = (() => {
+  try {
+    return window.localStorage.getItem("strata.splash") === "1";
+  } catch {
+    return false;
+  }
+})();
+
 function Boot() {
-  const [splash, setSplash] = useState(true);
+  const [splash, setSplash] = useState(SHOW_SPLASH);
   return (
     <>
       <App />
-      {splash && <Splash onDone={() => setSplash(false)} />}
+      {SHOW_SPLASH && splash && <Splash onDone={() => setSplash(false)} />}
     </>
   );
 }

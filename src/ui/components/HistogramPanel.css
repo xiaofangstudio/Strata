@@ -75,8 +75,9 @@
   top: 8px;
   font-size: 10px;
   font-variant-numeric: tabular-nums;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: var(--toast-bg, rgba(0, 0, 0, 0.55));
+  color: var(--toast-ink, #fff);
+  border: 1px solid var(--toast-border, transparent);
   border-radius: 4px;
   padding: 2px 6px;
   pointer-events: none;
@@ -92,6 +93,14 @@
   font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
+  /* 图标按钮：完整操作说明只在 title / aria-label 上，头条留给「源 / 通道」两个下拉 */
+  flex: 0 0 auto;
+  width: 24px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--text-2);
 }
 .hist-sampler-btn.is-on {
   outline: 1.5px solid var(--accent, #6a9cff);

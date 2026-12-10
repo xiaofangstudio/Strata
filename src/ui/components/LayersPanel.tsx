@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 右侧单列面板（立项规划书 §7.1 的第 ③ 条）。
  *
  * 只保留一列标签页：图层 / 通道 / 路径 / 历史。已接入的是「图层」「通道」
@@ -128,6 +128,9 @@ import ChannelMixerEditor from "./ChannelMixerEditor";
 import PhotoFilterEditor from "./PhotoFilterEditor";
 import MatchColorEditor from "./MatchColorEditor";
 import { useFrameVersion } from "../panelTick";
+import { buildPath } from "../../engine/paths";
+import type { PathBoolOp } from "../../engine/paths";
+import type { VectorMask } from "../../core/vectorMask";
 import "./LayersPanel.css";
 
 interface Props {
@@ -169,6 +172,26 @@ interface Props {
   /** 外部受控的页签（「窗口 > 通道」等菜单真切页签用）；不给就用内部 state */
   tab?: TabId;
   onTabChange?: (id: TabId) => void;
+  /** 路径页：当前选中的路径 id（"__work" = 工作路径） */
+  activePathId?: string | null;
+  onActivePath?: (id: string | null) => void;
+  /** 路径页：填充 / 描边落到活动层 */
+  onPathFill?: (vm: VectorMask, name: string) => void;
+  onPathStroke?: (vm: VectorMask, name: string) => void;
+  /** 路径页：按路径建立矢量蒙版 */
+  onPathMakeMask?: (vm: VectorMask, name: string) => void;
+  /** 路径页：载入选区 */
+  onPathLoadSelection?: (vm: VectorMask, e: React.MouseEvent) => void;
+  /** 路径页：把工作路径存成一条具名路径 */
+  onPathSaveWork?: () => void;
+  /** 路径页：从当前选区生成路径 */
+  onPathFromSelection?: () => void;
+  /** 路径页：多选集合（布尔运算用） */
+  pathSel?: string[];
+  onPathSel?: (ids: string[]) => void;
+  onPathBool?: (op: PathBoolOp) => void;
+  /** 路径页：上下移动顺序 */
+  onPathMove?: (id: string, dir: -1 | 1) => void;
   /** 智能滤镜行操作（眼睛/复制/删除/混合选项），index 是栈内下标 */
   onSmartFilterOp?: (
     op: "toggle" | "dup" | "del" | "blend",
@@ -213,6 +236,18 @@ export default function LayersPanel({
   onSmartFilterOp,
   tab: tabProp,
   onTabChange,
+  activePathId,
+  onActivePath,
+  onPathFill,
+  onPathStroke,
+  onPathMakeMask,
+  onPathLoadSelection,
+  onPathSaveWork,
+  onPathFromSelection,
+  pathSel,
+  onPathSel,
+  onPathBool,
+  onPathMove,
 }: Props) {
   const [localTab, setLocalTab] = useState<TabId>("layers");
   const tab = tabProp ?? localTab;
@@ -238,8 +273,7 @@ export default function LayersPanel({
           tab={tab}
           onPick={setTab}
           label={zh.panel.paths}
-          hint={zh.panel.pathsSoon}
-          disabled
+          hint={zh.panel.pathHint}
         />
       </div>
 
@@ -271,6 +305,26 @@ export default function LayersPanel({
           onChannelCalc={onChannelCalc}
           viewAlpha={viewAlpha}
           onViewAlpha={onViewAlpha}
+        />
+      )}
+
+      {tab === "paths" && onActivePath && (
+        <PathTab
+          doc={doc}
+          activePathId={activePathId ?? null}
+          onActivePath={onActivePath}
+          onChange={onChange}
+          onFill={(vm, name) => onPathFill?.(vm, name)}
+          onStroke={(vm, name) => onPathStroke?.(vm, name)}
+          onMakeMask={(vm, name) => onPathMakeMask?.(vm, name)}
+          onLoadSel={(vm, e) => onPathLoadSelection?.(vm, e)}
+          onSaveWork={() => onPathSaveWork?.()}
+          onFromSelection={() => onPathFromSelection?.()}
+          pathSel={pathSel ?? []}
+          onPathSel={(ids) => onPathSel?.(ids)}
+          onPathBool={(op) => onPathBool?.(op)}
+          onPathMove={(id, dir) => onPathMove?.(id, dir)}
+          workPath={doc.workPathVector}
         />
       )}
     </aside>
@@ -530,6 +584,337 @@ function ChannelTab({
           onClick={newBlank}
         >
           <IconPlus />
+        </button>
+      </div>
+    </Fragment>
+  );
+}
+
+/* ---------------- 路径页 ---------------- */
+
+/** 路径缩略图：白底 + 轮廓黑线，缩小到 36×36 也认得出形状。 */function PathThumb({ vm, w, h }: { vm: VectorMask; w: number; h: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    const k = Math.min(c.width / Math.max(1, w), c.height / Math.max(1, h));
+    ctx.save();
+    ctx.scale(k, k);
+    ctx.strokeStyle = "#1b1b20";
+    ctx.lineWidth = 1.5 / k;
+    ctx.lineJoin = "round";
+    if (buildPath(ctx, vm)) ctx.stroke();
+    ctx.restore();
+  }, [vm, w, h]);
+  return <canvas ref={ref} width={36} height={36} className="path-thumb" />;
+}
+
+/**
+ * 路径面板。
+ *
+ * 与 PS 同一套心智：**路径不占像素**，它是一份可再编辑的轮廓；只有在
+ * 「填充 / 描边 / 载入选区 / 建立矢量蒙版」时才落到画布上。
+ *
+ * 列表顺序与 PS 一致：工作路径（临时，斜体）排最上，已存储的路径在其下。
+ * 双击名字重命名、Delete 删除、点空处取消选中 —— 与图层面板的操作习惯对齐，
+ * 不另造一套手势。
+ */
+function PathTab({
+  doc,
+  activePathId,
+  onActivePath,
+  onChange,
+  onFill,
+  onStroke,
+  onMakeMask,
+  onLoadSel,
+  onSaveWork,
+  onFromSelection,
+  pathSel,
+  onPathSel,
+  onPathBool,
+  onPathMove,
+  workPath,
+}: {
+  doc: StrataDoc;
+  activePathId: string | null;
+  onActivePath: (id: string | null) => void;
+  onChange: (next: StrataDoc, label: string) => void;
+  onFill: (vm: VectorMask, name: string) => void;
+  onStroke: (vm: VectorMask, name: string) => void;
+  /** 按这条路径给活动层建立矢量蒙版（PS 路径面板底部的「蒙版」按钮） */
+  onMakeMask: (vm: VectorMask, name: string) => void;
+  onLoadSel: (vm: VectorMask, e: React.MouseEvent) => void;
+  onSaveWork: () => void;
+  onFromSelection: () => void;
+  /** 多选集合（Ctrl / ⌘ 点击累加），布尔运算要两条以上 */
+  pathSel: string[];
+  onPathSel: (ids: string[]) => void;
+  onPathBool: (op: PathBoolOp) => void;
+  /** 路径顺序：PS 是拖列表重排，这里给上下箭头（鼠标、键盘都能用） */
+  onPathMove: (id: string, dir: -1 | 1) => void;
+  workPath?: VectorMask;
+}) {
+  const paths = doc.paths ?? [];
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const hasWork = !!workPath && workPath.mode === "path" && workPath.points.length >= 2;
+  const active = activePathId === "__work" ? (hasWork ? "__work" : null) : activePathId;
+  const activeVm =
+    active === "__work" ? workPath : paths.find((p) => p.id === active)?.path;
+  const activeName =
+    active === "__work" ? zh.panel.pathWork : paths.find((p) => p.id === active)?.name ?? "";
+
+  const commitRename = (id: string) => {
+    const name = draft.trim();
+    setEditing(null);
+    if (!name) return;
+    onChange(
+      { ...doc, paths: paths.map((p) => (p.id === id ? { ...p, name } : p)) },
+      zh.panel.pathRename,
+    );
+  };
+
+  /** 点一行：普通点击 = 只选它；Ctrl / ⌘ 点击 = 叠加进多选（布尔运算用）。 */
+  const pick = (id: string, e: { ctrlKey?: boolean; metaKey?: boolean }) => {
+    if (e.ctrlKey || e.metaKey) {
+      const next = pathSel.includes(id) ? pathSel.filter((x) => x !== id) : [...pathSel, id];
+      onPathSel(next);
+      onActivePath(next.length > 0 ? next[next.length - 1] : null);
+      return;
+    }
+    onPathSel([id]);
+    onActivePath(id);
+  };
+
+  const row = (id: string, name: string, vm: VectorMask, italic: boolean) => (
+    <div
+      key={id}
+      className={pathSel.includes(id) || active === id ? "ch-row is-viewed" : "ch-row"}
+      onDoubleClick={() => {
+        if (id === "__work") return;
+        setEditing(id);
+        setDraft(name);
+      }}
+    >
+      <button
+        type="button"
+        className="ch-thumb"
+        title={zh.panel.pathHint}
+        onClick={(e) => {
+          const multi = e.ctrlKey || e.metaKey;
+          if (!multi && active === id) {
+            onPathSel([]);
+            onActivePath(null);
+            return;
+          }
+          pick(id, e);
+        }}
+      >
+        <PathThumb vm={vm} w={doc.width} h={doc.height} />
+      </button>
+      {editing === id ? (
+        <input
+          className="path-name-input"
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => commitRename(id)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitRename(id);
+            if (e.key === "Escape") setEditing(null);
+            e.stopPropagation();
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className={italic ? "ch-name path-name is-work" : "ch-name path-name"}
+          onClick={(e) => {
+            const multi = e.ctrlKey || e.metaKey;
+            if (!multi && active === id) {
+              onPathSel([]);
+              onActivePath(null);
+              return;
+            }
+            pick(id, e);
+          }}
+        >
+          {name}
+        </button>
+      )}
+      <span className="ly-foot-gap" />
+      {id !== "__work" && (
+        <span className="path-move">
+          <button
+            type="button"
+            className="ch-act is-icon"
+            title={zh.panel.pathMoveUp}
+            aria-label={zh.panel.pathMoveUp}
+            disabled={paths[0]?.id === id}
+            onClick={() => onPathMove(id, -1)}
+          >
+            <IconChevronUp />
+          </button>
+          <button
+            type="button"
+            className="ch-act is-icon"
+            title={zh.panel.pathMoveDown}
+            aria-label={zh.panel.pathMoveDown}
+            disabled={paths[paths.length - 1]?.id === id}
+            onClick={() => onPathMove(id, 1)}
+          >
+            <IconChevronDown />
+          </button>
+        </span>
+      )}
+      {id !== "__work" && (
+        <button
+          type="button"
+          className="ch-act is-icon is-danger"
+          title={zh.panel.pathDelete}
+          aria-label={zh.panel.pathDelete}
+          onClick={() => {
+            onChange(
+              { ...doc, paths: paths.filter((p) => p.id !== id) },
+              zh.panel.pathDelete,
+            );
+            if (active === id) onActivePath(null);
+          }}
+        >
+          <IconTrash />
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <Fragment>
+      <div className="ly-list">
+        <div className="ch-list">
+          {hasWork && row("__work", zh.panel.pathWork, workPath!, true)}
+          {paths.map((p) => row(p.id, p.name, p.path, false))}
+        </div>
+        {paths.length === 0 && !hasWork && <p className="ch-note">{zh.panel.pathEmpty}</p>}
+        {paths.length > 0 && <p className="ch-note">{zh.panel.pathHint}</p>}
+      </div>
+
+      {/* 布尔运算：只在选中两条以上时出现，避免一排永远点不动的按钮 */}
+      {pathSel.length >= 2 && (
+        <div className="path-bool">
+          <span className="path-bool-label">{zh.panel.pathBoolHint}</span>
+          <div className="path-bool-row">
+            {(
+              [
+                ["union", zh.panel.pathUnion],
+                ["subtract", zh.panel.pathSubtract],
+                ["intersect", zh.panel.pathIntersect],
+                ["exclude", zh.panel.pathExclude],
+              ] as const
+            ).map(([op, label]) => (
+              <button
+                key={op}
+                type="button"
+                className="btn-ghost btn-xs"
+                onClick={() => onPathBool(op)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="ly-foot ch-foot">
+        <button
+          type="button"
+          className="ch-act is-icon"
+          disabled={!hasWork}
+          title={zh.panel.pathSaveWork}
+          aria-label={zh.panel.pathSaveWork}
+          onClick={onSaveWork}
+        >
+          <IconSave />
+        </button>
+        <button
+          type="button"
+          className="ch-act is-icon"
+          title={zh.panel.pathFromSelection}
+          aria-label={zh.panel.pathFromSelection}
+          onClick={onFromSelection}
+        >
+          <IconPlus />
+        </button>
+        <span className="ly-foot-gap" />
+        <button
+          type="button"
+          className="ch-act is-icon"
+          disabled={!activeVm}
+          title={zh.panel.pathFill}
+          aria-label={zh.panel.pathFill}
+          onClick={() => activeVm && onFill(activeVm, activeName)}
+        >
+          <IconFill />
+        </button>
+        <button
+          type="button"
+          className="ch-act is-icon"
+          disabled={!activeVm}
+          title={zh.panel.pathStroke}
+          aria-label={zh.panel.pathStroke}
+          onClick={() => activeVm && onStroke(activeVm, activeName)}
+        >
+          <IconStroke />
+        </button>
+        <button
+          type="button"
+          className="ch-act is-icon"
+          disabled={!activeVm}
+          title={zh.panel.pathLoadSel}
+          aria-label={zh.panel.pathLoadSel}
+          onClick={(e) => activeVm && onLoadSel(activeVm, e)}
+        >
+          <IconMarquee />
+        </button>
+        <button
+          type="button"
+          className="ch-act is-icon"
+          disabled={!activeVm}
+          title={zh.panel.pathVectorMask}
+          aria-label={zh.panel.pathVectorMask}
+          onClick={() => activeVm && onMakeMask(activeVm, activeName)}
+        >
+          <IconVMask />
+        </button>
+        <button
+          type="button"
+          className="ch-act is-icon is-danger"
+          disabled={!active || !activeVm}
+          title={zh.panel.pathDelete}
+          aria-label={zh.panel.pathDelete}
+          onClick={() => {
+            if (!active) return;
+            if (active === "__work") {
+              onChange({ ...doc, workPathVector: undefined, workPath: undefined }, "清除工作路径");
+              onActivePath(null);
+              return;
+            }
+            onChange(
+              { ...doc, paths: paths.filter((p) => p.id !== active) },
+              zh.panel.pathDelete,
+            );
+            onActivePath(null);
+          }}
+        >
+          <IconTrash />
         </button>
       </div>
     </Fragment>
@@ -3152,6 +3537,34 @@ function IconMarquee() {
   );
 }
 
+function IconFill() {
+  return (
+    <svg {...icoProps}>
+      <path d="M7.9 2.2 3 7.1a1.4 1.4 0 0 0 0 2l3.6 3.6a1.4 1.4 0 0 0 2 0l4.9-4.9z" />
+      <path d="M12.6 10.6c.7 1 1 1.7 1 2.2a1 1 0 0 1-2 0c0-.5.3-1.2 1-2.2" />
+    </svg>
+  );
+}
+
+/** 矢量蒙版：方框里一条曲线，与 PS 路径面板的「蒙版」按钮同义 */
+function IconVMask() {
+  return (
+    <svg {...icoProps}>
+      <rect x="2.4" y="2.4" width="11.2" height="11.2" rx="1.4" strokeDasharray="2.4 1.8" />
+      <path d="M4.6 10.2c1.6-3.4 3.2 1.6 4.8-1.2" />
+    </svg>
+  );
+}
+
+function IconStroke() {
+  return (
+    <svg {...icoProps}>
+      <path d="M9.8 2.4 12 4.6 5.4 11.2 2.6 12l.8-2.8z" />
+      <path d="M2.6 13.6h10.8" />
+    </svg>
+  );
+}
+
 function IconCalc() {
   return (
     <svg {...icoProps}>
@@ -3176,6 +3589,22 @@ function IconTrash() {
       <path d="M2.8 4.4h10.4" />
       <path d="M6 4.4V2.8h4v1.6" />
       <path d="M4.2 4.4 4.9 13h6.2l.7-8.6" />
+    </svg>
+  );
+}
+
+function IconChevronUp() {
+  return (
+    <svg {...icoProps}>
+      <path d="M4 9.6 8 5.6l4 4" />
+    </svg>
+  );
+}
+
+function IconChevronDown() {
+  return (
+    <svg {...icoProps}>
+      <path d="M4 6.4 8 10.4l4-4" />
     </svg>
   );
 }

@@ -19,6 +19,110 @@
   overflow: auto;
 }
 
+/* ---------- 浮窗形态（2026-12-10）----------
+   欢迎页不再独占一屏：它变成盖在工程页上的一张固定小卡片，
+   不可拖动、不抢焦点，点击遮罩或「×」即收起。 */
+.start.is-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 72;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  padding: 24px;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  /* 只压一层很淡的暗色：底下的工程页要看得见，那才是「正式界面」 */
+  background: color-mix(in srgb, #0b0d10 14%, transparent);
+  animation: welcome-fade var(--dur-fast) var(--ease-out);
+}
+
+@keyframes welcome-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.welcome-flat {
+  display: contents;
+}
+
+.welcome-card {
+  width: min(880px, 94vw);
+  max-height: min(90vh, 830px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 12px);
+  box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.24));
+}
+
+/* 浮在工程页上的欢迎窗：是一张"小窗"，不是整屏向导。
+   880 宽会盖掉大半个工作区，用户根本记不住底下是什么界面。 */
+.start.is-overlay .welcome-card {
+  width: min(620px, 92vw);
+  max-height: min(82vh, 700px);
+  padding: var(--sp-3);
+}
+
+/* 卡片里的两列压窄一点，别把窗口撑成整屏 */
+.start.is-overlay .start-main {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  flex: 0 0 auto;
+}
+
+/* 浮窗里放不下预览图，让表单独占整行 —— 宽高输入框也就有地方显示数字了 */
+.start.is-overlay .canvas-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.start.is-overlay .canvas-preview {
+  display: none;
+}
+
+.welcome-x {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.welcome-x:hover {
+  color: var(--text);
+  background: var(--hover);
+  border-color: var(--border);
+}
+
+/* 带文件启动时的进度条：一行字，不再铺满整屏假界面 */
+.boot-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 90;
+  padding: 8px 14px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 10px);
+  box-shadow: var(--shadow-md);
+}
+
 /* ---------- 顶栏 ---------- */
 .start-top {
   flex: none;
@@ -609,3 +713,5 @@
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
+
+

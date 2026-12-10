@@ -166,7 +166,8 @@
    拖到上限就拖不动了，看着像"这块调不大" */
 .dock-group.is-props,
 .dock-group.is-layers,
-.dock-group.is-history {
+.dock-group.is-history,
+.dock-group.is-info {
   flex: 0 0 auto;
 }
 
@@ -219,6 +220,7 @@
   gap: var(--sp-2);
   height: 31px;
   padding: 0 var(--sp-3);
+  overflow: hidden;
   color: var(--text-2);
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -327,6 +329,24 @@
   color: var(--text-3);
 }
 
+/* 标题永远不参与压缩：直方图那种「标题 + 两个下拉」的头条，
+   之前标题会被挤成 11px 宽，竖着排成「直/方/图」，看着像卡坏了 */
+.dock-head > span:first-child {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 55%;
+}
+
+/* 头部的下拉/按钮可以缩，但要留得下字 */
+.dock-head > select,
+.dock-head > button {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+}
+
 /* 计数做成小胶囊：一眼能扫到，又不跟标题抢 */
 .dock-head-count {
   margin-left: 2px;
@@ -369,8 +389,9 @@
 /* 面板右上角的操作条：平时透明，hover 才浮出来，不占面板高度 */
 .dock-group-tools {
   position: absolute;
-  top: 2px;
-  right: 3px;
+  /* 落在标签条下方：原来的 top:2 正好压住最右那个页签（「路径」两个字被遮掉一半） */
+  top: 33px;
+  right: 6px;
   z-index: 5;
   display: flex;
   align-items: center;
@@ -568,3 +589,4 @@
 .dock-split:hover {
   box-shadow: inset 0 1px 0 var(--fx-hi-soft);
 }
+

@@ -421,8 +421,15 @@ export default function HistogramPanel({ source, layerSource, version, samplers,
             className={`hist-sampler-btn${samplerActive ? " is-on" : ""}`}
             aria-pressed={samplerActive}
             title={zh.panel.samplerToggle}
+            aria-label={zh.panel.samplerToggle}
             onClick={onToggleSampler}
-          >{zh.panel.samplerToggle}</button>
+          >
+            {/* 吸管字形：原来这里平铺一整句中文，把右边两个下拉全挤没了 */}
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9.4 3.2 12.8 6.6M10.9 1.7a1.6 1.6 0 0 1 2.3 0l1.1 1.1a1.6 1.6 0 0 1 0 2.3l-1.2 1.2-3.4-3.4 1.2-1.2Z" />
+              <path d="M9.6 4.9 3.1 11.4l-.7 2.9 2.9-.7 6.5-6.5" />
+            </svg>
+          </button>
         )}
         <select
           className="hist-channel"

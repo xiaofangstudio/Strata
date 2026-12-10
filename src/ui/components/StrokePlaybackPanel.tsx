@@ -5,6 +5,7 @@
  */
 import { zh } from "../../i18n";
 import { recordingDuration, type StrokeRecording } from "../../core/strokeRecord";
+import RangeInput from "./RangeInput";
 import "./StrokePlaybackPanel.css";
 
 interface Props {
@@ -75,13 +76,14 @@ export default function StrokePlaybackPanel({
         </button>
       </div>
       <div className="pbw-row">
-        <input
-          type="range"
+        <RangeInput
+          className="pbw-range"
           min={0}
           max={1000}
           value={Math.round(progress * 1000)}
           disabled={!recording}
-          onChange={(e) => onSeek(Number(e.target.value) / 1000)}
+          aria-label="进度"
+          onChange={(v) => onSeek(v / 1000)}
         />
         <span className="pbw-time">
           {seconds.toFixed(2)}s / {(duration / 1000).toFixed(2)}s

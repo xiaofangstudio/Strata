@@ -45,9 +45,11 @@ import {
   radialSpin,
   radialZoom,
   reduceNoise,
+  redEyeRemove,
   ripple,
   sharpenKernel,
   shear,
+  skinSmooth,
   solarize,
   surfaceBlur,
   tiles,
@@ -106,7 +108,8 @@ export type FilterGroup =
   | "artistic"
   | "other"
   | "render"
-  | "video";
+  | "video"
+  | "retouch";
 
 export interface FilterDef {
   /** 全局唯一 id，同时是菜单 id（filter.blur.gaussianBlur 等） */
@@ -1270,7 +1273,34 @@ const VIDEO_DEFS: FilterDef[] = [
 ];
 
 /** 全部已注册滤镜（试点 3 件 + 第一批 + 二三批 + 第三批补齐）。 */
+/* ---------------------------------------------------------------- 人像修图 */
+
+const RETOUCH_DEFS: FilterDef[] = [
+  {
+    id: "filter.retouch.redEye",
+    label: "红眼修复",
+    group: "retouch",
+    params: [
+      { id: "strength", label: "强度", min: 0, max: 100, step: 1, def: 72, unit: "%" },
+      { id: "threshold", label: "红色阈值", min: 0, max: 100, step: 1, def: 60, unit: "%" },
+    ],
+    apply: (b, p) => redEyeRemove(b, p.strength, p.threshold),
+  },
+  {
+    id: "filter.retouch.skinSmooth",
+    label: "智能磨皮",
+    group: "retouch",
+    params: [
+      { id: "radius", label: "毛孔半径", min: 1, max: 40, step: 1, def: 8, unit: " 像素" },
+      { id: "strength", label: "强度", min: 0, max: 100, step: 1, def: 70, unit: "%" },
+      { id: "texture", label: "保纹理", min: 0, max: 100, step: 1, def: 30, unit: "%" },
+    ],
+    apply: (b, p) => skinSmooth(b, p.radius, p.strength, p.texture),
+  },
+];
+
 export const FILTER_DEFS: readonly FilterDef[] = [
+  ...RETOUCH_DEFS,
   ...BLUR_DEFS,
   ...BLUR_EXTRA_DEFS,
   ...BLUR_ADVANCED_DEFS,

@@ -1,0 +1,131 @@
+.pcurve {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 0 2px;
+}
+
+.pcurve-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pcurve-graph {
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  border-radius: 6px;
+  background: var(--bg-2, #1b1b1f);
+}
+
+.pcurve-field {
+  fill: var(--bg-1, #141417);
+  stroke: var(--line, #2c2c33);
+  stroke-width: 1;
+}
+
+.pcurve-grid {
+  stroke: var(--line, #2c2c33);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
+.pcurve-diag {
+  stroke: var(--text-3, #8d8d98);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  opacity: 0.45;
+}
+
+.pcurve-line {
+  stroke: var(--accent, #6fc0ff);
+  stroke-width: 2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(111, 192, 255, 0.28));
+}
+
+.pcurve-node {
+  fill: var(--bg-1, #141417);
+  stroke: var(--accent, #6fc0ff);
+  stroke-width: 2;
+  cursor: grab;
+}
+
+.pcurve-hover line {
+  stroke: var(--text-3, #8d8d98);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.pcurve-hover text {
+  fill: var(--text-3, #8d8d98);
+  font-size: 9px;
+  font-family: var(--mono-font, ui-monospace, monospace);
+}
+
+.pcurve-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-3, #8d8d98);
+  padding: 0 2px;
+}
+
+.pcurve-meta b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #e6e6ea);
+}
+
+.pcurve-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pcurve-preset {
+  height: 26px;
+  line-height: 24px;
+  border: 1px solid var(--line, #2c2c33);
+  border-radius: 5px;
+  background: var(--surface-2, #26262c);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.pcurve-preset:hover {
+  border-color: var(--accent, #6fc0ff);
+  color: var(--text, #e6e6ea);
+}
+
+.pcurve-preset.is-active {
+  border-color: var(--accent, #6fc0ff);
+  background: color-mix(in srgb, var(--accent, #6fc0ff) 16%, transparent);
+  color: var(--text, #e6e6ea);
+}
+
+.pcurve.is-compact .pcurve-graph {
+  width: 118px;
+  height: auto;
+}
+
+/* 画笔设置里宽度更宽：曲线图在上、五个预设横排在下面一列，不挤在右侧 */
+.bsp-pressure-curve .pcurve {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.bsp-pressure-curve .pcurve-presets {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.bsp-pressure-curve .pcurve-graph {
+  width: 100%;
+  height: 100px;
+}

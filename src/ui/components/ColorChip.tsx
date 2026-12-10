@@ -46,12 +46,19 @@ export default function ColorChip({
       if (!el) return;
       const r = el.getBoundingClientRect();
       const W = 236;
-      const H = 322;
+      // 色轮版比方块版高出一截，估 322 会把底部切掉；先按 470 判，出屏就往上翻
+      const H = 470;
       let left = Math.round(r.left);
       if (left + W > window.innerWidth - 8) left = Math.max(8, window.innerWidth - W - 8);
       let top = Math.round(r.bottom + 6);
       if (top + H > window.innerHeight - 8) top = Math.max(8, Math.round(r.top - 6 - H));
       setPos({ left, top });
+      // 实际高度可能比估的高：挂上之后量一次，仍然出屏就再往上顶到贴边
+      requestAnimationFrame(() => {
+        const h = popRef.current?.offsetHeight ?? 0;
+        if (!h || top + h <= window.innerHeight - 8) return;
+        setPos({ left, top: Math.max(8, window.innerHeight - 8 - h) });
+      });
     };
     place();
 

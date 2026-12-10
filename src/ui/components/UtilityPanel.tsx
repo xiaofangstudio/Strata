@@ -35,8 +35,16 @@ import {
 } from "../../core/videoLayer";
 import type { OnionSettings } from "../../core/onionSkin";
 import { TEXT_FAMILIES } from "../../engine/text";
+import type { BrushSettings } from "../../engine/paint";
+import {
+  type ToolPreset,
+  listToolPresets,
+  removeToolPreset,
+  saveToolPreset,
+} from "../../engine/input/toolPresets";
 import { zh } from "../../i18n";
 import DraggableModal from "./DraggableModal";
+import RangeInput from "./RangeInput";
 import "./UtilityPanel.css";
 
 export type PanelKind =
@@ -76,6 +84,11 @@ interface Props {
   /** 洋葱皮是视图状态，不写进文档历史 */
   onion: OnionSettings;
   onOnion: (patch: Partial<OnionSettings>) => void;
+  /** 工具预设面板用：当前工具 / 当前笔刷参数 / 两者切换入口 */
+  tool?: string;
+  brush?: BrushSettings;
+  onToolChange?: (tool: string) => void;
+  onBrush?: (patch: Partial<BrushSettings>) => void;
 }
 
 const TITLES: Record<PanelKind, string> = {
@@ -166,6 +179,22 @@ const MODIFIERS: { tool: string; rows: [string, string][] }[] = [
   },
 ];
 
+/** 会读画笔参数的工具（工具预设里存笔刷快照的范围） */
+const USES_BRUSH = new Set([
+  "brush",
+  "eraser",
+  "smudge",
+  "mixerBrush",
+  "clone",
+  "patternStamp",
+  "historyBrush",
+  "dodge",
+  "burn",
+  "sponge",
+  "heal",
+  "spotHeal",
+]);
+
 /** 帧缩略图：直接把帧画布缩绘到小画布，不缓存假图。 */
 function FrameThumb({ frame }: { frame: HTMLCanvasElement }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -199,9 +228,22 @@ export default function UtilityPanel({
   onClose,
   onion,
   onOnion,
+  tool,
+  brush,
+  onToolChange,
+  onBrush,
 }: Props) {
   const [note, setNote] = useState(doc.note ?? "");
   const [compName, setCompName] = useState("");
+  const [tpName, setTpName] = useState("");
+  const [tpList, setTpList] = useState<ToolPreset[]>(() => listToolPresets());
+  useEffect(() => {
+    if (kind !== "toolPresets") return;
+    setTpList(listToolPresets());
+    const sync = () => setTpList(listToolPresets());
+    window.addEventListener("strata:tool-presets", sync);
+    return () => window.removeEventListener("strata:tool-presets", sync);
+  }, [kind]);
 
   const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
   const rows = useMemo(() => (kind === "measurementLog" ? measureDocument(doc) : []), [doc, kind]);
@@ -598,12 +640,12 @@ export default function UtilityPanel({
             <label className="field">
               <span className="field-label">{zh.onion.opacity}</span>
               <span className="field-input">
-                <input
-                  type="range"
+                <RangeInput
                   min={0}
                   max={100}
                   value={onion.opacity}
-                  onChange={(e) => onOnion({ opacity: Number(e.target.value) })}
+                  aria-label={zh.onion.opacity}
+                  onChange={(v) => onOnion({ opacity: v })}
                 />
               </span>
             </label>
@@ -653,11 +695,92 @@ export default function UtilityPanel({
         return (
           <>
             <p className="isz-hint">
-              预设就是「切到哪个工具」。画笔类参数预设（笔尖/纹理）在偏好设置的画笔页与画笔面板里。
+              点一下就切到那个工具（<b>工具预设</b> 还能连笔刷参数一起换）。存好的预设跨会话保留。
             </p>
+            <div className="tp-save">
+              <input
+                className="tp-input"
+                value={tpName}
+                placeholder="预设名，如「粉笔擦」"
+                aria-label="工具预设名称"
+                onChange={(e) => setTpName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  if (!onToolChange || !tool) return;
+                  const brushOk = !!(brush && USES_BRUSH.has(tool));
+                  const p = saveToolPreset(tpName, tool, brushOk ? (brush as BrushSettings) : null);
+                  if (p) {
+                    setTpName("");
+                    setTpList(listToolPresets());
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                title={tool ? `保存「${tool}」当前参数为预设` : "先选一个工具"}
+                onClick={() => {
+                  if (!tool) return;
+                  const brushOk = !!(brush && USES_BRUSH.has(tool));
+                  const p = saveToolPreset(tpName || "新预设", tool, brushOk ? (brush as BrushSettings) : null);
+                  if (p) {
+                    setTpName("");
+                    setTpList(listToolPresets());
+                  }
+                }}
+              >
+                存为预设
+              </button>
+            </div>
+            {tpList.length > 0 && (
+              <div className="util-list">
+                {tpList.map((p) => (
+                  <span className="tp-chip" key={p.id}>
+                    <button
+                      type="button"
+                      className="tp-apply"
+                      title={`切到 ${p.tool}${p.brush ? " 并应用保存的笔刷参数" : ""}`}
+                      onClick={() => {
+                        onToolChange?.(p.tool);
+                        if (p.brush) onBrush?.(p.brush);
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                    <button
+                      type="button"
+                      className="tp-del"
+                      title="删除"
+                      aria-label={`删除 ${p.label}`}
+                      onClick={() => {
+                        removeToolPreset(p.id);
+                        setTpList(listToolPresets());
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="isz-hint">内置常用工具：</p>
             <div className="util-list">
               {TOOL_PRESETS.map((p) => (
-                <span key={p.tool} className="util-chip">
+                <span
+                  key={p.tool}
+                  className={`util-chip${p.tool === tool ? " is-on" : ""}`}
+                  role="button"
+                  tabIndex={0}
+                  title={`切到「${p.label}」`}
+                  onClick={() => onToolChange?.(p.tool)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onToolChange?.(p.tool);
+                    }
+                  }}
+                >
                   {p.label}
                 </span>
               ))}
@@ -744,8 +867,8 @@ export default function UtilityPanel({
       case "paths":
         return (
           <p className="isz-hint">
-            Strata 没有独立的矢量路径对象：选区、蒙版、字形轮廓都能生成选区，
-            「文字 &gt; 创建工作路径」也是落成选区。所以这里没有路径列表可列 —— 不是开关没打开。
+            路径面板在右侧「图层 / 通道 / 路径」页签里：可存储工作路径、从选区生成路径，
+            也能填充、描边、载入选区，或把路径用成矢量蒙版。这里不再重复列一份。
           </p>
         );
       case "actions":

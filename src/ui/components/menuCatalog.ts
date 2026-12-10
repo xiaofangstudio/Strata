@@ -131,6 +131,7 @@ const LABEL_ZH: Record<string, string> = {
   "Auto Contrast": "自动对比度",
   "Auto Tone": "自动色调",
   "Auto-Align Layers…": "自动对齐图层…",
+  "Auto-Align Layers (Features)…": "自动对齐图层（特征点）…",
   "Auto-Blend Layers…": "自动混合图层…",
   Average: "平均",
   "Background from Layer": "从图层建立背景",
@@ -549,6 +550,8 @@ const LABEL_ZH: Record<string, string> = {
   "Reveal All": "显示全部",
   "Reveal in Finder": "在资源管理器中显示",
   "Reveal Selection": "显示选区",
+  "Reveal with Radial Gradient": "显示为径向渐变蒙版",
+  "Reveal with Linear Gradient": "显示为线性渐变蒙版",
   Reverse: "反转",
   Revert: "恢复",
   "RGB Color": "RGB 颜色",
@@ -558,6 +561,7 @@ const LABEL_ZH: Record<string, string> = {
   "Rotate 180°": "旋转 180°",
   "Rotate 90° Clockwise": "顺时针旋转 90°",
   "Rotate 90° Counter Clockwise": "逆时针旋转 90°",
+  "Rotate View Tool": "旋转视图工具",
   "Ruler Tool": "标尺工具",
   Rulers: "标尺",
   "Satin…": "光泽…",
@@ -710,6 +714,7 @@ const LABEL_ZH: Record<string, string> = {
   "Soft Light Theme": "柔和浅色主题",
   "Soft Dark Theme": "柔和深色主题",
   "Sync with system": "跟随系统",
+  "Pen Diagnostics…": "数位板诊断…",
 };
 
 /** 界面为未实现条目提供的状态；缺省即「未实现」，菜单项置灰。 */

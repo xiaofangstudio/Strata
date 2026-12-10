@@ -31,6 +31,7 @@ import {
 } from "../color-utils";
 import "./picker.css";
 import RangeInput from "./RangeInput";
+import ColorWheel from "./ColorWheel";
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -60,6 +61,21 @@ export default function ColorPicker({
 }: ColorPickerProps) {
   const safe = normalizeHex(hex) ?? "#000000";
   const [hsv, setHsv] = useState(() => hexToHsv(safe));
+  /** 取色盘形态：色轮是新的那套（默认），方块留给 PS 老习惯 */
+  const [disk, setDisk] = useState<"wheel" | "square">(() => {
+    try {
+      return window.localStorage.getItem("strata.picker.disk") === "square" ? "square" : "wheel";
+    } catch {
+      return "wheel";
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("strata.picker.disk", disk);
+    } catch {
+      /* 存不下也不影响用 */
+    }
+  }, [disk]);
   /** 上一次由本组件发出去的颜色，用来区分「外部改的」与「自己改的」，避免回灌。 */
   const emitted = useRef(safe);
 
@@ -199,6 +215,42 @@ export default function ColorPicker({
 
   return (
     <div className="cp">
+      {/* 取色盘形态：色轮（默认，新的那套）/ 方块（PS 老习惯）。
+          两种都在，用户按习惯选；选择记在本地，下次点开还是同一个。 */}
+      <div className="cp-mode" role="tablist" aria-label="取色盘形态">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={disk === "wheel"}
+          className={disk === "wheel" ? "cp-mode-btn is-on" : "cp-mode-btn"}
+          onClick={() => setDisk("wheel")}
+        >
+          色轮
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={disk === "square"}
+          className={disk === "square" ? "cp-mode-btn is-on" : "cp-mode-btn"}
+          onClick={() => setDisk("square")}
+        >
+          方块
+        </button>
+      </div>
+
+      {disk === "wheel" ? (
+        <div className="cp-wheel-wrap">
+          <ColorWheel
+            size={232}
+            hex={cur}
+            onChange={(next) => {
+              emitted.current = next;
+              onChange(next);
+            }}
+          />
+        </div>
+      ) : (
+        <>
       <div
         className="cp-sv"
         style={{
@@ -232,6 +284,8 @@ export default function ColorPicker({
       >
         <span className="cp-knob cp-knob-hue" style={{ left: `${(hsv.h / 360) * 100}%`, background: hueHex }} />
       </div>
+        </>
+      )}
 
       <div className="cp-foot">
         <span className="cp-preview" style={{ background: cur }} />

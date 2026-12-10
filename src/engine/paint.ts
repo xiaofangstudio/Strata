@@ -170,10 +170,38 @@ export interface BrushSettings {
   radialCenter?: RadialPoint | null;
   /** 导入的笔尖遮罩（base64）；有值时真的替换内置笔尖形状 */
   tipMask?: string | null;
+
+  /**
+   * 压感曲线：把数位板来讲的 0–1 压力重新映射成 0–1，再喂给「大小 / 浓度」两条内置曲线。
+   * 缺省是全等映射（线性）；四点手调后能做出「轻落笔就出细线」「重压才吃满」这类手癖。
+   */
+  pressureIn?: [number, number][];
+  /** 大小随压力变化的曲线（横轴=压力 0–1，纵轴=半径倍数 0–1） */
+  pressureSize?: [number, number][];
+  /** 浓度随压力变化的曲线（横轴=压力 0–1，纵轴=浓度系数 0–1） */
+  pressureOpacity?: [number, number][];
 }
 
 export const DEFAULT_BRUSH: BrushSettings = {
   penPressure: true,
+  pressureIn: [
+    [0, 0],
+    [1, 1],
+  ],
+  pressureSize: [
+    [0, 0.3],
+    [0.25, 0.62],
+    [0.5, 0.85],
+    [0.75, 0.95],
+    [1, 1],
+  ],
+  pressureOpacity: [
+    [0, 0.2],
+    [0.15, 0.65],
+    [0.4, 0.97],
+    [0.6, 1],
+    [1, 1],
+  ],
   penTilt: true,
   penTiltStrength: 70,
   penEraser: true,
@@ -309,6 +337,11 @@ function sampleCurve(curve: Curve, x: number): number {
   }
   return curve[n - 1][1];
 }
+
+const IDENTITY_CURVE: Curve = [
+  [0, 0],
+  [1, 1],
+];
 
 /** 压感 → 半径系数（1 = 设定的笔尖半径）。鼠标恒为 0.5 → 0.85 倍。 */
 const PRESSURE_RADIUS: Curve = [
@@ -1068,7 +1101,7 @@ export class Stroke {
   begin(x: number, y: number, pressure = 0.5, time = now()): void {
     this.x = x;
     this.y = y;
-    this.pressure = clamp(pressure, 0, 1);
+    this.pressure = this.remapPressure(pressure);
     this.actualX = x;
     this.actualY = y;
     this.actualRadius = this.radiusFor(this.pressure);
@@ -1100,7 +1133,12 @@ export class Stroke {
     this.lastTime = time;
     // 无论时间戳是否可信都走同一条平滑路径；笔尖数量只由走过的距离决定
     //（dabsPerSecond = 0），不依赖事件频率，也就绝不会重建成「一连串孤点」。
-    this.strokeTo(x, y, clamp(pressure, 0, 1), dtime);
+    this.strokeTo(x, y, this.remapPressure(pressure), dtime);
+  }
+
+  /** 把数位板原始压感过一道用户曲线（缺省线性），只在入口（begin / extend）调一次。 */
+  private remapPressure(pressure: number): number {
+    return clamp(sampleCurve(this.settings.pressureIn ?? IDENTITY_CURVE, clamp(pressure, 0, 1)), 0, 1);
   }
 
   /** libmypaint `stroke_to` 的主循环。`snap` 为真时跳过虚拟光标的时间低通。 */
@@ -1235,7 +1273,7 @@ export class Stroke {
 
   /** 当前压感下的笔尖半径。 */
   private radiusFor(pressure: number): number {
-    const fromPressure = sampleCurve(PRESSURE_RADIUS, pressure);
+    const fromPressure = sampleCurve(this.settings.pressureSize ?? PRESSURE_RADIUS, pressure);
     const fromSpeed = 1 - 0.1 * clamp(this.normSpeed / 3000, 0, 1);
     return clamp(this.baseRadius * fromPressure * fromSpeed, ACTUAL_RADIUS_MIN, ACTUAL_RADIUS_MAX);
   }
@@ -1244,7 +1282,7 @@ export class Stroke {
   private drawDab(): void {
     // 单笔尖浓度 = 流量 × 压感系数，再做 dabs-per-pixel 线性化：
     // 让「一个笔尖宽度扫过去」的总浓度约等于流量，间距变化时手感才一致。
-    let opaque = clamp(this.opaqueBase * sampleCurve(PRESSURE_OPAQUE, this.pressure), 0, 1);
+    let opaque = clamp(this.opaqueBase * sampleCurve(this.settings.pressureOpacity ?? PRESSURE_OPAQUE, this.pressure), 0, 1);
     let dabsPerPixel = (this.dabsPerActualRadius + this.dabsPerBasicRadius) * 2;
     if (dabsPerPixel < 1) dabsPerPixel = 1;
     dabsPerPixel = 1 + this.opaqueLinearize * (dabsPerPixel - 1);
@@ -1543,6 +1581,43 @@ export function pickColor(
   if (px < 0 || py < 0 || px >= surface.width || py >= surface.height) return null;
   const d = mustCtx(surface).getImageData(px, py, 1, 1).data;
   return toHex(d[0], d[1], d[2]);
+}
+
+/**
+ * 吸管「取样大小」版本：以点为中心取 `size × size` 方块求平均色。
+ *
+ * 这是 PS 里 3x3 / 5x5 / 11x11 那几档的含义 —— 细节画笔的抖动像素
+ * 单点取会飘，取平均才稳。`size <= 1` 直接退化成单点（零开销）。
+ * 越界按画布边界裁剪，方块可以只覆盖部分区域。
+ */
+export function pickColorArea(
+  surface: HTMLCanvasElement,
+  x: number,
+  y: number,
+  size = 1,
+): string | null {
+  const px = Math.floor(x);
+  const py = Math.floor(y);
+  if (px < 0 || py < 0 || px >= surface.width || py >= surface.height) return null;
+  const s = Math.max(1, Math.round(size));
+  if (s <= 1) return pickColor(surface, x, y);
+  const half = Math.floor(s / 2);
+  const x0 = Math.max(0, px - half);
+  const y0 = Math.max(0, py - half);
+  const w = Math.min(s, surface.width - x0);
+  const h = Math.min(s, surface.height - y0);
+  if (w <= 0 || h <= 0) return null;
+  const d = mustCtx(surface).getImageData(x0, y0, w, h).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  const n = w * h;
+  for (let i = 0; i < d.length; i += 4) {
+    r += d[i];
+    g += d[i + 1];
+    b += d[i + 2];
+  }
+  return toHex(Math.round(r / n), Math.round(g / n), Math.round(b / n));
 }
 
 /**

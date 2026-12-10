@@ -257,11 +257,10 @@ export function completeInpaint(src: Raster, mask: Uint8Array, opts: CompleteOpt
         input.data.set(level.img.data.subarray(i * 4, i * 4 + 4), i * 4);
       }
     }
+    // 必须展开 opts：adapt / transforms（颜色适应、旋转/缩放/镜像）是工作区
+    // 真参数，手工挑字段会把它们丢掉，变成「有控件没效果」的假功能。
     let filled = inpaint(input, level.mask, {
-      patch: opts.patch,
-      iterations: opts.iterations,
-      search: opts.search,
-      seed: opts.seed,
+      ...opts,
       sample: level.sample,
       skipBase: base !== null,
       meld: opts.meld ?? true,

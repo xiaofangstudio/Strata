@@ -17,9 +17,11 @@ interface Props {
   index: number;
   /** 点历史里的某一步，直接跳过去 */
   onJump: (index: number) => void;
+  /** 每步的缩略图（dataURL，缺省为 null 就只画圆点）—— 面板懒生成，慢一步不影响操作 */
+  thumbs?: (string | null)[];
 }
 
-export default function HistoryPanel({ labels, index, onJump }: Props) {
+export default function HistoryPanel({ labels, index, onJump, thumbs }: Props) {
   return (
     <section className="dock-panel" aria-label={zh.panel.history}>
       <div className="dock-head">
@@ -56,6 +58,9 @@ export default function HistoryPanel({ labels, index, onJump }: Props) {
                     onClick={() => onJump(i)}
                   >
                     <span className="hist-dot" aria-hidden />
+                    {thumbs?.[i] ? (
+                      <img className="hist-thumb" src={thumbs[i] as string} alt="" loading="lazy" />
+                    ) : null}
                     <span className="hist-label">{label}</span>
                   </button>
                 </li>

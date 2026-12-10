@@ -242,7 +242,7 @@
 .gs {
   display: grid;
   /* 1fr 必须写成 minmax(0, 1fr)：range 的固有最小宽度否则会顶开布局 */
-  grid-template-columns: minmax(38px, 58px) minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(38px, 58px) minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px;
   min-width: 0;

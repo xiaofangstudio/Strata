@@ -6,7 +6,7 @@
  * 读像素 → 调纯函数 → 落回图层 → 返回新文档（沿用项目「旧文档进、新文档出」的约定）。
  */
 import { blendInto } from "../engine/blend";
-import { createSurface, mustCtx, readPixels, writePixels } from "../engine/surface";
+import { cloneSurface, createSurface, mustCtx, readPixels, writePixels } from "../engine/surface";
 import { contentBounds } from "../engine/warp";
 import { activeLayer, type StrataDoc } from "./document";
 import type { BlendId, StrataLayer } from "./layer";
@@ -155,6 +155,42 @@ export function setColorMode(
   }
 
   return { ...doc, layers, colorMode: mode, palette, alphaChannels, dirty: true };
+}
+
+/**
+ * 图像 > 模式 > RGB 颜色。
+ *
+ * 引擎内部恒以 RGBA 承载，其他模式的「像素」都已经是 RGB 数值，所以普通
+ * 转回只需清掉模式元数据与索引调色板 —— 之前这个菜单只弹一句「已经是 RGB」，
+ * 从 CMYK / Lab / 位图 / 灰度 / 索引转过来就再也回不去，是死入口。
+ * 多通道例外：R/G/B 被拆成了三条 Alpha 通道，先把它们读回像素再清元数据。
+ */
+export function toRgbDocument(doc: StrataDoc): StrataDoc {
+  if (!doc.colorMode || doc.colorMode === "rgb") return doc;
+  let layers = doc.layers;
+  let alphaChannels = doc.alphaChannels;
+  if (doc.colorMode === "multichannel") {
+    const planes = (doc.alphaChannels ?? [])
+      .filter((c) => c.id.startsWith("mc-"))
+      .slice(0, 3);
+    const cur = activeLayer(doc);
+    if (planes.length === 3 && cur && cur.kind === "pixel") {
+      const surface = cloneSurface(cur.surface);
+      const ctx = mustCtx(surface);
+      const img = ctx.getImageData(0, 0, surface.width, surface.height);
+      const data = planes.map((c) => readPixels(c.mask).data);
+      for (let p = 0; p < img.width * img.height; p += 1) {
+        // 通道拆分时把灰度存进了蒙版 alpha，取回时也从 alpha 读。
+        img.data[p * 4] = data[0][p * 4 + 3];
+        img.data[p * 4 + 1] = data[1][p * 4 + 3];
+        img.data[p * 4 + 2] = data[2][p * 4 + 3];
+      }
+      ctx.putImageData(img, 0, 0);
+      layers = doc.layers.map((l) => (l.id === cur.id ? { ...l, surface } : l));
+      alphaChannels = (doc.alphaChannels ?? []).filter((c) => !c.id.startsWith("mc-"));
+    }
+  }
+  return { ...doc, layers, alphaChannels, colorMode: "rgb", palette: undefined, dirty: true };
 }
 
 /* ------------------------------------------------------------ 显示全部 */

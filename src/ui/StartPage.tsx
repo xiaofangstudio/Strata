@@ -53,6 +53,12 @@ interface Props {
   themeMode: "light" | "dark";
   onToggleTheme: () => void;
   onOpenDoc: (doc: StrataDoc) => void;
+  /**
+   * 浮窗形态（2026-12-10）：不再是启动后的独占一屏，而是盖在工程页上
+   * 的一张卡片。不可拖动、点遮罩或「×」收起；完成后由外层关掉。
+   */
+  overlay?: boolean;
+  onClose?: () => void;
 }
 
 function msgOf(e: unknown): string {
@@ -75,6 +81,8 @@ export default function StartPage({
   themeMode,
   onToggleTheme,
   onOpenDoc,
+  overlay = false,
+  onClose,
 }: Props) {
   const { items: recentItems, push, patch, remove, clear } = useRecentFiles();
 
@@ -423,14 +431,25 @@ export default function StartPage({
   }, [clear, createBlank, onQuit, openPath, pickFile, recentItems]);
 
   return (
-    <div className="start">
+    <div
+      className={overlay ? "start is-overlay" : "start"}
+      onPointerDown={
+        overlay
+          ? (e) => {
+              // 点遮罩（不是卡片本身）就收起，与 PS 的欢迎卡一致
+              if (e.target === e.currentTarget) onClose?.();
+            }
+          : undefined
+      }
+    >
+      <div className={overlay ? "welcome-card" : "welcome-flat"}>
       <header className="start-top">
         <div className="start-brand">
           <BrandMark size={26} />
           <span className="start-brand-name">{zh.app.name}</span>
           <span className="start-brand-tag">{zh.app.tagline}</span>
         </div>
-        <AppMenuBar groups={menuGroups} />
+        {!overlay && <AppMenuBar groups={menuGroups} />}
         <span className="top-spacer" />
         <button
           className="btn-ghost"
@@ -439,6 +458,17 @@ export default function StartPage({
         >
           {themeMode === "light" ? zh.theme.dark : zh.theme.light}
         </button>
+        {overlay && (
+          <button
+            type="button"
+            className="welcome-x"
+            title={zh.dialog.close}
+            aria-label={zh.dialog.close}
+            onClick={() => onClose?.()}
+          >
+            ×
+          </button>
+        )}
       </header>
 
       <main className="start-main">
@@ -668,6 +698,7 @@ export default function StartPage({
       </footer>
 
       <InfoModals which={modal} info={info} onClose={() => setModal(null)} />
+      </div>
     </div>
   );
 }

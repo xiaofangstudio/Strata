@@ -1,0 +1,43 @@
+.cw-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 0 auto 6px;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.cw-ring,
+.cw-tri {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.cw-tri {
+  border-radius: 0;
+  pointer-events: none;
+}
+
+.cw-knob {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.cw-hue-pin {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}

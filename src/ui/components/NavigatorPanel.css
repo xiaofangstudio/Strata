@@ -1,11 +1,21 @@
-/* 导航器面板：整档缩略图 + 视口红框 */
+/* 导航器面板：整档缩略图 + 视口红框
+   注意面板本身是可伸缩的（用户能拖高度）：缩略图必须跟着面板高矮缩放，
+   否则固定 aspect-ratio 会把底部缩放条挤出可视区 —— 看起来就是"面板空的"。 */
 .nav-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 6px 8px 8px;
 }
+
 .nav-thumb {
   display: block;
   width: 100%;
-  aspect-ratio: 216 / 132;
+  height: 100%;
+  max-height: 100%;
+  object-fit: contain;
   background:
     repeating-conic-gradient(#2a2a30 0% 25%, #34343c 0% 50%) 0 0 / 12px 12px;
   border-radius: 4px;
@@ -18,8 +28,9 @@
     repeating-conic-gradient(#e4e4e8 0% 25%, #f0f0f4 0% 50%) 0 0 / 12px 12px;
 }
 
-/* 底部缩放条：− / 滑杆 / +，滑杆走对数映射 */
+/* 底部缩放条：− / 数值框 / +，数值框走对数映射 */
 .nav-zoom {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -50,11 +61,8 @@
   background: var(--hover);
 }
 
-.nav-zoom input[type="range"] {
+/* 缩放数值框吃掉剩余宽度 */
+.nav-zoom .rng {
   flex: 1;
   min-width: 0;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
 }

@@ -7,7 +7,7 @@
  * 这里没有只读装饰件：每一个色块都能点开改颜色 —— 点开是浮层，里面有取色器、
  * 十六进制输入与一排常用色，三样任选其一都能立刻改到当前工具。
  */
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { zh } from "../../i18n";
 import type { SelectionMode } from "../../core/selection";
@@ -27,7 +27,6 @@ import {
   type BrushPrefs,
 } from "../../stores/prefs";
 import ColorPicker from "./ColorPicker";
-import Popover from "./Popover";
 import RangeInput from "./RangeInput";
 import "./picker.css";
 
@@ -47,119 +46,154 @@ export interface SliderProps {
   onChange: (v: number) => void;
 }
 
+
+
+/**
+ * 数值控件（scrubby input，PS / Blender 那种「可拖拽数字框」）。
+ *
+ * 专业软件里不该出现滑块：滑轨的长度直接决定精度，选项栏只有一百来像素，
+ * 想把 1 调到 2 得靠运气。这里换成：
+ *   · 按住不放左右拖 → 数值连续变化，光标 ew-resize
+ *   · 松手时没拖动过 → 当成单击，进入输入态，直接敲数字回车
+ *   · Shift 拖着走 = 0.1 步进精调，方便对小数
+ * 底下那根细线只表示进度，不占拖拽热区 —— 热区是整块数字框（含左侧标签）。
+ */
 export function Slider({ label, min, max, value, suffix, hint, onChange }: SliderProps) {
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)));
-
-  /**
-   * 数字框的"草稿"。
-   *
-   * 以前 onChange 直接把值推上去 —— 输入 "120" 会连着推三次，选项栏每推一次
-   * 就要重绘一遍画面并落一次历史，于是"打个数字就卡"。
-   * 现在打字只存草稿，停手 220ms 或离开输入框才推一次。
-   */
   const [draft, setDraft] = useState<string | null>(null);
-  const timerRef = useRef(0);
-  /** 双击滑块弹出的精细调节浮层，用滑块自己当锚点 */
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [editing, setEditing] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const dragRef = useRef<{ x0: number; v0: number; moved: boolean; id: number } | null>(null);
+  const rafRef = useRef(0);
+  const pendingRef = useRef<number | null>(null);
 
-  // 外部值变了（撤销、切工具、套预设）就把草稿作废，别让旧草稿盖住新值
+  // 外部值变了（撤销 / 切工具 / 套预设）就作废草稿，别让旧输入盖住新值
   useEffect(() => {
-    setDraft(null);
-  }, [value]);
+    if (!editing) setDraft(null);
+  }, [value, editing]);
 
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  useEffect(
+    () => () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    },
+    [],
+  );
 
-  const pushLater = (raw: string) => {
-    setDraft(raw);
-    window.clearTimeout(timerRef.current);
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return;
-    timerRef.current = window.setTimeout(() => onChange(clamp(n)), 220);
+  /** 拖拽里每帧只推一次，避免一次鼠标移动触发十几次画面重绘 */
+  const pushFrame = (v: number) => {
+    pendingRef.current = v;
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const n = pendingRef.current;
+      pendingRef.current = null;
+      if (n !== null && n !== value) onChange(clamp(n));
+    });
   };
 
-  const flush = () => {
-    window.clearTimeout(timerRef.current);
-    if (draft === null) return;
-    const n = Number(draft);
+  const commit = (raw: string | number) => {
+    const n = typeof raw === "number" ? raw : Number(raw);
     if (Number.isFinite(n)) onChange(clamp(n));
     setDraft(null);
+    setEditing(false);
   };
 
-  return (
-    <label
-      className="opt"
-      title={hint ?? `${label}：双击滑块可放大调节`}
-      onDoubleClick={(e) => {
-        // 只有双击在滑块本体上才弹浮层，双击数字框不该弹
-        if ((e.target as HTMLElement).tagName !== "INPUT") return;
-        if ((e.target as HTMLInputElement).type !== "range") return;
-        setAnchor(e.currentTarget);
-      }}
-    >
-      <span className="opt-label">{label}</span>
-      <RangeInput
-        className="opt-range"
-        min={min}
-        max={max}
-        value={value}
-        aria-label={label}
-        onChange={(v) => onChange(clamp(v))}
-      />
-      <input
-        type="number"
-        className="opt-num"
-        min={min}
-        max={max}
-        step={1}
-        value={draft ?? String(value)}
-        onChange={(e) => pushLater(e.currentTarget.value)}
-        onBlur={flush}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-      />
-      {suffix && <span className="opt-suffix">{suffix}</span>}
+  const enterEdit = () => {
+    setEditing(true);
+    setDraft(String(value));
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+  };
 
-      {/*
-        精细调节浮层：选项栏里那根滑轨只有一百来像素，要精确到个位只能盲调。
-        双击把它放大成一个"能瞄准"的卡片 —— 同样的取值范围，长度翻倍。
-      */}
-      {anchor && (
-        <Popover anchor={anchor} onClose={() => setAnchor(null)} width={232}>
-          <div className="opt-fine">
-            <div className="opt-fine-head">
-              <span className="u-micro">{label}</span>
-              <b className="u-num">
-                {value}
-                {suffix ?? ""}
-              </b>
-            </div>
-            <RangeInput
-              className="opt-fine-range"
-              min={min}
-              max={max}
-              value={value}
-              aria-label={`${label}（精细）`}
-              onChange={(v) => onChange(clamp(v))}
-            />
-            <div className="opt-fine-scale">
-              <span>{min}</span>
-              <button
-                type="button"
-                className="opt-fine-reset"
-                onClick={() => onChange(clamp(0))}
-                title="归零"
-              >
-                归零
-              </button>
-              <span>{max}</span>
-            </div>
-          </div>
-        </Popover>
-      )}
-    </label>
+  const onDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    // 已经在输入态、点的是输入框本身：让它正常定位光标
+    if (editing && e.target === inputRef.current) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { x0: e.clientX, v0: value, moved: false, id: e.pointerId };
+    if (editing) {
+      setEditing(false);
+      setDraft(null);
+    }
+  };
+
+  const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x0;
+    if (Math.abs(dx) > 2) d.moved = true;
+    const rate = e.shiftKey ? 0.1 : 1;
+    pushFrame(d.v0 + dx * rate);
+  };
+
+  const onUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* 指针已被系统收回 */
+    }
+    if (!d.moved) enterEdit();
+  };
+
+  const pct = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
+
+  return (
+    <span className={`opt scrub${editing ? " is-edit" : ""}`} title={hint ?? `${label}：按住左右拖动改值，单击直接输入`}>
+      <span className="opt-label">{label}</span>
+      <span
+        className="scrub-box"
+        role="spinbutton"
+        aria-label={label}
+        aria-valuenow={value}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+      >
+        <span className="scrub-fill" style={{ width: `${pct}%` }} aria-hidden />
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="decimal"
+          className="scrub-input"
+          value={draft ?? String(value)}
+          readOnly={!editing}
+          tabIndex={0}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onBlur={() => {
+            if (editing) commit(draft ?? value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.currentTarget.blur();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setDraft(null);
+              setEditing(false);
+            } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              const step = (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1);
+              const next = clamp(value + step);
+              onChange(next);
+              if (editing) setDraft(String(next));
+            }
+          }}
+        />
+        {suffix && <span className="scrub-suffix">{suffix}</span>}
+      </span>
+    </span>
   );
 }
+
 
 /* ---------------- 分段选择 ---------------- */
 
@@ -312,7 +346,8 @@ export function ColorField({
       if (!el) return;
       const r = el.getBoundingClientRect();
       const W = 236;
-      const H = 322; // 拾色器 + 色相条 + 十六进制 + 两行常用色 + 底栏的估高
+      // 估高按「色轮 + 十六进制 + 常用色 + 底栏」算；按下限 322 时色轮版会被屏幕切掉
+      const H = 470;
       const left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - W - 8));
       let top = Math.round(r.bottom + 8);
       if (top + H > window.innerHeight - 8) top = Math.max(8, Math.round(r.top - 8 - H));
@@ -805,38 +840,36 @@ export function BrushLibrary({
           </div>
           <label className="brl-import-row">
             <span>{zh.options.hardness}</span>
-            <input
-              type="range"
+            <RangeInput
+              className="brl-import-range"
               min={0}
               max={100}
               value={importing.hardness}
-              onChange={(e) =>
-                setImporting({ ...importing, hardness: Number(e.target.value) })
-              }
+              aria-label={zh.options.hardness}
+              onChange={(v) => setImporting({ ...importing, hardness: v })}
             />
-            <span>{importing.hardness}%</span>
           </label>
           <label className="brl-import-row">
             <span>{zh.options.spacing}</span>
-            <input
-              type="range"
+            <RangeInput
+              className="brl-import-range"
               min={1}
               max={50}
               value={importing.spacing}
-              onChange={(e) => setImporting({ ...importing, spacing: Number(e.target.value) })}
+              aria-label={zh.options.spacing}
+              onChange={(v) => setImporting({ ...importing, spacing: v })}
             />
-            <span>{importing.spacing}%</span>
           </label>
           <label className="brl-import-row">
             <span>{zh.options.size}</span>
-            <input
-              type="range"
+            <RangeInput
+              className="brl-import-range"
               min={1}
               max={500}
               value={importing.size}
-              onChange={(e) => setImporting({ ...importing, size: Number(e.target.value) })}
+              aria-label={zh.options.size}
+              onChange={(v) => setImporting({ ...importing, size: v })}
             />
-            <span>{importing.size}px</span>
           </label>
           <div className="brl-import-row">
             <button type="button" className="brl-save is-on" onClick={saveTip}>
