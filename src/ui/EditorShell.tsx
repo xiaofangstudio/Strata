@@ -204,6 +204,7 @@ import CompareView, { type CompareLayout } from "./components/CompareView";
 import GradePanel, { type GradeOverlayState } from "./components/GradePanel";
 import GradeWindowOverlay from "./components/GradeWindowOverlay";
 import CropOverlay, { setCropOverlayBox } from "./components/CropOverlay";
+import { getCropRatio, setCropRatioDocAspect, subscribeCropRatio } from "./components/cropRatio";
 import AdjustDialog from "./components/AdjustDialog";
 import RotateCanvasDialog from "./components/RotateCanvasDialog";
 import type { CanvasPickCallback, CanvasPickRequest } from "./components/LevelsEditor";
@@ -376,7 +377,8 @@ import {
   type ChannelVis,
 } from "../core/channels";
 import { autoOn } from "../engine/auto";
-import { composeDoc } from "../engine/compositor";
+import { composeDoc, flattenDoc } from "../engine/compositor";
+import { printOneCopySheet } from "../engine/printSheet";
 import type { InkOverlay } from "../engine/compositor";
 import { composeForDisplay, shrinkSurfaceForDisplay } from "../engine/displayCompose";
 import { asRaster } from "../engine/raster";
@@ -590,6 +592,9 @@ import { alphaChannelsOf, updateAlphaChannelMask } from "../core/channelOps";
 import InfoModals, { type InfoModalKind } from "./components/InfoModals";
 import ImageSizeDialog from "./components/ImageSizeDialog";
 import ExportDialog from "./components/ExportDialog";
+import PrintDialog from "./components/PrintDialog";
+import PicturePackageDialog from "./components/PicturePackageDialog";
+import TextureFitDialog from "./components/TextureFitDialog";
 import { encodeCanvas, formatSpec, suggestFileName, type ExportFormat } from "../engine/exportImage";
 import { sendImageToGroma } from "../engine/handoff";
 import DraggableModal from "./components/DraggableModal";
@@ -704,9 +709,6 @@ interface Props {
   /** 当前文档 */
   doc: StrataDoc;
   info: AppInfo | null;
-  themeMode: ThemeMode;
-  /** 由偏好设置切换主题 */
-  onSetTheme: (m: ThemeMode) => void;
   /** 当前皮肤 id（窗口 > 主题） */
   themeSkin: ThemeSkin;
   /** 选一套主题（皮肤 + 底色） */
@@ -908,8 +910,6 @@ export default function EditorShell({
   docs,
   doc,
   info,
-  themeMode,
-  onSetTheme,
   themeSkin,
   onSetThemeId,
   onSelectDoc,
@@ -1742,6 +1742,8 @@ export default function EditorShell({
   const inkPrevRef = useRef(false);
   /** 本帧要叠的墨迹增量；null = 这一帧没有墨迹可叠 */
   const inkInfoRef = useRef<InkOverlay | null>(null);
+  /** 下一次快路径要整幅重贴墨迹（合成画布重建后用），否则只贴新增那一条 */
+  const inkRedrawAllRef = useRef(false);
   /** 这一笔已经合成过底图了吗（同一次落笔只整档合成一次） */
   const inkStrokeRef = useRef<unknown>(null);
   /**
@@ -1753,6 +1755,15 @@ export default function EditorShell({
    * 越降档越重建，形成恶性循环。按下时取一次档位，整段拖动固定用它。
    */
   const moveCapRef = useRef<number | null>(null);
+  /**
+   * 落笔期间锁定的合成档位。
+   *
+   * 增量贴图那条快路径只在「落笔第一帧」合成一次底图，之后每帧只往上贴新笔尖。
+   * 如果中途自适应降档把 dispScale 改了，comp 会按新尺寸重建（内容为空），
+   * 而快路径看到 stroke 没变就不再合成 —— 表现就是「一落笔，之前画的全没了，
+   * 连背景都变成透明格子」。档位在按下时取一次，整笔固定用它。
+   */
+  const strokeCapRef = useRef<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   /** 正在拖动的参考线：axis 是线的方向（"x" 竖线 / "y" 横线），from 是被拖那条的下标 */
   const guideDragRef = useRef<{ axis: "x" | "y"; index: number; pos: number } | null>(null);
@@ -1917,6 +1928,20 @@ export default function EditorShell({
   const docId = doc.id;
   const docW = doc.width;
   const docH = doc.height;
+
+  /*
+   * 深浅不再是独立开关，直接由主题决定（窗口 > 主题）。
+   * 这里算一份只读的 mode 给对话框当初始值：内置主题（default）跟随系统。
+   */
+  const themeMode: ThemeMode = (() => {
+    const def = THEMES.find((t) => t.id === themeSkin);
+    if (def?.base === "dark") return "dark";
+    if (def?.base === "light") return "light";
+    const dark =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-color-scheme: dark)")?.matches === true;
+    return dark ? "dark" : "light";
+  })();
 
   /**
    * 路径浮层：把路径页选中的每一条路径都画成一根 SVG 线叠在画布上。
@@ -2089,6 +2114,9 @@ export default function EditorShell({
 
     const act = activeLayer(docNow);
     const stroke = strokeRef.current;
+    // 防御：任何把 stroke 清掉的路径（Esc / 丢捕获 / 切工具）都要顺手放开档位锁，
+    // 否则整档画质会永远停在落笔时的低比例。
+    if (!stroke && strokeCapRef.current !== null) strokeCapRef.current = null;
     const rt = retouchRef.current;
     const smudge = smudgeRef.current;
     const mixer = mixerStrokeRef.current;
@@ -2108,9 +2136,11 @@ export default function EditorShell({
      * 「按视图比例合成」解决了缩小视图下的浪费，但 100% 视图下比例本来就是 1 ——
      * 而大图上 100% 依然要算整幅。拖动期间稍微降一档，停手 300ms 补齐全质量。
      */
-    // 拖图层期间用按下时锁定的档位，别让自适应降档把整条缓存链抖散
+    // 拖图层期间用按下时锁定的档位；落笔期间同样锁定，否则底图会被重建清空
     const cap =
-      moveCapRef.current ?? (interactingRef.current ? CAP_STEPS[capIdxRef.current] : 1);
+      strokeCapRef.current ??
+      moveCapRef.current ??
+      (interactingRef.current ? CAP_STEPS[capIdxRef.current] : 1);
     // 实时缩放读 ref：连续滚轮 / 捏合时 state 还没提交，但画面必须跟手。
     const dispScale = Math.min(
       cap,
@@ -2123,6 +2153,17 @@ export default function EditorShell({
     if (!slot || slot.width !== compW || slot.height !== compH) {
       slot = createSurface(compW, compH);
       compRef.current = slot;
+      /*
+       * 合成画布尺寸变了（缩放 / 档位变化）就等于内容作废。
+       * 若正好在落笔中，必须让快路径下一帧重新合成底图，并把整笔已落的
+       * 墨迹整幅补回去 —— 否则用户看到的是「已画的笔迹瞬间消失」。
+       */
+      if (inkStrokeRef.current) {
+        inkStrokeRef.current = null;
+        inkPrevRef.current = false;
+        inkLayerRef.current = null;
+        inkRedrawAllRef.current = true;
+      }
     }
     const comp = slot;
 
@@ -2249,7 +2290,7 @@ export default function EditorShell({
        * 只在"交互中"调 —— 静止画面必须是全质量，那是用户停下来端详的那一帧。
        */
       // 拖图层期间档位已锁定，调了也不生效，只会让性能读数乱跳
-      if (interactingRef.current && moveCapRef.current === null) {
+      if (interactingRef.current && moveCapRef.current === null && strokeCapRef.current === null) {
         const floor = Math.max(0, perfFloor());
         if (dt > 34 && capIdxRef.current > floor) capIdxRef.current -= 1;
         else if (dt < 14 && capIdxRef.current < CAP_STEPS.length - 1) capIdxRef.current += 1;
@@ -2521,7 +2562,10 @@ export default function EditorShell({
         inkPrevRef.current = false;
         composeForDisplay(docNow, comp, dispScale);
       }
-      const r = stroke.consumeInkRect();
+      const r = inkRedrawAllRef.current
+        ? { x0: 0, y0: 0, x1: stroke.buffer.width, y1: stroke.buffer.height }
+        : stroke.consumeInkRect();
+      inkRedrawAllRef.current = false;
       inkInfoRef.current = {
         surface: stroke.buffer,
         erase: false,
@@ -3029,6 +3073,7 @@ export default function EditorShell({
     gradRef.current = null;
     moveRef.current = { dx: 0, dy: 0 };
     moveCapRef.current = null;
+    strokeCapRef.current = null;
     selRef.current = null;
     shapeRef.current = null;
     setSelDragging(false);
@@ -3216,6 +3261,42 @@ export default function EditorShell({
       cropDragRef.current = null;
     }
   }, [tool, setCropBox]);
+
+  // 画布比例同步给「原始比例」预设；换文档后再选它就按新画布算
+  useEffect(() => {
+    setCropRatioDocAspect(docW / Math.max(1, docH));
+  }, [docW, docH]);
+
+  /**
+   * 选项条里改了比例：已拖出来的框就地围绕中心改形（PS 也是这样）。
+   * 不在拖拽中的话，只留比例给下一次拖拽用。
+   */
+  useEffect(
+    () =>
+      subscribeCropRatio(() => {
+        const r = getCropRatio();
+        const b = cropHoldRef.current;
+        if (r == null || !b) return;
+        // 面积大致不变：保宽改高，顶着边界就收窄
+        let w = b.w;
+        let h = w / r;
+        if (h > docH) {
+          h = docH;
+          w = h * r;
+        }
+        if (w > docW) {
+          w = docW;
+          h = w / r;
+        }
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        const x = Math.max(0, Math.min(docW - w, cx - w / 2));
+        const y = Math.max(0, Math.min(docH - h, cy - h / 2));
+        setCropBox({ x, y, w, h });
+        scheduleRenderRef.current();
+      }),
+    [docW, docH, setCropBox],
+  );
 
   /**
    * 从选区遮罩抽出边界折线（文档坐标）。
@@ -4631,6 +4712,8 @@ export default function EditorShell({
           s.begin(p.x, p.y, press, e.timeStamp);
         }
         strokeRef.current = s;
+        // 整笔固定用按下那一刻的档位：快路径只合成一次底图，档位一变底图就作废
+        strokeCapRef.current = CAP_STEPS[capIdxRef.current];
         if (e.pointerType === "mouse") resetVelocityPressure();
         scheduleRender();
         return;
@@ -4841,14 +4924,19 @@ export default function EditorShell({
           if (top) y0 = Math.max(0, Math.min(y1 - CROP_MIN, q.y));
           if (bottom) y1 = Math.min(docH, Math.max(y0 + CROP_MIN, q.y));
           /*
-           * Shift = 锁住原来的宽高比（PS 的规矩）。
+           * 锁比例：两个来源合流成一件事。
+           *   · 选项条选了预设比例 → 一直锁着；按住 Shift 临时解放成自由拉伸
+           *   · 没选预设           → 只有按住 Shift 才锁成当前框的比例
+           * 都是「Shift 反过来」，和提示语里写的「Shift 临时解锁」一致。
            * 只对四角手柄生效：先按指针定出宽，再由比例反推高，锚点是"对面那个角"，
            * 所以拖起来是对角线方向等比缩放，而不是一边被墙顶住另一边继续跑。
            * 反推出的高如果顶到画布边，就回头收窄宽，保证框始终在文档内。
            */
           const isCorner = d.handle === 0 || d.handle === 2 || d.handle === 4 || d.handle === 6;
-          if (e.shiftKey && isCorner && b.w > 0 && b.h > 0) {
-            const ratio = b.h / b.w;
+          const preset = getCropRatio();
+          const lockRatio = preset != null ? !e.shiftKey : e.shiftKey;
+          if (lockRatio && isCorner && b.w > 0 && b.h > 0) {
+            const ratio = preset != null ? preset : b.h / b.w;
             let w = x1 - x0;
             let hgt = w * ratio;
             if (hgt < CROP_MIN) {
@@ -4888,6 +4976,32 @@ export default function EditorShell({
               x0 = x1 - w;
               y1 = y0 + hgt;
             }
+          }
+          /*
+           * Alt + 拖角 = 以框中心为锚对称缩放（PS 的老习惯）：
+           * 中心钉死，四条边一起往里/往外走，围着主体框一块特别顺手。
+           * 锁比例时按比例反推高，再一起夹进画布，保证框不出界、也不会反向。
+           */
+          if (e.altKey && isCorner) {
+            const cx = b.x + b.w / 2;
+            const cy = b.y + b.h / 2;
+            let hw = Math.abs(q.x - cx);
+            let hh = Math.abs(q.y - cy);
+            if (lockRatio && b.w > 0 && b.h > 0) {
+              const ratio = preset != null ? preset : b.h / b.w;
+              hh = hw * ratio;
+              // 高先顶到边，就回头收窄宽，保持比例不被压扁
+              const maxHh = Math.min(cy, docH - cy);
+              if (hh > maxHh) {
+                hh = maxHh;
+                hw = hh / ratio;
+              }
+            }
+            hw = Math.max(CROP_MIN / 2, Math.min(hw, cx, docW - cx));
+            hh = Math.max(CROP_MIN / 2, Math.min(hh, cy, docH - cy));
+            setCropBox({ x: cx - hw, y: cy - hh, w: hw * 2, h: hh * 2 });
+            markInteracting();
+            return;
           }
           setCropBox({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
         }
@@ -5329,16 +5443,43 @@ export default function EditorShell({
       if (sel.tool === "crop") {
         const x = Math.min(sel.a.x, sel.b.x);
         const y = Math.min(sel.a.y, sel.b.y);
-        const width = Math.abs(sel.a.x - sel.b.x);
-        const height = Math.abs(sel.a.y - sel.b.y);
+        let width = Math.abs(sel.a.x - sel.b.x);
+        let height = Math.abs(sel.a.y - sel.b.y);
         if (width < CROP_MIN || height < CROP_MIN) {
           setCropBox(null);
           setError(zh.selection.cropTooSmall);
           return;
         }
+        /*
+         * 选了比例预设：拖出来的框立刻按比例收（锚点是左上角），
+         * 顶到画布边就回头收窄宽 —— 不能一边出框一边还在拉。
+         */
+        const fixedRatio = getCropRatio();
+        if (fixedRatio != null && fixedRatio > 0) {
+          // 用「宽度主导」还是「高度主导」，看用户往哪个方向拉得多
+          if (width / height > fixedRatio) width = height * fixedRatio;
+          else height = width / fixedRatio;
+          if (y + height > docH) {
+            height = docH - y;
+            width = height * fixedRatio;
+          }
+          if (x + width > docW) {
+            width = docW - x;
+            height = width / fixedRatio;
+          }
+          if (width < CROP_MIN || height < CROP_MIN) {
+            setCropBox(null);
+            setError(zh.selection.cropTooSmall);
+            return;
+          }
+        }
         // 与 PS 一致：松手先留着框，能继续拖手柄微调，Enter 才真正裁
         setCropBox({ x, y, w: width, h: height });
-        setToast("Enter 应用裁剪 · Esc 取消 · 拖八个手柄可调 · Shift 锁比例");
+        setToast(
+          fixedRatio != null
+            ? "Enter 应用裁剪 · Esc 取消 · 比例已锁定 · Shift 临时解锁 · 方向键微调 1px（Shift 10px）· Alt 拖角从中心缩放"
+            : "Enter 应用裁剪 · Esc 取消 · 拖八个手柄可调 · Shift 锁比例 · 方向键微调 1px（Shift 10px）· Alt 拖角从中心缩放",
+        );
         scheduleRenderRef.current();
         return;
       }
@@ -6008,6 +6149,15 @@ export default function EditorShell({
 
   /** 导出对话框开关（选格式 + 质量，确定后才弹系统保存框）。 */
   const [exportOpen, setExportOpen] = useState(false);
+  /**
+   * 打印源：打开打印窗时把整幅画面拼合一次存这里。
+   * 之后调纸张/缩放只重排版，不再重新合成图层（大文档合成一次就够贵了）。
+   */
+  const [printSrc, setPrintSrc] = useState<HTMLCanvasElement | null>(null);
+  /** 图片包源：打开时拼合一次，之后改版式只重排版。 */
+  const [packageSrc, setPackageSrc] = useState<HTMLCanvasElement | null>(null);
+  /** 纹理贴合目标：打开窗时取活动像素层的一份副本，避免边调边改原层。 */
+  const [textureTarget, setTextureTarget] = useState<{ surface: HTMLCanvasElement; name: string } | null>(null);
   /**
    * 导出重入锁。
    *
@@ -9536,6 +9686,8 @@ export default function EditorShell({
 
         case "file.automate.contactSheetII":
           return { run: () => void contactSheet() };
+        case "file.automate.picturePackage":
+          return { run: () => setPackageSrc(flattenDoc(doc)) };
         case "file.import.notes":
           return { run: () => void importNotes() };
         case "file.import.variableDataSets":
@@ -9622,11 +9774,12 @@ export default function EditorShell({
             run: () => setInfoDialog({ title: doc.name, author: "", desc: "" }),
           };
         case "file.print":
+          return { run: () => setPrintSrc(flattenDoc(doc)) };
         case "file.printOneCopy":
           return {
             run: () => {
-              setToast("调用系统打印对话框…");
-              window.print();
+              const size = printOneCopySheet(flattenDoc(doc), doc.dpi);
+              setToast(`已按 A4 适合介质送出一份（${size.pageW.toFixed(0)}×${size.pageH.toFixed(0)}mm）`);
             },
           };
         case "window.arrange.consolidateAllToTabs":
@@ -11294,6 +11447,25 @@ export default function EditorShell({
           return doc.layers[at]?.mask && doc.layers[at]?.maskActive
             ? { run: () => onCommit(applyMask(doc), zh.menu.maskApply) }
             : undefined;
+        case "edit.skyReplace": {
+          const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+          if (!cur || cur.kind !== "pixel" || cur.locked) return undefined;
+          return {
+            run: () => setSkyTarget({ surface: cloneSurface(cur.surface), name: cur.name }),
+          };
+        }
+        case "layer.textureFit": {
+          const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+          // 纹理要落在像素上：调整层/组/锁定的层没有可贴的表面
+          if (!cur || cur.kind !== "pixel" || cur.locked) return undefined;
+          return {
+            run: () =>
+              setTextureTarget({
+                surface: cloneSurface(cur.surface),
+                name: cur.name,
+              }),
+          };
+        }
         case "layer.clipping.toggle":
         case "layer.createClippingMask":
         case "layer.releaseClippingMask":
@@ -11765,8 +11937,6 @@ export default function EditorShell({
               setDockOpen({ grade: false, props: true, color: true, layers: true, history: false, navigator: false, histogram: false, scopes: false, info: false, guides: false, brushes: false });
             },
           };
-        case "window.theme.toggle":
-          return { run: () => onSetTheme(themeMode === "dark" ? "light" : "dark") };
 
         /* ---------------------------------------------- 第四批：利用现成内核补齐 */
         case "layer.new.groupFromLayers":
@@ -12258,7 +12428,6 @@ export default function EditorShell({
     onQuit,
     onRedo,
     onSelectDoc,
-    onSetTheme,
     onUndo,
     openFileAt,
     openImage,
@@ -12393,6 +12562,31 @@ export default function EditorShell({
         el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable;
       if (!typing && !spaceDown) setSpaceDown(true);
       return;
+    }
+    /*
+     * 裁剪框方向键微调（PS 的手感）：框已在屏上时，方向键挪 1px、Shift+方向键 10px。
+     * 以前只能靠鼠标拖，最后那几像素永远对不齐；框顶到画布边就夹住，不会挪出画布。
+     */
+    if (
+      tool === "crop" &&
+      cropHoldRef.current &&
+      (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+    ) {
+      const el0 = e.target as HTMLElement | null;
+      const typing0 =
+        el0?.tagName === "INPUT" || el0?.tagName === "TEXTAREA" || el0?.isContentEditable;
+      if (!typing0) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const cur = cropHoldRef.current;
+        let x = cur.x + (e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0);
+        let y = cur.y + (e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0);
+        x = Math.max(0, Math.min(docW - cur.w, x));
+        y = Math.max(0, Math.min(docH - cur.h, y));
+        setCropBox({ x, y, w: cur.w, h: cur.h });
+        scheduleRenderRef.current();
+        return;
+      }
     }
     if (e.key === "Escape") {
       // 待确认的裁剪框：Esc 取消，文档不动
@@ -12755,6 +12949,12 @@ export default function EditorShell({
       return;
     }
     if (e.altKey) return;
+    // Ctrl+P：打印（与「文件 > 打印…」菜单上的快捷键提示一致）
+    if (e.key.toLowerCase() === "p" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      e.preventDefault();
+      setPrintSrc(flattenDoc(doc));
+      return;
+    }
     // Ctrl+Alt+P：数位板诊断（P 已被偏好设置占用，带上 Ctrl+Alt 区分）
     if (e.key.toLowerCase() === "p" && e.ctrlKey && e.altKey) {
       e.preventDefault();
@@ -12952,22 +13152,6 @@ export default function EditorShell({
       <header className="editor-top">
         <BrandMark size={22} />
         <AppMenuBar groups={visibleMenuGroups} />
-        <div className="editor-ws" role="group" aria-label={zh.editor.workspace} title={zh.editor.workspaceHint}>
-          <button
-            type="button"
-            className={workspace === "photo" ? "ws-btn is-on" : "ws-btn"}
-            onClick={() => pickWorkspace("photo")}
-          >
-            {zh.editor.workspacePhoto}
-          </button>
-          <button
-            type="button"
-            className={workspace === "paint" ? "ws-btn is-on" : "ws-btn"}
-            onClick={() => pickWorkspace("paint")}
-          >
-            {zh.editor.workspacePaint}
-          </button>
-        </div>
         <span className="editor-gap" />
         <div className="editor-top-actions">
           <span className="zoom-label">{Math.round(scale * 100)}%</span>
@@ -17123,6 +17307,37 @@ export default function EditorShell({
           onExport={(format, quality) => void doExport(format, quality)}
         />
       )}
+      {printSrc && (
+        <PrintDialog
+          docName={doc.name}
+          width={doc.width}
+          height={doc.height}
+          docDpi={doc.dpi}
+          source={printSrc}
+          onClose={() => setPrintSrc(null)}
+          onDone={(msg) => setToast(msg)}
+        />
+      )}
+      {packageSrc && (
+        <PicturePackageDialog
+          docName={doc.name}
+          source={packageSrc}
+          onClose={() => setPackageSrc(null)}
+          onDone={(msg) => setToast(msg)}
+        />
+      )}
+      {textureTarget && (
+        <TextureFitDialog
+          object={textureTarget.surface}
+          layerName={textureTarget.name}
+          onClose={() => setTextureTarget(null)}
+          onApply={(result, label) => {
+            const layer = { ...createLayer(doc.width, doc.height, label), surface: result };
+            onCommit(insertAboveActive(doc, layer), "纹理贴合");
+            setTextureTarget(null);
+          }}
+        />
+      )}
       {sizeDialog !== null && (
         <ImageSizeDialog
           mode={sizeDialog}
@@ -17364,8 +17579,6 @@ export default function EditorShell({
           page={prefsPage}
           onPage={setPrefsPage}
           onClose={() => setPrefsOpen(false)}
-          themeMode={themeMode}
-          onSetTheme={onSetTheme}
           brush={brush}
           onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
           onResetLayout={() =>

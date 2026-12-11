@@ -131,6 +131,10 @@
      否则下面的面板会被挤扁（示波器画布就是这样被压成一条的） */
   overflow-y: auto;
   overflow-x: hidden;
+  /* 滚动条按「常驻槽位」预留：面板内容一变高就不会突然冒出一条把布局挤歪，
+     拖拾色器时也不会因为滑块进出而抖 */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
   background: var(--border);
   gap: 1px;
 }

@@ -1,0 +1,210 @@
+/* 打印对话框：左预览、右参数。 */
+
+.pr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 14px;
+  padding: 14px 16px 10px;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.pr-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.pr-preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border-radius: 10px;
+  /* 固定中性灰：浅色主题下白纸也要有边界，不能跟着皮肤走 */
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.1), transparent 70%),
+    #3d3e43;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.pr-canvas {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  display: block;
+  object-fit: contain;
+  background: #fff;
+  outline: 1px solid rgba(0, 0, 0, 0.45);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    0 18px 44px rgba(0, 0, 0, 0.32);
+}
+
+.pr-preview-meta {
+  font-size: 11px;
+  color: var(--text-3);
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+.pr-side {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.pr-group {
+  border-radius: 9px;
+  background: var(--surface-2);
+  padding: 10px 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pr-group h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  text-transform: uppercase;
+}
+
+.pr-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.pr-label {
+  width: 56px;
+  flex: none;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.pr-nums {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+
+.pr-hint {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.pr-select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.pr-seg {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+
+.pr-seg button {
+  flex: 1;
+  height: 22px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.pr-seg button.is-on {
+  background: var(--accent, #3b82f6);
+  color: #fff;
+}
+
+.pr-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pr-radio,
+.pr-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pr-radio input,
+.pr-check input {
+  accent-color: var(--accent, #3b82f6);
+}
+
+.pr-err {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(220, 60, 60, 0.12);
+  color: #d33;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pr-foot-note {  margin-right: auto;
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 天空替换：预设天空四宫格 */
+.pr-sky-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.pr-sky-grid button {
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.pr-sky-grid button.is-on {
+  background: var(--accent, #3b82f6);
+  border-color: transparent;
+  color: #fff;
+}

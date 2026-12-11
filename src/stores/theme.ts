@@ -121,16 +121,6 @@ export function useTheme() {
     }
   }, [mode, skin, followSystem]);
 
-  const setMode = useCallback((m: ThemeMode) => {
-    setFollowSystem(false);
-    setModeRaw(m);
-  }, []);
-
-  const toggle = useCallback(() => {
-    setFollowSystem(false);
-    setModeRaw((m) => (m === "light" ? "dark" : "light"));
-  }, []);
-
   /** 选一套主题：皮肤 + 它要求的底色一起切（default 走「跟随系统」）。 */
   const setTheme = useCallback((id: ThemeSkin) => {
     const def = THEMES.find((t) => t.id === id);
@@ -145,5 +135,10 @@ export function useTheme() {
     if (def.base !== "auto") setModeRaw(def.base);
   }, []);
 
-  return { mode, skin, followSystem, setMode, setTheme, setSkin: setSkinRaw, toggle };
+  /*
+   * 注意：这里不再对外提供「浅色/深色」开关。
+   * 深浅是主题自带的属性（THEMES 里的 base），用户要深色就选一套深色主题，
+   * 界面上不再出现两套并行的深浅切换，避免「切了深色但界面没变」这种自相矛盾的入口。
+   */
+  return { mode, skin, followSystem, setTheme, setSkin: setSkinRaw };
 }

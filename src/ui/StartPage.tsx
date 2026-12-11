@@ -50,8 +50,6 @@ const PREVIEW_H = 138;
 
 interface Props {
   info: AppInfo | null;
-  themeMode: "light" | "dark";
-  onToggleTheme: () => void;
   onOpenDoc: (doc: StrataDoc) => void;
   /**
    * 浮窗形态（2026-12-10）：不再是启动后的独占一屏，而是盖在工程页上
@@ -78,8 +76,6 @@ function toInt(v: string): number {
  */
 export default function StartPage({
   info,
-  themeMode,
-  onToggleTheme,
   onOpenDoc,
   overlay = false,
   onClose,
@@ -451,13 +447,6 @@ export default function StartPage({
         </div>
         {!overlay && <AppMenuBar groups={menuGroups} />}
         <span className="top-spacer" />
-        <button
-          className="btn-ghost"
-          onClick={onToggleTheme}
-          title={themeMode === "light" ? zh.theme.toDark : zh.theme.toLight}
-        >
-          {themeMode === "light" ? zh.theme.dark : zh.theme.light}
-        </button>
         {overlay && (
           <button
             type="button"
@@ -472,7 +461,8 @@ export default function StartPage({
       </header>
 
       <main className="start-main">
-        {/* ---------- 新建画布 ---------- */}
+        {/* 左列：新建画布 + 导入；右列：最近文件。横版布局，不再是竖着堆的方卡片 */}
+        <div className="start-col">
         <section className="card">
           <div className="card-head">
             <h2 className="card-title">{zh.start.newCanvas}</h2>
@@ -588,14 +578,40 @@ export default function StartPage({
           </button>
         </section>
 
-        {/* ---------- 最近文件 ---------- */}
-        <section className="card">
+        {/* ---------- 导入（左列底部） ---------- */}
+        <section className={dragging ? "import import-on" : "import"}>
+          <div className="import-text">
+            <h2 className="card-title">{zh.start.importTitle}</h2>
+            <p className="import-hint">{zh.start.importHint}</p>
+          </div>
+          <button className="btn-primary" onClick={pickFile} disabled={busy}>
+            {zh.start.importButton}
+          </button>
+        </section>
+        </div>
+
+        {/* ---------- 最近文件（右列） ---------- */}
+        <section className="card card-recent">
           <div className="card-head">
             <h2 className="card-title">{zh.start.recent}</h2>
             {recentItems.length > 0 && (
-              <button className="btn-link" onClick={clear}>
-                {zh.start.recentClear}
-              </button>
+              <>
+                {/* 失效记录攒多了难看：给一个只清这些的按钮，别逼人整表清空 */}
+                {recentItems.some((it) => it.missing) && (
+                  <button
+                    className="btn-link"
+                    title="把「文件已不存在」的条目从列表里去掉"
+                    onClick={() => {
+                      recentItems.filter((it) => it.missing).forEach((it) => remove(it.path));
+                    }}
+                  >
+                    清理失效 {recentItems.filter((it) => it.missing).length}
+                  </button>
+                )}
+                <button className="btn-link" onClick={clear}>
+                  {zh.start.recentClear}
+                </button>
+              </>
             )}
           </div>
 
@@ -661,17 +677,6 @@ export default function StartPage({
           )}
         </section>
       </main>
-
-      {/* ---------- 导入 ---------- */}
-      <section className={dragging ? "import import-on" : "import"}>
-        <div className="import-text">
-          <h2 className="card-title">{zh.start.importTitle}</h2>
-          <p className="import-hint">{zh.start.importHint}</p>
-        </div>
-        <button className="btn-primary" onClick={pickFile} disabled={busy}>
-          {zh.start.importButton}
-        </button>
-      </section>
 
       {error && (
         <div className="banner">

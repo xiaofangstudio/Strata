@@ -62,28 +62,56 @@
   box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.24));
 }
 
-/* 浮在工程页上的欢迎窗：是一张"小窗"，不是整屏向导。
-   880 宽会盖掉大半个工作区，用户根本记不住底下是什么界面。 */
+/* 浮在工程页上的欢迎窗：横版长方形，左列新建、右列最近文件（对齐 PS 的欢迎屏） */
 .start.is-overlay .welcome-card {
-  width: min(620px, 92vw);
-  max-height: min(82vh, 700px);
+  width: min(1060px, 92vw);
+  max-height: min(86vh, 720px);
   padding: var(--sp-3);
 }
 
-/* 卡片里的两列压窄一点，别把窗口撑成整屏 */
-.start.is-overlay .start-main {
-  grid-template-columns: minmax(0, 1fr);
+/* 左列（新建 + 导入）窄一些，右列最近文件占住剩下的宽度并自己滚动 */
+.start-col {
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-3);
-  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
 }
 
-/* 浮窗里放不下预览图，让表单独占整行 —— 宽高输入框也就有地方显示数字了 */
+.card-recent {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.card-recent .recent-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 卡片里保持两列：左新建、右最近；窄屏（<940px）由下面的媒体查询退回单列 */
+.start.is-overlay .start-main {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: var(--sp-3);
+  flex: 1;
+  min-height: 0;
+}
+
+/* 浮窗左列只有一半宽，预览图会把宽高输入框挤到只剩两位数，直接让表单独占整行 */
 .start.is-overlay .canvas-body {
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
 }
 
 .start.is-overlay .canvas-preview {
   display: none;
+}
+
+/* 窗口太窄（笔记本分屏 / 小屏）时退回单列，免得两列都挤成一条 */
+@media (max-width: 900px) {
+  .start.is-overlay .start-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .welcome-x {
@@ -651,6 +679,9 @@
   margin-top: 2px;
   font-size: var(--fs-sm);
   color: var(--text-3);
+  /* 两行中文紧贴在一起会显得像压行；行距放宽一点，按词换行 */
+  line-height: 1.7;
+  text-wrap: pretty;
 }
 
 /* ---------- 错误条 ---------- */

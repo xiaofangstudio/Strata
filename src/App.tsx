@@ -61,7 +61,7 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
  * 全部文档关闭后回到开始页面 —— 程序不退出。
  */
 export default function App() {
-  const { mode, skin, setMode, setTheme, toggle } = useTheme();
+  const { skin, setTheme } = useTheme();
   const [docs, setDocs] = useState<StrataDoc[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -827,8 +827,6 @@ export default function App() {
           docs={docs}
           doc={doc}
           info={info}
-          themeMode={mode}
-          onSetTheme={setMode}
           themeSkin={skin}
           onSetThemeId={setTheme}
           onSelectDoc={selectDoc}
@@ -854,8 +852,6 @@ export default function App() {
           <StartPage
             overlay
             info={info}
-            themeMode={mode}
-            onToggleTheme={toggle}
             onOpenDoc={(next) => {
               setWelcomeOpen(false);
               openDoc(next);
@@ -919,8 +915,6 @@ export default function App() {
       {recoveryBanner}
       <StartPage
         info={info}
-        themeMode={mode}
-        onToggleTheme={toggle}
         onOpenDoc={openDoc}
       />
     </>

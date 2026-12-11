@@ -1,6 +1,6 @@
 {
   "name": "strata-mcp",
-  "version": "3.0.19",
+  "version": "3.0.40",
   "private": true,
   "description": "Strata 图像编辑器的 MCP 服务器（零依赖、纯 Node ESM、stdio）",
   "license": "MIT",

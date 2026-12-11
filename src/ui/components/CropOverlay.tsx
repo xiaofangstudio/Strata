@@ -48,6 +48,11 @@ function getSnapshot(): Box | null {
   return snapshot;
 }
 
+/** 给别处（选项条）读当前裁剪框尺寸用；订阅式，框变了会重渲染 */
+export function useCropOverlayBox(): Box | null {
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
 interface Props {
   docW: number;
   docH: number;

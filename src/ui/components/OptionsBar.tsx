@@ -72,6 +72,8 @@ import {
   type SegOption,
 } from "./controls";
 import NumericField from "./NumericField";
+import { CROP_RATIOS, getCropRatioId, setCropRatioId, subscribeCropRatio } from "./cropRatio";
+import { useCropOverlayBox } from "./CropOverlay";
 import ToolIcon from "./ToolIcon";
 import { BrushGalleryButton } from "./BrushGallery";
 import "./OptionsBar.css";
@@ -612,6 +614,46 @@ function StrokeSelect({
         ))}
       </select>
     </span>
+  );
+}
+
+/**
+ * 裁剪「比例」：PS 那排预设（自由 / 原始 / 1:1 / 16:9 …）。
+ *
+ * 选中的比例写进 cropRatio 小仓库，编辑壳拖手柄时直接读它，
+ * 不用把一个数字穿过十几层 props。框已经拖出来时改比例，
+ * 编辑壳会订阅到并在原地围绕中心改形。
+ */
+function CropRatioOptions() {
+  const [id, setId] = useState(() => getCropRatioId());
+  const box = useCropOverlayBox();
+  useEffect(() => subscribeCropRatio(() => setId(getCropRatioId())), []);
+  return (
+    <>
+      <label className="opt">
+        <span className="opt-label">比例</span>
+        <select
+          className="opt-select"
+          value={id}
+          aria-label="裁剪比例"
+          onChange={(e) => setCropRatioId(e.target.value)}
+        >
+          {CROP_RATIOS.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="opt">
+        <span className="opt-label">裁剪尺寸</span>
+        <span className="opt-readonly">
+          {box && box.w >= 1 && box.h >= 1
+            ? `${Math.round(box.w)} × ${Math.round(box.h)} px`
+            : "拖出裁剪框后显示"}
+        </span>
+      </span>
+    </>
   );
 }
 
@@ -1701,12 +1743,7 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
 
   if (tool === "crop") {
     return {
-      main: [
-        <span key="size" className="opt">
-          <span className="opt-label">{zh.options.size}</span>
-          <span className="opt-readonly">{c.docSize}</span>
-        </span>,
-      ],
+      main: [<CropRatioOptions key="ratio" />],
       extra: (
         <>
           <p className="opt-note">{zh.options.cropHint}</p>

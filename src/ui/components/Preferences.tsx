@@ -14,7 +14,8 @@
 import { useState } from "react";
 import { zh, useLang, setLang, resolveLang, LANGUAGES, type ActiveLang } from "../../i18n";
 import { resetPrefs, setPrefs, usePrefs } from "../../stores/prefs";
-import type { ThemeMode } from "../../stores/theme";
+
+
 import { TOOLS, TOOL_GROUPS, type ToolId } from "../../tools/catalog";
 import type { BrushSettings } from "../../engine/paint";
 import {
@@ -58,8 +59,6 @@ interface Props {
   page?: PrefPage;
   onPage?: (p: PrefPage) => void;
   onClose: () => void;
-  themeMode: ThemeMode;
-  onSetTheme: (m: ThemeMode) => void;
   brush: BrushSettings;
   onBrush: (patch: Partial<BrushSettings>) => void;
   /** 工作区页：复位面板布局 */
@@ -184,8 +183,6 @@ export default function Preferences({
   page,
   onPage,
   onClose,
-  themeMode,
-  onSetTheme,
   brush,
   onBrush,
   onResetLayout,
@@ -316,25 +313,6 @@ export default function Preferences({
                 <p className="pref-note">
                   切换后立即生效，并记住你的选择。未翻译的词条会回退到简体中文，保证界面不空。
                 </p>
-              </section>
-              <section className="pref-sec">
-                <h3 className="pref-h">{zh.preferences.theme}</h3>
-                <div className="pref-choice">
-                  {(["light", "dark"] as ThemeMode[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={`pref-card${themeMode === m ? " is-on" : ""}`}
-                      onClick={() => onSetTheme(m)}
-                    >
-                      <span className={`pref-swatch is-${m}`} />
-                      <span className="pref-card-name">
-                        {m === "light" ? zh.theme.light : zh.theme.dark}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <p className="pref-note">{zh.preferences.themeHint}</p>
               </section>
               <section className="pref-sec">
                 <h3 className="pref-h">界面密度</h3>
