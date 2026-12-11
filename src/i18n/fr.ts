@@ -628,6 +628,7 @@ export const fr: Dict = {
     grownEmpty: "Aucune couleur similaire au bord de la sélection pour l'agrandir",
     colorRange: "Sélection créée par couleur",
     subject: "Sujet sélectionné",
+    subjectBusy: "Détection du sujet… (en arrière-plan, la fenêtre reste réactive)",
     subjectEmpty: "Aucun sujet clair trouvé — essayez de sélectionner manuellement",
     sky: "Ciel sélectionné",
     skyEmpty: "Aucune région de ciel trouvée dans l'image",

@@ -628,6 +628,7 @@ export const de: Dict = {
     grownEmpty: "Keine ähnliche Farbe am Auswahlrand zum Vergrößern",
     colorRange: "Auswahl nach Farbe erstellt",
     subject: "Motiv ausgewählt",
+    subjectBusy: "Motiv wird erkannt… (läuft im Hintergrund, das Fenster bleibt bedienbar)",
     subjectEmpty: "Kein klares Motiv gefunden — versuche, manuell auszuwählen",
     sky: "Himmel ausgewählt",
     skyEmpty: "Kein Himmelsbereich im Bild gefunden",

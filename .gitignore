@@ -76,3 +76,5 @@ reference/
 /shots_*.jpg
 /shots_*.png
 /_t*.png
+/_build*.log
+/_s_*.png

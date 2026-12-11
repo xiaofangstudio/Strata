@@ -636,6 +636,7 @@ export const zhCN = {
     grownEmpty: "选区边缘没有相近颜色可扩大",
     colorRange: "已按颜色建立选区",
     subject: "已选取主体",
+    subjectBusy: "正在识别主体…（后台计算，界面不会卡）",
     subjectEmpty: "没找到明确主体，试试手动框选",
     sky: "已选取天空",
     skyEmpty: "画面里没找到天空区域",

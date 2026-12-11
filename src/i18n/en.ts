@@ -631,6 +631,7 @@ export const en: Dict = {
     grownEmpty: "No similar color at the selection edge to grow",
     colorRange: "Selection created by color",
     subject: "Subject selected",
+    subjectBusy: "Finding the subject… (runs in background, the window stays responsive)",
     subjectEmpty: "No clear subject found — try selecting manually",
     sky: "Sky selected",
     skyEmpty: "No sky region found in the image",

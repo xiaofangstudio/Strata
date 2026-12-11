@@ -288,6 +288,11 @@ function maskFrom(w: number, h: number, hit: Uint8Array): HTMLCanvasElement {
   return mask;
 }
 
+/** 把 Worker 传回来的 0/1 命中表落成选区蒙版（供「选取主体」后台线程用）。 */
+export function selectionMaskFromHit(w: number, h: number, hit: Uint8Array): HTMLCanvasElement {
+  return maskFrom(w, h, hit);
+}
+
 /** 色彩范围蒙版（供菜单直接调用）。 */
 export function colorRangeMask(
   surface: HTMLCanvasElement,
@@ -393,7 +398,13 @@ export function subjectGrabcutMask(surface: HTMLCanvasElement): HTMLCanvasElemen
   }
 
   const img: RgbaBuffer = { data: sub, width: sw, height: sh };
-  const result = grabcut(img, trimap, 5);
+  let result: ReturnType<typeof grabcut>;
+  try {
+    result = grabcut(img, trimap, 5);
+  } catch {
+    // 图割在低配机上可能超预算/失败：这一层本来就是兜底，直接放弃让上层换启发式
+    return null;
+  }
   const out = new Uint8Array(w * h);
   let count = 0;
   for (let y = 0; y < h; y += 1) {

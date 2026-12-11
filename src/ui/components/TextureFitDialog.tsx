@@ -9,7 +9,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { readFileBytes } from "../../engine/image";
 import {
   DEFAULT_TEXTURE_FIT,
-  defaultFabricTexture,
+  TEXTURE_PRESETS,
+  texturePreset,
   fitTexture,
   fitTexturePreview,
   type TextureBlend,
@@ -36,8 +37,8 @@ const BLENDS: readonly { id: TextureBlend; label: string }[] = [
 
 export default function TextureFitDialog({ object, layerName, onApply, onClose }: Props) {
   const [s, setS] = useState<TextureFitSettings>({ ...DEFAULT_TEXTURE_FIT });
-  const [texture, setTexture] = useState<HTMLCanvasElement>(() => defaultFabricTexture());
-  const [textureName, setTextureName] = useState("内置细布纹");
+  const [texture, setTexture] = useState<HTMLCanvasElement>(() => texturePreset("fabric"));
+  const [textureName, setTextureName] = useState("细布纹");
   const [err, setErr] = useState<string | null>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
 
@@ -118,21 +119,24 @@ export default function TextureFitDialog({ object, layerName, onApply, onClose }
         <div className="pr-side">
           <section className="pr-group">
             <h4>纹理</h4>
-            <div className="pr-row">
-              <button type="button" className="btn-ghost btn-sm" onClick={() => void pickTexture()}>
-                选择图片…
-              </button>
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                onClick={() => {
-                  setTexture(defaultFabricTexture());
-                  setTextureName("内置细布纹");
-                }}
-              >
-                内置布纹
-              </button>
+            <div className="pr-sky-grid">
+              {TEXTURE_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={textureName === p.label ? "is-on" : ""}
+                  onClick={() => {
+                    setTexture(texturePreset(p.id));
+                    setTextureName(p.label);
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => void pickTexture()}>
+              选择图片…
+            </button>
             <label className="pr-check">
               <input type="checkbox" checked={s.tile} onChange={(e) => patch({ tile: e.target.checked })} />
               <span>平铺（无缝细纹理）</span>

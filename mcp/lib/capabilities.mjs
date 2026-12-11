@@ -76,7 +76,7 @@ export const PROTOCOL_VERSION = "2024-11-05";
 
 /** ServerInfo 名称与版本。 */
 export const SERVER_NAME = "strata";
-export const SERVER_VERSION = "3.0.40";
+export const SERVER_VERSION = "3.0.44";
 
 /* ------------------------------------------------ .strata 工程格式常量 */
 

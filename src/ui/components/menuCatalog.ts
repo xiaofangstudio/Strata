@@ -154,6 +154,7 @@ const LABEL_ZH: Record<string, string> = {
   Brushes: "画笔",
   "Calculations…": "计算…",
   "Camera Raw Filter…": "Camera Raw 滤镜…",
+  "Neural Filters…": "神经滤镜…",
   "Canvas Guides": "画布参考线",
   "Canvas Size…": "画布大小…",
   Cascade: "层叠",

@@ -183,6 +183,7 @@ import {
 import {
   focusMask,
   growByColor,
+  selectionMaskFromHit,
   skyRobustMask,
   subjectSaliencyMask,
 } from "../core/smartSelect";
@@ -595,6 +596,8 @@ import ExportDialog from "./components/ExportDialog";
 import PrintDialog from "./components/PrintDialog";
 import PicturePackageDialog from "./components/PicturePackageDialog";
 import TextureFitDialog from "./components/TextureFitDialog";
+import SkyReplaceDialog from "./components/SkyReplaceDialog";
+import NeuralFiltersDialog from "./components/NeuralFiltersDialog";
 import { encodeCanvas, formatSpec, suggestFileName, type ExportFormat } from "../engine/exportImage";
 import { sendImageToGroma } from "../engine/handoff";
 import DraggableModal from "./components/DraggableModal";
@@ -6158,6 +6161,10 @@ export default function EditorShell({
   const [packageSrc, setPackageSrc] = useState<HTMLCanvasElement | null>(null);
   /** 纹理贴合目标：打开窗时取活动像素层的一份副本，避免边调边改原层。 */
   const [textureTarget, setTextureTarget] = useState<{ surface: HTMLCanvasElement; name: string } | null>(null);
+  /** 天空替换目标：同样取活动像素层副本。 */
+  const [skyTarget, setSkyTarget] = useState<{ surface: HTMLCanvasElement; name: string } | null>(null);
+  /** 滤镜 > 神经滤镜：拿当前像素层的副本开算 */
+  const [neuralTarget, setNeuralTarget] = useState<{ surface: HTMLCanvasElement; name: string } | null>(null);
   /**
    * 导出重入锁。
    *
@@ -8566,6 +8573,7 @@ export default function EditorShell({
           ? ["添加图层蒙版（显示选区）", "layer.layerMask.addSelection"]
           : null,
         ["创建 / 释放剪贴蒙版", "layer.clipping.toggle"],
+        ...(isPixel ? ([["纹理贴合…", "layer.textureFit"]] as const) : []),
         null,
         ["拷贝图层样式", "layer.layerStyle.copy"],
         ["粘贴图层样式", "layer.layerStyle.paste"],
@@ -11454,6 +11462,13 @@ export default function EditorShell({
             run: () => setSkyTarget({ surface: cloneSurface(cur.surface), name: cur.name }),
           };
         }
+        case "filter.neuralFilters": {
+          const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
+          if (!cur || cur.kind !== "pixel" || cur.locked) return undefined;
+          return {
+            run: () => setNeuralTarget({ surface: cloneSurface(cur.surface), name: cur.name }),
+          };
+        }
         case "layer.textureFit": {
           const cur = doc.layers.find((l) => l.id === doc.activeLayerId);
           // 纹理要落在像素上：调整层/组/锁定的层没有可贴的表面
@@ -11684,12 +11699,45 @@ export default function EditorShell({
           if (!subLayer || subLayer.kind !== "pixel") return undefined;
           return {
             run: () => {
-              const next = subjectSaliencyMask(subLayer.surface);
-              if (!next || isSelectionEmpty(next)) {
-                setError(zh.selection.subjectEmpty);
+              // 低配机的痛点：显著性 + 图割在主线程要跑几十秒，窗口直接假死。
+              // 这里整段丢进 Worker，界面照常响应；算完再落选区。
+              const w = subLayer.surface.width;
+              const h = subLayer.surface.height;
+              const ctx = subLayer.surface.getContext("2d", { willReadFrequently: true });
+              if (!ctx) return;
+              // getImageData 本来就是新拷贝，直接把它的 buffer 转移给 Worker，省一次整图复制
+              const img = ctx.getImageData(0, 0, w, h);
+              setToast(zh.selection.subjectBusy);
+              let worker: Worker | null = null;
+              const done = (next: HTMLCanvasElement | null): void => {
+                worker?.terminate();
+                worker = null;
+                if (latestDocRef.current !== doc) return;
+                if (!next || isSelectionEmpty(next)) {
+                  setError(zh.selection.subjectEmpty);
+                  return;
+                }
+                onCommit(setSelection(doc, smoothSelection(next, 2)), zh.selection.subject);
+              };
+              try {
+                worker = new Worker(new URL("../engine/algos/subjectWorker.ts", import.meta.url), { type: "module" });
+              } catch {
+                done(subjectSaliencyMask(subLayer.surface));
                 return;
               }
-              onCommit(setSelection(doc, smoothSelection(next, 2)), zh.selection.subject);
+              worker.onmessage = (e: MessageEvent) => {
+                const hit = (e.data as { hit: Uint8Array | null }).hit;
+                if (!hit) {
+                  done(null);
+                  return;
+                }
+                done(selectionMaskFromHit(w, h, hit));
+              };
+              worker.onerror = () => {
+                // Worker 起不来 / 模块加载失败：退回主线程同步算，至少能用
+                done(subjectSaliencyMask(subLayer.surface));
+              };
+              worker.postMessage({ data: img.data, w, h }, [img.data.buffer]);
             },
           };
         }
@@ -17335,6 +17383,30 @@ export default function EditorShell({
             const layer = { ...createLayer(doc.width, doc.height, label), surface: result };
             onCommit(insertAboveActive(doc, layer), "纹理贴合");
             setTextureTarget(null);
+          }}
+        />
+      )}
+      {skyTarget && (
+        <SkyReplaceDialog
+          object={skyTarget.surface}
+          layerName={skyTarget.name}
+          onClose={() => setSkyTarget(null)}
+          onApply={(result, label) => {
+            const layer = { ...createLayer(doc.width, doc.height, label), surface: result };
+            onCommit(insertAboveActive(doc, layer), "天空替换");
+            setSkyTarget(null);
+          }}
+        />
+      )}
+      {neuralTarget && (
+        <NeuralFiltersDialog
+          object={neuralTarget.surface}
+          layerName={neuralTarget.name}
+          onClose={() => setNeuralTarget(null)}
+          onApply={(result, label) => {
+            const layer = { ...createLayer(doc.width, doc.height, label), surface: result };
+            onCommit(insertAboveActive(doc, layer), "神经滤镜");
+            setNeuralTarget(null);
           }}
         />
       )}

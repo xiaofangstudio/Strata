@@ -1,7 +1,7 @@
 {
   "name": "strata",
   "private": true,
-  "version": "3.0.40",
+  "version": "3.0.44",
   "type": "module",
   "description": "Strata · Windows 优先、全中文、永久免费开源（MIT）的修图与绘画工具",
   "license": "MIT",

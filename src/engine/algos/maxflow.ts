@@ -78,6 +78,11 @@ export function gridMinCut(w: number, h: number, opts: CutOptions): Uint8Array {
   const queue: number[] = [];
   let qh = 0;
   const inQueue = new Uint8Array(N);
+  // 运算预算：低配机上病态图会让 push-relabel 反复重入、队列无限膨胀（最终 RangeError 卡死）。
+  // 超过预算就停手，用当前残余图求 source 侧 —— 仍是合法割，只是不保证最优。
+  const MAX_OPS = 12_000_000;
+  let ops = 0;
+  let aborted = false;
   const push = (e: number, amount: number): void => {
     cap[e] -= amount;
     cap[e ^ 1] += amount;
@@ -99,10 +104,12 @@ export function gridMinCut(w: number, h: number, opts: CutOptions): Uint8Array {
   for (let i = 0; i < n; i += 1) if (excess[i] > EPS) enqueue(i);
 
   while (qh < queue.length) {
+    if (ops > MAX_OPS) { aborted = true; break; }
     const u = queue[qh];
     qh += 1;
     inQueue[u] = 0;
     while (excess[u] > EPS) {
+      if (++ops > MAX_OPS) { aborted = true; break; }
       let pushed = false;
       for (let e = head[u]; e !== -1; e = next[e]) {
         if (cap[e] <= EPS || height[u] !== height[to[e]] + 1) continue;
@@ -123,6 +130,11 @@ export function gridMinCut(w: number, h: number, opts: CutOptions): Uint8Array {
       }
       height[u] = minH + 1;
     }
+  }
+  if (aborted) {
+    // 预算耗尽：别把半截残余图当结果（会出现整张全背景 =「什么都没选中」），
+    // 抛给调用方回退到阈值蒙版：既保结果也保响应。
+    throw new Error("maxflow-budget");
   }
 
   // ---- source side = foreground

@@ -234,3 +234,85 @@ export function fitTexturePreview(
   }
   return fitTexture(small, texture, s);
 }
+
+/** 程序材质库：布/亚麻/皮革/木纹/拉丝金属/纸，全部就地生成，不依赖素材文件。 */
+export type TexturePreset = "fabric" | "linen" | "leather" | "wood" | "metal" | "paper";
+
+export const TEXTURE_PRESETS: readonly { id: TexturePreset; label: string }[] = [
+  { id: "fabric", label: "细布纹" },
+  { id: "linen", label: "粗亚麻" },
+  { id: "leather", label: "皮革" },
+  { id: "wood", label: "木纹" },
+  { id: "metal", label: "拉丝金属" },
+  { id: "paper", label: "纸纹" },
+];
+
+export function texturePreset(kind: TexturePreset, size = 256): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  if (!ctx) return c;
+  if (kind === "fabric") return defaultFabricTexture(size);
+  if (kind === "linen") {
+    ctx.fillStyle = "#8f8a80";
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < size; i += 6) {
+      ctx.fillStyle = "rgba(255,255,255,0.13)";
+      ctx.fillRect(i, 0, 2, size);
+      ctx.fillStyle = "rgba(0,0,0,0.10)";
+      ctx.fillRect(0, i, size, 2);
+    }
+    return c;
+  }
+  if (kind === "leather") {
+    ctx.fillStyle = "#6f5b4c";
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 2600; i += 1) {
+      const x = Math.random() * size;
+      const y = Math.random() * size;
+      const r = Math.random() * 2.4 + 0.4;
+      ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.10)";
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return c;
+  }
+  if (kind === "wood") {
+    for (let y = 0; y < size; y += 1) {
+      const v = 128 + Math.sin(y * 0.06) * 26 + Math.sin(y * 0.21 + 1.7) * 10;
+      ctx.fillStyle = `rgb(${Math.round(v + 26)},${Math.round(v)},${Math.round(v - 34)})`;
+      ctx.fillRect(0, y, size, 1);
+    }
+    for (let i = 0; i < 26; i += 1) {
+      ctx.strokeStyle = "rgba(70,44,24,0.18)";
+      ctx.lineWidth = Math.random() * 1.6 + 0.4;
+      ctx.beginPath();
+      const y0 = Math.random() * size;
+      ctx.moveTo(0, y0);
+      for (let x = 0; x <= size; x += 16) ctx.lineTo(x, y0 + Math.sin(x * 0.05 + i) * 3);
+      ctx.stroke();
+    }
+    return c;
+  }
+  if (kind === "metal") {
+    ctx.fillStyle = "#9aa0a6";
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 900; i += 1) {
+      const y = Math.random() * size;
+      ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
+      ctx.fillRect(0, y, size, Math.random() * 1.2 + 0.3);
+    }
+    return c;
+  }
+  ctx.fillStyle = "#e6e1d6";
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 1500; i += 1) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.35)" : "rgba(120,110,95,0.12)";
+    ctx.fillRect(x, y, Math.random() * 3 + 0.6, Math.random() * 1.2 + 0.4);
+  }
+  return c;
+}

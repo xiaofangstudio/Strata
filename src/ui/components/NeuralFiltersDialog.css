@@ -1,0 +1,99 @@
+/* 神经滤镜面板：左清单 + 中预览 + 右参数 */
+.nfd {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) 268px;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 12px;
+  background: var(--bg-panel);
+}
+
+.nfd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 8px;
+  overflow: auto;
+  background: var(--bg-panel-2, var(--bg-panel));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.nfd-list-head {
+  padding: 4px 6px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.nfd-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nfd-item:hover {
+  background: var(--bg-hover);
+}
+
+.nfd-item.is-on {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.nfd-list-note {
+  margin-top: auto;
+  padding: 8px 6px 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.nfd-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+}
+
+.nfd-stage .pr-preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nfd-stage .pr-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+.nfd-tip p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+
+.nfd-tip .nfd-dim {
+  color: var(--text-dim);
+  opacity: 0.8;
+}

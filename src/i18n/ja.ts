@@ -628,6 +628,7 @@ export const ja: Dict = {
     grownEmpty: "選択範囲の端に拡大できる類似色がありません",
     colorRange: "色で選択範囲を作成しました",
     subject: "被写体を選択しました",
+    subjectBusy: "被写体を検出中…（バックグラウンド処理、画面は固まりません）",
     subjectEmpty: "明確な被写体が見つかりません — 手動で選択してみてください",
     sky: "空を選択しました",
     skyEmpty: "画像に空の領域が見つかりません",

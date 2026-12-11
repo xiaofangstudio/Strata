@@ -73,11 +73,11 @@ function blurLab(lab: Float32Array, w: number, h: number): Float32Array {
   return cur;
 }
 
-/** Dijkstra（超像素图，节点数约几十到几百）。 */
-function dijkstra(src: number, adj: number[][], wt: (a: number, b: number) => number): Float32Array {
+/** 多源 Dijkstra：所有 seed 距离为 0（超像素图，节点数约几十到几百）。 */
+function dijkstraSeeds(adj: number[][], seeds: Uint8Array, wt: (a: number, b: number) => number): Float32Array {
   const d = new Float32Array(adj.length).fill(Infinity);
-  d[src] = 0;
   const done = new Uint8Array(adj.length);
+  for (let i = 0; i < d.length; i += 1) if (seeds[i]) d[i] = 0;
   for (let iter = 0; iter < adj.length; iter += 1) {
     let u = -1;
     let bd = Infinity;
@@ -95,7 +95,7 @@ function dijkstra(src: number, adj: number[][], wt: (a: number, b: number) => nu
 /** 逐像素显著性（0..1）。 */
 export function saliency(d: Uint8ClampedArray, w: number, h: number): Float32Array {
   const lab = rgbaToLabPlanes(d, w, h);
-  const target = Math.min(400, Math.max(16, Math.floor((w * h) / 150)));
+  const target = Math.min(320, Math.max(16, Math.floor((w * h) / 160)));
   const sp = slicLab(lab, w, h, target, 10, 8);
   const n = sp.count;
   if (n <= 1) return new Float32Array(w * h).fill(1);
@@ -138,19 +138,17 @@ export function saliency(d: Uint8ClampedArray, w: number, h: number): Float32Arr
     }
   }
 
-  // BndCon：背景连通越强的区域，背景概率越高。
+  // BndCon：到边框的测地距离越近越像背景。
+  // 只从边框这一组种子跑一次多源 Dijkstra（原先每个超像素各跑一次，O(n) 倍开销，
+  // 这正是大图上「选主体」卡十几秒的根源）；距离越远背景概率越低。
   const wbg = new Float32Array(n);
-  for (let p = 0; p < n; p += 1) {
-    const geo = dijkstra(p, adj, dapp);
-    let area = 0;
-    let len = 0;
-    for (let q = 0; q < n; q += 1) {
-      const s = Math.exp((-geo[q] * geo[q]) / (2 * 10 * 10));
-      area += s;
-      if (border[q]) len += s;
+  {
+    const dist = dijkstraSeeds(adj, border, dapp);
+    const sigma = 10;
+    for (let p = 0; p < n; p += 1) {
+      const d = dist[p] === Infinity ? sigma * 6 : dist[p];
+      wbg[p] = Math.exp(-(d * d) / (2 * sigma * sigma));
     }
-    const bnd = len / Math.max(1e-6, Math.sqrt(area));
-    wbg[p] = 1 - Math.exp((-bnd * bnd) / 2);
   }
   // 背景加权对比度 → 前景线索。
   const wctr = new Float32Array(n);
@@ -169,7 +167,7 @@ export function saliency(d: Uint8ClampedArray, w: number, h: number): Float32Arr
   // 显著图最优化：min Σ wbg s² + Σ wfg(s−1)² + Σ wij(si−sj)²（Gauss–Seidel）。
   const wij: number[][] = adj.map((ns, p) => ns.map((q) => Math.exp(-(dapp(p, q) ** 2) / 200) + 0.1));
   const s = wfg.slice();
-  for (let iter = 0; iter < 200; iter += 1) {
+  for (let iter = 0; iter < 70; iter += 1) {
     for (let p = 0; p < n; p += 1) {
       let num = wfg[p];
       let den = wbg[p] + wfg[p];
@@ -299,7 +297,7 @@ function downsample(img: RgbaBuffer, step: number): RgbaBuffer {
 /** 显著性 + GrabCut 的主体命中表；null 表示没找到主体。 */
 export function subjectSaliencyHit(d: Uint8ClampedArray, w: number, h: number): Uint8Array | null {
   if (w < 8 || h < 8) return null;
-  const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / 110000)));
+  const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / 130000)));
   const sw = Math.ceil(w / step);
   const sh = Math.ceil(h / step);
   const small = downsample({ data: d, width: w, height: h }, step);
@@ -322,9 +320,22 @@ export function subjectSaliencyHit(d: Uint8ClampedArray, w: number, h: number): 
     }
   }
   if (!anyFg) return null;
-  const result = grabcut(small, trimap, 6);
-  const raw = new Uint8Array(sw * sh);
-  for (let i = 0; i < raw.length; i += 1) if (result.trimap[i] === FG || result.trimap[i] === PR_FG) raw[i] = 1;
+  let raw = new Uint8Array(sw * sh);
+  // 图割只在中小网格上值得跑：大网格在低配机上会一路顶到运算预算，
+  // 白等一秒再回退，不如直接用高分辨率显著性阈值（边缘反而更细）。
+  const useGrabcut = sw * sh <= 45000;
+  if (!useGrabcut) {
+    for (let i = 0; i < raw.length; i += 1) if (sal[i] >= t) raw[i] = 1;
+  }
+  try {
+    const result = useGrabcut ? grabcut(small, trimap, 3) : { trimap };
+    if (useGrabcut) {
+      for (let i = 0; i < raw.length; i += 1) if (result.trimap[i] === FG || result.trimap[i] === PR_FG) raw[i] = 1;
+    }
+  } catch {
+    // 低配机 / 病态图上图割可能失败：退回 Otsu 阈值蒙版，保证「选主体」永远有结果。
+    for (let i = 0; i < raw.length; i += 1) if (sal[i] >= t) raw[i] = 1;
+  }
   const fg = fillSmallHoles(keepMainAndNearby(raw, sw, sh), sw, sh);
   let count = 0;
   for (const v of fg) count += v;

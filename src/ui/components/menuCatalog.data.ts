@@ -563,6 +563,7 @@ export const RAW: RawRow[] = [
   ["Filter", "Convert for Smart Filters", "", "filter.convertForSmartFilters"],
   ["Filter", "---", "", "---"],
   ["Filter", "Filter Gallery…", "", "filter.filterGallery"],
+  ["Filter", "Neural Filters…", "", "filter.neuralFilters"],
   ["Filter", "Camera Raw Filter…", "Ctrl+Shift+A", "filter.cameraRaw"],
   ["Filter", "Adaptive Wide Angle…", "Ctrl+Alt+Shift+A", "filter.adaptiveWideAngle"],
   ["Filter", "Lens Correction…", "Ctrl+Shift+R", "filter.lensCorrection"],
