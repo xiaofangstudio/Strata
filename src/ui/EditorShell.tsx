@@ -38,6 +38,7 @@ import { mergeAndTone } from "../engine/algos/hdr";
 import { seamLabels, multiband, type RoiImage } from "../engine/algos/panoramaBlend";
 import { checkPlane, planeFocal, normalizePlane } from "../engine/algos/vanishing";
 import { findPhotos } from "../engine/algos/scancrop";
+import { subjectSaliencyHit } from "../engine/algos/subject";
 import {
   INTENT_LABELS,
   convertDocumentBestEffort,
@@ -186,7 +187,6 @@ import {
   growByColor,
   selectionMaskFromHit,
   skyRobustMask,
-  subjectSaliencyMask,
 } from "../core/smartSelect";
 import {
   findLayers,
@@ -3245,43 +3245,95 @@ export default function EditorShell({
     [doc, onCommit],
   );
 
+  /**
+   * 统一的主体提取入口：先缩到长边 ≤1280 再送 Worker。
+   *
+   * 低配机的真正瓶颈不是 Worker 里的算法，而是主线程这一下：
+   * `getImageData(0,0,4K...)` + 结构化克隆几十 MB 像素，点一下就能愣半分钟。
+   * 主体提取本来也会降采样到 ~13 万像素，先缩图不损精度，主线程拷贝量小一个数量级。
+   */
+  const computeSubjectMask = useCallback(
+    (layer: StrataLayer): Promise<HTMLCanvasElement | null> =>
+      new Promise((resolve) => {
+        const w = layer.surface.width;
+        const h = layer.surface.height;
+        const maxSide = 1280;
+        const k = Math.min(1, maxSide / Math.max(w, h));
+        const sw = Math.max(8, Math.round(w * k));
+        const sh = Math.max(8, Math.round(h * k));
+        const small = createSurface(sw, sh);
+        const sctx = mustCtx(small);
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = "medium";
+        sctx.drawImage(layer.surface, 0, 0, sw, sh);
+        const img = sctx.getImageData(0, 0, sw, sh);
+
+        let worker: Worker | null = null;
+        let settled = false;
+        const cleanup = (): void => {
+          worker?.terminate();
+          worker = null;
+          small.width = 0;
+          small.height = 0;
+        };
+        const finish = (hit: Uint8Array | null): void => {
+          if (settled) return;
+          settled = true;
+          if (!hit) {
+            cleanup();
+            resolve(null);
+            return;
+          }
+          let full: HTMLCanvasElement;
+          if (sw === w && sh === h) {
+            full = selectionMaskFromHit(w, h, hit);
+          } else {
+            full = createSurface(w, h);
+            const fctx = mustCtx(full);
+            fctx.imageSmoothingEnabled = true;
+            fctx.imageSmoothingQuality = "medium";
+            fctx.drawImage(selectionMaskFromHit(sw, sh, hit), 0, 0, w, h);
+          }
+          cleanup();
+          resolve(full);
+        };
+
+        try {
+          worker = new Worker(new URL("../engine/algos/subjectWorker.ts", import.meta.url), { type: "module" });
+        } catch {
+          finish(subjectSaliencyHit(img.data, sw, sh));
+          return;
+        }
+        worker.onmessage = (e: MessageEvent) => {
+          finish((e.data as { hit: Uint8Array | null }).hit);
+        };
+        worker.onerror = () => {
+          // 数据已经 transfer 给 Worker，原 buffer 已 detach；回退只能重新读小图。
+          finish(subjectSaliencyHit(readPixels(small).data, sw, sh));
+        };
+        worker.postMessage({ data: img.data, w: sw, h: sh }, [img.data.buffer]);
+      }),
+    [],
+  );
+
   /** 对象选择工具：点击处所在图层跑一遍主体提取，结果按当前加减模式并入选区。 */
   const runSubjectSelection = useCallback(
     (layerId: string, mode: SelectionMode) => {
       const layer = doc.layers.find((l) => l.id === layerId);
       if (!layer || layer.kind !== "pixel") return;
-      const w = layer.surface.width;
-      const h = layer.surface.height;
-      const ctx = layer.surface.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return;
-      const img = ctx.getImageData(0, 0, w, h);
       setToast(zh.selection.subjectBusy);
-      let worker: Worker | null = null;
-      const done = (next: HTMLCanvasElement | null): void => {
-        worker?.terminate();
-        worker = null;
+      void computeSubjectMask(layer).then((full) => {
         if (latestDocRef.current !== doc) return;
-        if (!next || isSelectionEmpty(next)) {
+        if (!full || isSelectionEmpty(full)) {
           setError(zh.selection.subjectEmpty);
           return;
         }
-        const smoothed = smoothSelection(next, 2);
-        commitSelection(combineSelection(doc.selection, smoothed, mode));
-      };
-      try {
-        worker = new Worker(new URL("../engine/algos/subjectWorker.ts", import.meta.url), { type: "module" });
-      } catch {
-        done(subjectSaliencyMask(layer.surface));
-        return;
-      }
-      worker.onmessage = (e: MessageEvent) => {
-        const hit = (e.data as { hit: Uint8Array | null }).hit;
-        done(hit ? selectionMaskFromHit(w, h, hit) : null);
-      };
-      worker.onerror = () => done(subjectSaliencyMask(layer.surface));
-      worker.postMessage({ data: img.data, w, h }, [img.data.buffer]);
+        commitSelection(combineSelection(doc.selection, smoothSelection(full, 2), mode));
+        full.width = 0;
+        full.height = 0;
+      });
     },
-    [doc, commitSelection],
+    [doc, commitSelection, computeSubjectMask],
   );
 
   /** 多边形套索收尾：顶点闭合成选区（走与自由套索同一条遮罩路）。 */
@@ -4464,7 +4516,10 @@ export default function EditorShell({
             setError(zh.selection.noPixelLayer);
             return;
           }
-          runSubjectSelection(act.id, modeWithMods(e.shiftKey, e.altKey, selectionMode));
+          runSubjectSelection(
+            act.id,
+            modeWithMods(e.shiftKey, e.altKey, selectionMode),
+          );
           return;
         }
         if (tool === "quickSelect") {
@@ -6685,6 +6740,8 @@ export default function EditorShell({
 
   /** 导出对话框开关（选格式 + 质量，确定后才弹系统保存框）。 */
   const [exportOpen, setExportOpen] = useState(false);
+  /** 图层 > 导出为：打开导出窗时锁定的像素层 id */
+  const [layerExportId, setLayerExportId] = useState<string | null>(null);
   /**
    * 打印源：打开打印窗时把整幅画面拼合一次存这里。
    * 之后调纸张/缩放只重排版，不再重新合成图层（大文档合成一次就够贵了）。
@@ -6755,6 +6812,14 @@ export default function EditorShell({
     },
     [doc, docW, docH],
   );
+
+  /**
+   * 快速导出：不经过「导出为」的格式/质量窗，直接按 PNG 原样编码。
+   * 系统保存框仍会问存哪里，这是 PS「快速导出为 PNG」的实际行为。
+   */
+  const quickExportPng = useCallback(() => {
+    void doExport("png", 100);
+  }, [doExport]);
 
   /** 选择清单文件 → 解析校验 → 弹权限确认；确认前绝不注册菜单。 */
   const loadPluginManifest = useCallback(async () => {
@@ -7017,21 +7082,30 @@ export default function EditorShell({
           }
         };
 
-        // ① 原地保存：已有路径且没要求另存/副本。
-        if (mode === "save" && doc.sourcePath) {
+        // ① 原地保存：只有工程 / PSD 能直接写回。
+        //    打开的是 PNG/JPG 时，Ctrl+S 绝不能把工程字节覆盖进图片文件。
+        if (
+          mode === "save" &&
+          doc.sourcePath &&
+          /\.(strata|psd)$/i.test(doc.sourcePath)
+        ) {
           await writeTo(doc.sourcePath);
           onPreview({ ...doc, dirty: false });
           return;
         }
 
         // ② 需要选路径。
+        const canKeepPath =
+          !!doc.sourcePath && /\.(strata|psd)$/i.test(doc.sourcePath);
         const target = await save({
           title: isCopy ? "存储副本" : mode === "as" ? "另存为" : zh.dialog.saveProjectTitle,
           defaultPath: isCopy
             ? `${doc.name} 副本.${STRATA_EXTENSION}`
             : isStrataPath(doc.name)
               ? doc.name
-              : doc.sourcePath || `${doc.name}.${STRATA_EXTENSION}`,
+              : canKeepPath
+                ? doc.sourcePath!
+                : `${doc.name}.${STRATA_EXTENSION}`,
           filters: [
             { name: "Strata 工程", extensions: [STRATA_EXTENSION] },
             { name: "Photoshop PSD", extensions: ["psd"] },
@@ -9114,27 +9188,43 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
   }, [docW, docH, zoom]);
 
   /** 快速导出单个图层为 PNG（Quick Export As PNG）：只画该层自己的像素。 */
-  const doExportLayerPng = useCallback(async () => {
-    const cur = activeLayer(doc);
-    if (!cur || cur.kind !== "pixel") return;
-    try {
-      const target = await save({
-        title: "快速导出为 PNG",
-        defaultPath: `${cur.name}.png`,
-        filters: [{ name: "PNG 图片", extensions: ["png"] }],
-      });
-      if (typeof target !== "string") return;
-      const canvas = createSurface(docW, docH);
-      const c = mustCtx(canvas);
-      c.globalAlpha = cur.opacity / 100;
-      c.drawImage(cur.surface, 0, 0);
-      c.globalAlpha = 1;
-      await writeFileBytes(target, await encodePng(canvas));
-      setToast(zh.editor.exported);
-    } catch (e) {
-      setError(`${zh.error.exportFailed}：${e instanceof Error ? e.message : String(e)}`);
-    }
-  }, [doc, docW, docH]);
+  /**
+   * 导出单个像素层。
+   *
+   * `quick` 直接 PNG；带 format/quality 的是「图层 > 导出为」，
+   * 以前它和快速导出共用一个 PNG 直出函数，格式根本没法选。
+   */
+  const doExportLayer = useCallback(
+    async (format: ExportFormat, quality: number, layerId?: string) => {
+      const cur = layerId
+        ? doc.layers.find((l) => l.id === layerId)
+        : activeLayer(doc);
+      if (!cur || cur.kind !== "pixel") return;
+      try {
+        const spec = formatSpec(format);
+        const target = await save({
+          title: format === "png" ? "快速导出为 PNG" : "导出图层为…",
+          defaultPath: `${cur.name}.${spec.ext}`,
+          filters: [{ name: `${spec.label} 图片`, extensions: [spec.ext] }],
+        });
+        if (typeof target !== "string") return;
+        const canvas = createSurface(docW, docH);
+        const c = mustCtx(canvas);
+        c.globalAlpha = cur.opacity / 100;
+        c.drawImage(cur.surface, 0, 0);
+        c.globalAlpha = 1;
+        await writeFileBytes(target, await encodeCanvas(canvas, format, quality));
+        setToast(`${zh.editor.exported} · ${spec.label}`);
+      } catch (e) {
+        setError(`${zh.error.exportFailed}：${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [doc, docW, docH],
+  );
+
+  const doExportLayerPng = useCallback(() => {
+    void doExportLayer("png", 100);
+  }, [doExportLayer]);
 
   /** 行数组 → 菜单条目：resolve 给不出命令的行照常显示但置灰，不做假可用。 */
   const entriesFromRows = useCallback(
@@ -9546,7 +9636,7 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
         case "file.closeOthers":
           return docs.length > 1 ? { run: closeOthers } : undefined;
         case "file.export.quickExportAsPng":
-          return { run: () => void exportPng(), hint: "Ctrl+Shift+S" };
+          return { run: () => void quickExportPng(), hint: "跳过格式窗，直接存 PNG" };
         case "file.export.quickExportAsJpg":
           return { run: () => void quickExportJpg() };
         case "file.export.pdfPresentation":
@@ -9554,7 +9644,7 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
         case "file.sendToGroma":
           return { run: () => void sendToGroma() };
         case "file.export.exportAs":
-          return { run: () => void exportPng() };
+          return { run: () => void exportPng(), hint: "格式 / 质量可调" };
         case "file.export.psd":
           return { run: () => void exportPsd() };
         case "file.exit":
@@ -12242,8 +12332,12 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
             : undefined;
         case "layer.quickExportAsPng":
           return doc.layers[at]?.kind === "pixel" ? { run: doExportLayerPng } : undefined;
-        case "layer.exportAs":
-          return doc.layers[at]?.kind === "pixel" ? { run: doExportLayerPng } : undefined;
+        case "layer.exportAs": {
+          const layer = doc.layers[at];
+          return layer?.kind === "pixel"
+            ? { run: () => setLayerExportId(layer.id) }
+            : undefined;
+        }
         case "layer.stampVisible":
           return { run: () => onCommit(stampVisible(doc), "盖印可见图层") };
         case "layer.retouch.observationGroup":
@@ -12591,45 +12685,20 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           if (!subLayer || subLayer.kind !== "pixel") return undefined;
           return {
             run: () => {
-              // 低配机的痛点：显著性 + 图割在主线程要跑几十秒，窗口直接假死。
-              // 这里整段丢进 Worker，界面照常响应；算完再落选区。
-              const w = subLayer.surface.width;
-              const h = subLayer.surface.height;
-              const ctx = subLayer.surface.getContext("2d", { willReadFrequently: true });
-              if (!ctx) return;
-              // getImageData 本来就是新拷贝，直接把它的 buffer 转移给 Worker，省一次整图复制
-              const img = ctx.getImageData(0, 0, w, h);
               setToast(zh.selection.subjectBusy);
-              let worker: Worker | null = null;
-              const done = (next: HTMLCanvasElement | null): void => {
-                worker?.terminate();
-                worker = null;
+              void computeSubjectMask(subLayer).then((full) => {
                 if (latestDocRef.current !== doc) return;
-                if (!next || isSelectionEmpty(next)) {
+                if (!full || isSelectionEmpty(full)) {
                   setError(zh.selection.subjectEmpty);
                   return;
                 }
-                onCommit(setSelection(doc, smoothSelection(next, 2)), zh.selection.subject);
-              };
-              try {
-                worker = new Worker(new URL("../engine/algos/subjectWorker.ts", import.meta.url), { type: "module" });
-              } catch {
-                done(subjectSaliencyMask(subLayer.surface));
-                return;
-              }
-              worker.onmessage = (e: MessageEvent) => {
-                const hit = (e.data as { hit: Uint8Array | null }).hit;
-                if (!hit) {
-                  done(null);
-                  return;
-                }
-                done(selectionMaskFromHit(w, h, hit));
-              };
-              worker.onerror = () => {
-                // Worker 起不来 / 模块加载失败：退回主线程同步算，至少能用
-                done(subjectSaliencyMask(subLayer.surface));
-              };
-              worker.postMessage({ data: img.data, w, h }, [img.data.buffer]);
+                onCommit(
+                  setSelection(doc, smoothSelection(full, 2)),
+                  zh.selection.subject,
+                );
+                full.width = 0;
+                full.height = 0;
+              });
             },
           };
         }
@@ -13374,6 +13443,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
     submitInterpretFootage,
     dockOpen,
     exportPng,
+    quickExportPng,
+    doExportLayerPng,
     fg,
     fit,
     freeActive,
@@ -18269,6 +18340,21 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           docDepth={doc.bitsPerChannel}
           onCancel={() => setExportOpen(false)}
           onExport={(format, quality) => void doExport(format, quality)}
+        />
+      )}
+      {layerExportId && (
+        <ExportDialog
+          docName={doc.layers.find((l) => l.id === layerExportId)?.name ?? doc.name}
+          width={doc.width}
+          height={doc.height}
+          defaultFormat={doc.bitsPerChannel === 16 ? "tiff16" : "png"}
+          docDepth={doc.bitsPerChannel}
+          onCancel={() => setLayerExportId(null)}
+          onExport={(format, quality) => {
+            const id = layerExportId;
+            setLayerExportId(null);
+            void doExportLayer(format, quality, id);
+          }}
         />
       )}
       {printSrc && (

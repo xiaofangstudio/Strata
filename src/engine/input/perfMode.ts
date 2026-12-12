@@ -21,7 +21,16 @@ let cached: PerfMode | null = null;
 function read(): PerfMode {
   try {
     const v = localStorage.getItem(KEY);
-    return v === "quality" || v === "fast" || v === "balanced" ? v : "balanced";
+    if (v === "quality" || v === "fast" || v === "balanced") return v;
+    /**
+     * 第一次启动没有偏好时，别一律给「平衡」：
+     * 4 核及以下 / 4GB 内存及以下的机器直接进「性能优先」，
+     * 否则笔刷和选区一交互就掉到个位数帧率（学校机、老笔记本很常见）。
+     */
+    const cores = navigator.hardwareConcurrency ?? 8;
+    const mem =
+      (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+    return cores <= 4 || mem <= 4 ? "fast" : "balanced";
   } catch {
     return "balanced";
   }
