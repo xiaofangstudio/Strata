@@ -14,7 +14,7 @@ const MAIL_OUTLOOK = "xiaofangstudio@outlook.com";
 const QQ_NUMBER = "1079937215";
 
 /** 两种信息浮层：快捷键速览 / 关于 Strata。 */
-export type InfoModalKind = "shortcuts" | "about" | null;
+export type InfoModalKind = "shortcuts" | "about" | "system" | null;
 
 interface Props {
   which: InfoModalKind;
@@ -114,6 +114,48 @@ export default function InfoModals({ which, onClose, info }: Props) {
           </ul>
           <p className="about-disclaimer-full">{zh.about.disclaimerFull}</p>
         </section>
+      </DraggableModal>
+    );
+  }
+
+  if (which === "system") {
+    let gpu = "未检测到 WebGL";
+    try {
+      const c = document.createElement("canvas");
+      const gl = c.getContext("webgl2") ?? c.getContext("webgl");
+      if (gl) {
+        const ext = gl.getExtension("WEBGL_debug_renderer_info");
+        gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+      }
+    } catch {
+      /* 保留降级文案 */
+    }
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const facts = [
+      { k: "产品", v: `${zh.app.name} · v${info?.version ?? "?"}` },
+      { k: "平台", v: info ? platformLabel(info) : navigator.platform },
+      { k: "CPU 线程", v: String(navigator.hardwareConcurrency || "未知") },
+      { k: "设备内存", v: nav.deviceMemory ? `约 ${nav.deviceMemory} GB` : "浏览器未公开" },
+      { k: "屏幕", v: `${screen.width}×${screen.height} @ ${window.devicePixelRatio}x` },
+      { k: "WebGL 渲染器", v: gpu },
+      { k: "User Agent", v: navigator.userAgent },
+    ];
+    return (
+      <DraggableModal id="system"
+        title="系统信息"
+        onClose={onClose}
+        width={620}
+        footer={<button className="btn-primary" onClick={onClose}>关闭</button>}
+      >
+        <p className="modal-lead">排障时把这份信息发给开发者，能省掉一半来回。</p>
+        <dl className="facts">
+          {facts.map((f) => (
+            <div key={f.k} className="fact">
+              <dt>{f.k}</dt>
+              <dd style={{ wordBreak: "break-all" }}>{f.v}</dd>
+            </div>
+          ))}
+        </dl>
       </DraggableModal>
     );
   }

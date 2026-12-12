@@ -76,7 +76,7 @@ export const PROTOCOL_VERSION = "2024-11-05";
 
 /** ServerInfo 名称与版本。 */
 export const SERVER_NAME = "strata";
-export const SERVER_VERSION = "3.0.44";
+export const SERVER_VERSION = "3.0.49";
 
 /* ------------------------------------------------ .strata 工程格式常量 */
 
@@ -621,6 +621,30 @@ export const TOOL_GROUPS = [
  * 顺序与条目逐字对齐 src/tools/catalog.ts 的 TOOLS，中文名取自 i18n.zh-CN 的 tools。
  */
 export const TOOLS = [
+  { id: "quickSelect", label: "快速选择", shortcut: "W", group: "select", ready: true },
+  { id: "magneticLasso", label: "磁性套索", shortcut: "L", group: "select", ready: true },
+  { id: "objectSelect", label: "对象选择", shortcut: "W", group: "select", ready: true },
+  { id: "pathSelect", label: "路径选择", shortcut: "A", group: "shape", ready: true },
+  { id: "directSelect", label: "直接选择", shortcut: "A", group: "shape", ready: true },
+  { id: "freePen", label: "自由钢笔", shortcut: "P", group: "shape", ready: true },
+  { id: "curvaturePen", label: "弯度钢笔", shortcut: "P", group: "shape", ready: true },
+  { id: "typeMask", label: "文字蒙版", shortcut: "T", group: "text", ready: true },
+  { id: "backgroundEraser", label: "背景橡皮擦", shortcut: "E", group: "paint", ready: true },
+  { id: "colorReplace", label: "颜色替换", shortcut: "B", group: "paint", ready: true },
+  { id: "patternStamp", label: "图案图章", shortcut: "S", group: "retouch", ready: true },
+  { id: "spotHeal", label: "污点修复画笔", shortcut: "J", group: "retouch", ready: true },
+  { id: "patch", label: "修补", shortcut: "J", group: "retouch", ready: true },
+  { id: "redEye", label: "红眼", shortcut: "J", group: "retouch", ready: true },
+  { id: "colorSampler", label: "颜色取样器", shortcut: "I", group: "sample", ready: true },
+  { id: "note", label: "注释", shortcut: "I", group: "sample", ready: true },
+  { id: "slice", label: "切片", shortcut: "C", group: "crop", ready: true },
+  { id: "sliceSelect", label: "切片选择", shortcut: "C", group: "crop", ready: true },
+  { id: "roundedRect", label: "圆角矩形", shortcut: "U", group: "shape", ready: true },
+  { id: "polygon", label: "多边形", shortcut: "U", group: "shape", ready: true },
+  { id: "customShape", label: "自定形状", shortcut: "U", group: "shape", ready: true },
+  { id: "artboard", label: "画板", shortcut: "V", group: "transform", ready: true },
+  { id: "frame", label: "框架", shortcut: "K", group: "transform", ready: true },
+  { id: "rotateView", label: "旋转视图", shortcut: "R", group: "transform", ready: true },
   { id: "move", label: "移动", shortcut: "V", group: "transform", ready: true },
   { id: "marquee", label: "矩形选框", shortcut: "M", group: "select", ready: true },
   { id: "ellipse", label: "椭圆选框", shortcut: "M", group: "select", ready: true },

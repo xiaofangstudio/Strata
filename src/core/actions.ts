@@ -13,16 +13,28 @@
  * 不声称能录制任意 UI 操作：面板里列出来的就是全部可录制步骤，绝不放假选项。
  */
 import {
+  addLayer,
   duplicateLayer,
+  flattenImage,
+  groupLayers,
+  mergeDown,
   moveLayer,
+  removeLayer,
   reverseLayerOrder,
   setOpacity,
   translateLayer,
+  ungroupLayers,
 } from "./layerOps";
 import type { StrataDoc } from "./document";
 
 export type ActionStep =
   | { op: "duplicateLayer" }
+  | { op: "addLayer" }
+  | { op: "deleteLayer" }
+  | { op: "mergeDown" }
+  | { op: "flattenImage" }
+  | { op: "groupLayers" }
+  | { op: "ungroupLayers" }
   | { op: "lowerLayer" }
   | { op: "raiseLayer" }
   | { op: "nudge"; dx: number; dy: number }
@@ -73,6 +85,12 @@ export const ACTION_STORAGE_KEY = "strata.actions.v1";
 
 export const ACTION_STEP_LABELS: Record<ActionStep["op"], string> = {
   duplicateLayer: "复制图层",
+  addLayer: "新建图层",
+  deleteLayer: "删除图层",
+  mergeDown: "向下合并",
+  flattenImage: "拼合图像",
+  groupLayers: "图层编组",
+  ungroupLayers: "取消编组",
   lowerLayer: "下移一层",
   raiseLayer: "上移一层",
   nudge: "移动图层",
@@ -91,6 +109,18 @@ export function applyActionStep(doc: StrataDoc, step: ActionStep): StrataDoc {
   switch (step.op) {
     case "duplicateLayer":
       return duplicateLayer(doc);
+    case "addLayer":
+      return addLayer(doc);
+    case "deleteLayer":
+      return removeLayer(doc);
+    case "mergeDown":
+      return mergeDown(doc);
+    case "flattenImage":
+      return flattenImage(doc);
+    case "groupLayers":
+      return groupLayers(doc);
+    case "ungroupLayers":
+      return ungroupLayers(doc);
     case "lowerLayer":
       return moveLayer(doc, -1);
     case "raiseLayer":
@@ -126,6 +156,12 @@ export function parseActionJson(json: string): Action | null {
       const s = item as Record<string, unknown>;
       switch (s.op) {
         case "duplicateLayer":
+        case "addLayer":
+        case "deleteLayer":
+        case "mergeDown":
+        case "flattenImage":
+        case "groupLayers":
+        case "ungroupLayers":
         case "lowerLayer":
         case "raiseLayer":
         case "reverseLayers":

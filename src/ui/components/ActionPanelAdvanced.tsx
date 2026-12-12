@@ -35,6 +35,12 @@ import "./ActionPanelAdvanced.css";
 
 const ACTION_STEPS: ActionStep[] = [
   { op: "duplicateLayer" },
+  { op: "addLayer" },
+  { op: "deleteLayer" },
+  { op: "mergeDown" },
+  { op: "flattenImage" },
+  { op: "groupLayers" },
+  { op: "ungroupLayers" },
   { op: "lowerLayer" },
   { op: "raiseLayer" },
   { op: "nudge", dx: 4, dy: 4 },

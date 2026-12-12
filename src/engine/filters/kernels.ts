@@ -781,10 +781,12 @@ export function pinch(src: RgbaBuffer, amount: number): RgbaBuffer {
 
 /**
  * 查找边缘：亮度图的 Sobel 梯度取反 —— 边缘深色、平坦区留白（PS 同款）。
+ * amount 放大梯度（1–300%），invert=1 时反相成「黑底白线」。
  */
-export function findEdges(src: RgbaBuffer): RgbaBuffer {
+export function findEdges(src: RgbaBuffer, amount = 100, invert = 0): RgbaBuffer {
   const { width: w, height: h, data } = src;
   const out = makeBuffer(w, h);
+  const k = Math.max(0.01, amount / 100);
   const lum = new Float32Array(w * h);
   for (let i = 0; i < w * h; i += 1) {
     const o = i * 4;
@@ -802,8 +804,8 @@ export function findEdges(src: RgbaBuffer): RgbaBuffer {
       const gy =
         -lum[ym * w + xm] - 2 * lum[ym * w + x] - lum[ym * w + xp] +
         lum[yp * w + xm] + 2 * lum[yp * w + x] + lum[yp * w + xp];
-      const g = Math.min(255, Math.hypot(gx, gy));
-      const v = 255 - g;
+      const g = Math.min(255, Math.hypot(gx, gy) * k);
+      const v = invert ? g : 255 - g;
       const o = (y * w + x) * 4;
       out.data[o] = out.data[o + 1] = out.data[o + 2] = v;
       out.data[o + 3] = data[o + 3];
@@ -837,13 +839,14 @@ export function emboss(src: RgbaBuffer, angleDeg: number, height: number, amount
   return out;
 }
 
-/** 曝光过度：超过中灰的通道值取反（底片曝光的近似）。 */
-export function solarize(src: RgbaBuffer): RgbaBuffer {
+/** 曝光过度：超过阈值的通道值取反（底片曝光的近似），阈值可调 1–254。 */
+export function solarize(src: RgbaBuffer, threshold = 128): RgbaBuffer {
   const out = cloneBuffer(src);
   const { data } = out;
+  const t = Math.max(1, Math.min(254, threshold));
   for (let i = 0; i < data.length; i += 4) {
     for (let c = 0; c < 3; c += 1) {
-      if (data[i + c] > 128) data[i + c] = 255 - data[i + c];
+      if (data[i + c] > t) data[i + c] = 255 - data[i + c];
     }
   }
   return out;
@@ -1049,8 +1052,8 @@ export function watercolor(src: RgbaBuffer, smoothing: number): RgbaBuffer {
  * 全部纯函数、可复现（随机源走固定种子），便于 node 环境断言。
  * ================================================================ */
 
-/** 平均：整层填成图像的平均色（PS 模糊 > 平均）。 */
-export function average(src: RgbaBuffer): RgbaBuffer {
+/** 平均：整层填成图像的平均色（PS 模糊 > 平均）。mix 控制填色强度 0–100。 */
+export function average(src: RgbaBuffer, mix = 100): RgbaBuffer {
   const { data, width: w, height: h } = src;
   const n = Math.max(1, w * h);
   let r = 0;
@@ -1067,12 +1070,13 @@ export function average(src: RgbaBuffer): RgbaBuffer {
   g /= n;
   b /= n;
   a /= n;
+  const k = Math.max(0, Math.min(100, mix)) / 100;
   const out = makeBuffer(w, h);
   for (let i = 0; i < out.data.length; i += 4) {
-    out.data[i] = r;
-    out.data[i + 1] = g;
-    out.data[i + 2] = b;
-    out.data[i + 3] = a;
+    out.data[i] = data[i] + (r - data[i]) * k;
+    out.data[i + 1] = data[i + 1] + (g - data[i + 1]) * k;
+    out.data[i + 2] = data[i + 2] + (b - data[i + 2]) * k;
+    out.data[i + 3] = data[i + 3] + (a - data[i + 3]) * k;
   }
   return out;
 }
@@ -1495,21 +1499,23 @@ export function fibers(
   return out;
 }
 
-/** NTSC 色域：压饱和到广播安全范围（PS 视频 > NTSC 颜色）。 */
-export function ntscColors(src: RgbaBuffer): RgbaBuffer {
+/** NTSC 色域：压饱和到广播安全范围（PS 视频 > NTSC 颜色）。strength 0–100 控制压多少。 */
+export function ntscColors(src: RgbaBuffer, strength = 100, threshold = 200): RgbaBuffer {
   const out = cloneBuffer(src);
   const d = out.data;
+  const k = 1 - 0.1 * (Math.max(0, Math.min(100, strength)) / 100);
+  const t = Math.max(0, Math.min(255, threshold));
   for (let i = 0; i < d.length; i += 4) {
     let r = d[i];
     let g = d[i + 1];
     let b = d[i + 2];
     const min = Math.min(r, g, b);
     const max = Math.max(r, g, b);
-    if (max - min > 200) {
+    if (max - min > t) {
       const l = 0.299 * r + 0.587 * g + 0.114 * b;
-      r = l + (r - l) * 0.9;
-      g = l + (g - l) * 0.9;
-      b = l + (b - l) * 0.9;
+      r = l + (r - l) * k;
+      g = l + (g - l) * k;
+      b = l + (b - l) * k;
     }
     d[i] = Math.max(0, Math.min(255, r));
     d[i + 1] = Math.max(0, Math.min(255, g));

@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StrataDoc } from "../../core/document";
 import ActionPanelAdvanced from "./ActionPanelAdvanced";
-import { ADJUST_DEFS, STYLE_DEFS } from "../../core/layer";
+import { ADJUST_DEFS, STYLE_DEFS, createLayer } from "../../core/layer";
 import {
   addAdjustLayer,
   addGradientFillLayer,
@@ -63,7 +63,9 @@ export type PanelKind =
   | "toolPresets"
   | "paths"
   | "actions"
-  | "cloneSource";
+  | "cloneSource"
+  | "libraries"
+  | "threeD";
 
 interface Props {
   kind: PanelKind;
@@ -108,6 +110,8 @@ const TITLES: Record<PanelKind, string> = {
   paths: "路径",
   actions: "动作",
   cloneSource: "仿制源",
+  libraries: "库",
+  threeD: "3D",
 };
 
 /** 内置色板：中性阶 + 品牌蓝 + 常用纯色。 */
@@ -214,6 +218,27 @@ function FrameThumb({ frame }: { frame: HTMLCanvasElement }) {
 /* ---------------------------------------------------------------- 动作面板 */
 /* 高级动作面板（组/按钮模式/对话框/回放/.atn/批处理）独立在 ActionPanelAdvanced。 */
 
+/** 库面板：本地素材（数据 URL）持久化，随点随置入当前文档。 */
+type LibItem = { id: string; name: string; data: string; w: number; h: number };
+const LIB_KEY = "strata.libraries.v1";
+
+function readLib(): LibItem[] {
+  try {
+    const raw = localStorage.getItem(LIB_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(
+      (x): x is LibItem =>
+        Boolean(x) &&
+        typeof (x as LibItem).data === "string" &&
+        typeof (x as LibItem).name === "string",
+    ).slice(0, 40);
+  } catch {
+    return [];
+  }
+}
+
 export default function UtilityPanel({
   kind,
   doc,
@@ -237,6 +262,7 @@ export default function UtilityPanel({
   const [compName, setCompName] = useState("");
   const [tpName, setTpName] = useState("");
   const [tpList, setTpList] = useState<ToolPreset[]>(() => listToolPresets());
+  const [lib, setLib] = useState<LibItem[]>(() => readLib());
   useEffect(() => {
     if (kind !== "toolPresets") return;
     setTpList(listToolPresets());
@@ -880,6 +906,127 @@ export default function UtilityPanel({
             onOpenDoc={onOpenDoc}
           />
         );
+      case "libraries": {
+        const saveActive = () => {
+          if (!layer) return;
+          const c = document.createElement("canvas");
+          c.width = layer.surface.width;
+          c.height = layer.surface.height;
+          const ctx = c.getContext("2d");
+          if (!ctx) return;
+          ctx.drawImage(layer.surface, 0, 0);
+          const data = c.toDataURL("image/webp", 0.92);
+          const next: LibItem[] = [
+            { id: `lib-${Date.now()}`, name: layer.name, data, w: c.width, h: c.height },
+            ...lib,
+          ].slice(0, 40);
+          setLib(next);
+          try {
+            localStorage.setItem(LIB_KEY, JSON.stringify(next));
+          } catch {
+            /* 超出配额时仍保留会话内列表 */
+          }
+        };
+        const place = (it: LibItem) => {
+          const img = new Image();
+          img.onload = () => {
+            const nl = createLayer(doc.width, doc.height, it.name);
+            const ctx = nl.surface.getContext("2d");
+            if (ctx) {
+              const k = Math.min(doc.width / img.width, doc.height / img.height, 1);
+              ctx.drawImage(
+                img,
+                (doc.width - img.width * k) / 2,
+                (doc.height - img.height * k) / 2,
+                img.width * k,
+                img.height * k,
+              );
+            }
+            onApply(
+              { ...doc, layers: [...doc.layers, nl], activeLayerId: nl.id, dirty: true },
+              `从库置入：${it.name}`,
+            );
+          };
+          img.src = it.data;
+        };
+        return (
+          <>
+            <p className="isz-hint">库里存的是本机素材（WebP 数据，最多 40 项），点缩略图直接置入当前文档。</p>
+            <div className="isz-row">
+              <button type="button" className="btn-ghost btn-sm" onClick={saveActive} disabled={!layer}>
+                将当前图层存入库
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  setLib([]);
+                  localStorage.removeItem(LIB_KEY);
+                }}
+              >
+                清空
+              </button>
+            </div>
+            <div className="lib-grid">
+              {lib.map((it) => (
+                <button
+                  type="button"
+                  className="lib-card"
+                  key={it.id}
+                  title={`${it.name} · ${it.w}×${it.h}`}
+                  onClick={() => place(it)}
+                >
+                  <img src={it.data} alt={it.name} />
+                  <span>{it.name}</span>
+                </button>
+              ))}
+              {lib.length === 0 && <p className="isz-hint">库还是空的。选中一个图层，点上面的按钮存进来。</p>}
+            </div>
+          </>
+        );
+      }
+      case "threeD": {
+        const extrude = () => {
+          if (!layer || layer.kind !== "pixel") return;
+          const out = createLayer(doc.width, doc.height, `${layer.name} 3D 挤压`);
+          const ctx = out.surface.getContext("2d");
+          if (!ctx) return;
+          for (let d = 14; d >= 1; d -= 1) {
+            ctx.globalAlpha = 0.85;
+            ctx.drawImage(layer.surface, d * 0.7, d);
+          }
+          ctx.globalAlpha = 1;
+          ctx.drawImage(layer.surface, 0, 0);
+          onApply(
+            { ...doc, layers: [...doc.layers, out], activeLayerId: out.id, dirty: true },
+            "3D 挤压",
+          );
+        };
+        return (
+          <>
+            <p className="isz-hint">
+              轻量 3D：把当前像素层向后偏移叠出一圈厚度，生成独立图层，原层不动。复杂建模请用 Blender。
+            </p>
+            <div className="isz-row">
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                onClick={extrude}
+                disabled={!layer || layer.kind !== "pixel"}
+              >
+                生成 3D 挤压
+              </button>
+            </div>
+            <table className="util-table">
+              <tbody>
+                <tr><th>深度</th><td>14 px</td></tr>
+                <tr><th>方向</th><td>右下 45°</td></tr>
+                <tr><th>输出</th><td>新像素图层</td></tr>
+              </tbody>
+            </table>
+          </>
+        );
+      }
       default:
         return null;
     }

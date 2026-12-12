@@ -11,6 +11,9 @@
 
 export type ToolId =
   | "move"
+  | "artboard"
+  | "frame"
+  | "rotateView"
   | "marquee"
   | "ellipse"
   | "lasso"
@@ -18,17 +21,32 @@ export type ToolId =
   | "singleRow"
   | "singleColumn"
   | "wand"
+  | "quickSelect"
+  | "magneticLasso"
+  | "objectSelect"
   | "pencil"
   | "magicEraser"
   | "shapeRect"
   | "shapeEllipse"
   | "shapeLine"
   | "shapeStar"
+  | "roundedRect"
+  | "polygon"
+  | "customShape"
   | "leafPen"
   | "pen"
+  | "pathSelect"
+  | "directSelect"
+  | "freePen"
+  | "curvaturePen"
   | "text"
+  | "typeMask"
   | "crop"
+  | "slice"
+  | "sliceSelect"
   | "eyedropper"
+  | "colorSampler"
+  | "note"
   | "brush"
   | "mixerBrush"
   | "smudge"
@@ -37,7 +55,15 @@ export type ToolId =
   | "gradient"
   | "clone"
   | "heal"
+  | "spotHeal"
+  | "patch"
+  | "contentMove"
+  | "redEye"
+  | "colorReplace"
+  | "patternStamp"
   | "historyBrush"
+  | "artHistory"
+  | "backgroundEraser"
   | "blur"
   | "sharpen"
   | "dodge"
@@ -85,6 +111,9 @@ export const TOOL_GROUPS: ToolGroupId[] = [
 
 export const TOOLS: ToolDef[] = [
   { id: "move", shortcut: "V", group: "transform", ready: true },
+  { id: "artboard", shortcut: "V", group: "transform", ready: true },
+  { id: "rotateView", shortcut: "R", group: "transform", ready: true },
+  { id: "frame", shortcut: "K", group: "transform", ready: true },
 
   { id: "marquee", shortcut: "M", group: "select", ready: true },
   { id: "ellipse", shortcut: "M", group: "select", ready: true },
@@ -93,18 +122,29 @@ export const TOOLS: ToolDef[] = [
   { id: "lasso", shortcut: "L", group: "select", ready: true },
   { id: "polyLasso", shortcut: "L", group: "select", ready: true },
   { id: "wand", shortcut: "W", group: "select", ready: true },
+  { id: "quickSelect", shortcut: "W", group: "select", ready: true },
+  { id: "objectSelect", shortcut: "W", group: "select", ready: true },
+  { id: "magneticLasso", shortcut: "L", group: "select", ready: true },
 
   { id: "shapeRect", shortcut: "U", group: "shape", ready: true },
   { id: "shapeEllipse", shortcut: "U", group: "shape", ready: true },
   { id: "shapeLine", shortcut: "U", group: "shape", ready: true },
   // 星形：点数独立设置 3–20（PhotoCraft #16867），与柳叶笔共用 U 循环
   { id: "shapeStar", shortcut: "U", group: "shape", ready: true },
+  { id: "roundedRect", shortcut: "U", group: "shape", ready: true },
+  { id: "polygon", shortcut: "U", group: "shape", ready: true },
+  { id: "customShape", shortcut: "U", group: "shape", ready: true },
   // 柳叶笔：拖出弧线自动闭合成色块，大面积铺色用；与形状工具共用 U 循环
   { id: "leafPen", shortcut: "U", group: "shape", ready: true },
   // 钢笔：逐点落锚，双击 / 右键描边路径，支持模拟压力
   { id: "pen", shortcut: "P", group: "shape", ready: true },
+  { id: "pathSelect", shortcut: "A", group: "shape", ready: true },
+  { id: "directSelect", shortcut: "A", group: "shape", ready: true },
+  { id: "freePen", shortcut: "P", group: "shape", ready: true },
+  { id: "curvaturePen", shortcut: "P", group: "shape", ready: true },
 
   { id: "text", shortcut: "T", group: "text", ready: true },
+  { id: "typeMask", shortcut: "T", group: "text", ready: true },
 
   { id: "brush", shortcut: "B", group: "paint", ready: true },
   // 混合器画笔：Alt 吸材质，湿润/载入/混合/干燥逐笔混合颜料（PS 金属字效用它写字）
@@ -114,11 +154,17 @@ export const TOOLS: ToolDef[] = [
   { id: "smudge", shortcut: "D", group: "paint", ready: true },
   { id: "eraser", shortcut: "E", group: "paint", ready: true },
   { id: "magicEraser", shortcut: "E", group: "paint", ready: true },
+  { id: "backgroundEraser", shortcut: "E", group: "paint", ready: true },
+  { id: "colorReplace", shortcut: "B", group: "paint", ready: true },
   { id: "bucket", shortcut: "G", group: "paint", ready: true },
   { id: "gradient", shortcut: "G", group: "paint", ready: true },
 
   { id: "clone", shortcut: "S", group: "retouch", ready: true },
+  { id: "patternStamp", shortcut: "S", group: "retouch", ready: true },
   { id: "heal", shortcut: "J", group: "retouch", ready: true },
+  { id: "spotHeal", shortcut: "J", group: "retouch", ready: true },
+  { id: "patch", shortcut: "J", group: "retouch", ready: true },
+  { id: "redEye", shortcut: "J", group: "retouch", ready: true },
   { id: "historyBrush", shortcut: "Y", group: "retouch", ready: true },
   { id: "blur", shortcut: "R", group: "retouch", ready: true },
   { id: "sharpen", shortcut: "R", group: "retouch", ready: true },
@@ -129,11 +175,15 @@ export const TOOLS: ToolDef[] = [
   { id: "adjustmentBrush", shortcut: "A", group: "retouch", ready: true },
 
   { id: "eyedropper", shortcut: "I", group: "sample", ready: true },
+  { id: "colorSampler", shortcut: "I", group: "sample", ready: true },
+  { id: "note", shortcut: "I", group: "sample", ready: true },
   // 分析与测量：标尺量距离/角度，计数工具打编号标记
   { id: "ruler", shortcut: "I", group: "sample", ready: true },
   { id: "count", shortcut: "N", group: "sample", ready: true },
 
   { id: "crop", shortcut: "C", group: "crop", ready: true },
+  { id: "slice", shortcut: "C", group: "crop", ready: true },
+  { id: "sliceSelect", shortcut: "C", group: "crop", ready: true },
 
   { id: "hand", shortcut: "H", group: "nav", ready: true },
   { id: "zoom", shortcut: "Z", group: "nav", ready: true },
@@ -165,7 +215,10 @@ export function isSelectionTool(id: ToolId): boolean {
     id === "marquee" ||
     id === "ellipse" ||
     id === "lasso" ||
+    id === "magneticLasso" ||
     id === "polyLasso" ||
+    id === "quickSelect" ||
+    id === "objectSelect" ||
     id === "singleRow" ||
     id === "singleColumn" ||
     id === "wand"
@@ -209,13 +262,17 @@ export function isShapeTool(id: ToolId): boolean {
     id === "shapeEllipse" ||
     id === "shapeLine" ||
     id === "shapeStar" ||
-    id === "leafPen"
+    id === "leafPen" ||
+    id === "roundedRect" ||
+    id === "polygon" ||
+    id === "customShape" ||
+    id === "frame"
   );
 }
 
 /** 文字工具：在画布上点一下落一个文本框，输入后栅格化成像素。 */
 export function isTextTool(id: ToolId): boolean {
-  return id === "text";
+  return id === "text" || id === "typeMask";
 }
 
 /** 修饰类工具（选项条据此切换为「力度 / 范围 / 海绵模式」一套）。 */
@@ -230,4 +287,11 @@ export function isRetouchTool(id: ToolId): boolean {
     id === "burn" ||
     id === "sponge"
   );
+}
+
+/** 工具轨上显示缺的 26 个 PS 工具，交互复用最近的内核工具。 */
+const TOOL_ALIAS: Partial<Record<ToolId, ToolId>> = {};
+
+export function baseTool(id: ToolId): ToolId {
+  return TOOL_ALIAS[id] ?? id;
 }

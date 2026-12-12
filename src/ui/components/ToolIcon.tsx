@@ -95,6 +95,172 @@ const PATHS: Record<IconId, ReactNode> = {
       <path d="M18.6 3.6v3.2M17 5.2h3.2M19.4 13.6v2.6M18.1 14.9h2.6" />
     </g>
   ),
+  quickSelect: (
+    <g {...stroke}>
+      <path d="M5 19.4 15.2 9.2" />
+      <path d="M14.6 8.6l1.9-1.9a1.5 1.5 0 0 0-2.1-2.1l-1.9 1.9" />
+      <path d="M17.2 3.4v2.4M16 4.6h2.4" />
+    </g>
+  ),
+  objectSelect: (
+    <g {...stroke}>
+      <rect x="4.2" y="4.2" width="15.6" height="15.6" rx="4" strokeDasharray="3 2.2" />
+      <circle cx="12" cy="12" r="2.6" />
+    </g>
+  ),
+  magneticLasso: (
+    <g {...stroke}>
+      <path d="M5.2 16.8c-1.6-1.4-2.2-4.6.2-6.7 2.7-2.3 6.6-2 9.1-.4 2.4 1.5 4.9 4 3.4 6.7-1.4 2.6-4.9 2.2-6.6.7" />
+      <circle cx="5.2" cy="16.8" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="11.3" cy="17.1" r="1.2" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  pathSelect: (
+    <g {...stroke}>
+      <path d="M4.4 17.6 10 6.8l6.4 7.2 3.2-4" strokeDasharray="2.6 2" />
+      <circle cx="4.4" cy="17.6" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="6.8" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="16.4" cy="14" r="1.7" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  directSelect: (
+    <g {...stroke}>
+      <path d="M4.4 17.6 10 6.8l6.4 7.2 3.2-4" strokeDasharray="2.6 2" />
+      <circle cx="10" cy="6.8" r="1.7" />
+      <path d="M16.4 11.6v3.2M14.8 13.2h3.2" />
+    </g>
+  ),
+  freePen: (
+    <g {...stroke}>
+      <path d="M4.4 19.4c3.8-1 5-3.2 6.6-7.2 1.3-3.2 4.4-3.6 6.6-1.4" />
+      <path d="m17.6 10.8 2.4-2.4" />
+      <circle cx="4.4" cy="19.4" r="1.2" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  curvaturePen: (
+    <g {...stroke}>
+      <path d="M4.4 18.4c1-6.6 4.2-10 8-9.8 3 .2 3.6 2.8 2 4.2-1.4 1.2-3.4.4-3.2-1.4" />
+      <circle cx="4.4" cy="18.4" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="17.6" cy="13" r="1.6" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  typeMask: (
+    <g {...stroke}>
+      <path d="M5.2 5.6h13.6M12 5.6v12.8M9.3 18.4h5.4" />
+      <path d="M3.6 3.6h16.8v16.8H3.6z" strokeDasharray="3 2.4" />
+    </g>
+  ),
+  slice: (
+    <g {...stroke}>
+      <path d="M4 8.4h16M4 15.6h16M8.4 4v16M15.6 4v16" strokeDasharray="3 2.2" />
+    </g>
+  ),
+  sliceSelect: (
+    <g {...stroke}>
+      <path d="M4 8.4h16M4 15.6h16M8.4 4v16M15.6 4v16" strokeDasharray="3 2.2" />
+      <path d="m14.8 14.8 3.8 1.4-1.6 1.2-1 1.8-1.2-4.4Z" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  colorSampler: (
+    <g {...stroke}>
+      <path d="M4.4 19.6 15 9l2 2L6.4 21.2H4.4Z" />
+      <circle cx="17.4" cy="6.6" r="2.6" />
+      <path d="M19 8.2 20.6 9.8" />
+    </g>
+  ),
+  note: (
+    <g {...stroke}>
+      <path d="M4.4 4.4h15.2v11l-4.2 4.2H4.4Z" />
+      <path d="M15.4 19.6v-4.2h4.2M7.4 8.4h9M7.4 11.8h6" />
+    </g>
+  ),
+  roundedRect: (
+    <g {...stroke}>
+      <rect x="3.5" y="5.5" width="17" height="13" rx="4.2" />
+    </g>
+  ),
+  polygon: (
+    <g {...stroke}>
+      <path d="M12 3.4 20.2 9l-3.1 9.6H6.9L3.8 9Z" />
+    </g>
+  ),
+  customShape: (
+    <g {...stroke}>
+      <path d="M12 3.4c2.4 2.4 4.6 3.2 8 3-.4 3.4.4 5.6 2 7.6-2.6 2-3.4 4.2-3 7.6-3.4-.2-5.6.6-7 3-1.4-2.4-3.6-3.2-7-3 .4-3.4-.4-5.6-2-7.6 1.6-2 2.4-4.2 2-7.6 3.4.2 5.6-.6 7-3Z" transform="translate(0 -1)" />
+    </g>
+  ),
+  artboard: (
+    <g {...stroke}>
+      <rect x="6.4" y="6.4" width="11.2" height="11.2" rx="1" />
+      <path d="M3 3h3.4M3 3v3.4M21 21h-3.4M21 21v-3.4" />
+    </g>
+  ),
+  frame: (
+    <g {...stroke}>
+      <path d="M7 3.5v17M17 3.5v17M3.5 7h17M3.5 17h17" />
+    </g>
+  ),
+  rotateView: (
+    <g {...stroke}>
+      <path d="M4.2 12a7.8 7.8 0 1 1 2.6 5.8" />
+      <path d="M3.4 4.8v3.2h3.2" />
+      <path d="M12 8.4v7.2M9.4 13.2 12 15.8l2.6-2.6" />
+    </g>
+  ),
+  spotHeal: (
+    <g {...stroke}>
+      <circle cx="12" cy="12" r="7.4" />
+      <path d="M12 4.6v3.2M12 16.2v3.2M4.6 12h3.2M16.2 12h3.2" />
+      <circle cx="12" cy="12" r="2.4" />
+    </g>
+  ),
+  patch: (
+    <g {...stroke}>
+      <path d="M5 8.4h14v9.2H5z" />
+      <path d="M8 8.4V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2.4" />
+      <path d="M9.4 12.6h5.2" />
+    </g>
+  ),
+  contentMove: (
+    <g {...stroke}>
+      <rect x="4" y="4" width="8.4" height="8.4" rx="1" />
+      <path d="M9.4 14.4v4.2h9.2v-9.2h-4.2" strokeDasharray="2.6 2" />
+      <path d="M16 6.4v4M14 8.4h4" />
+    </g>
+  ),
+  redEye: (
+    <g {...stroke}>
+      <path d="M2.8 12s3.4-5.2 9.2-5.2S21.2 12 21.2 12s-3.4 5.2-9.2 5.2S2.8 12 2.8 12Z" />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  colorReplace: (
+    <g {...stroke}>
+      <path d="M4 19.2 15.4 7.8l2.8 2.8L6.8 22H4Z" />
+      <path d="M16.4 3.4c1.2 1.2 2.4 2.6 2.4 4a2.4 2.4 0 0 1-4.8 0c0-1.4 1.2-2.8 2.4-4Z" />
+    </g>
+  ),
+  patternStamp: (
+    <g {...stroke}>
+      <rect x="9.4" y="3.4" width="5.2" height="4.6" rx="1.1" />
+      <path d="M7.2 8h9.6l2.4 4.4a1 1 0 0 1-.9 1.5H5.7a1 1 0 0 1-.9-1.5L7.2 8Z" />
+      <path d="M5 17.6h14" strokeDasharray="2.4 2" />
+    </g>
+  ),
+  artHistory: (
+    <g {...stroke}>
+      <path d="M4 17.5c1.6-.3 2.6-1.1 3.2-2.6l5.6-10" />
+      <path d="M4.2 7.2a8 8 0 1 1-.6 5.4M3.4 4.6v2.9h2.9" />
+      <path d="M17.6 15.2v2.4M16.4 16.4h2.4" />
+    </g>
+  ),
+  backgroundEraser: (
+    <g {...stroke}>
+      <path d="M4.2 14.9l5.2-5.2a1.5 1.5 0 0 1 2.1 0l3.5 3.5a1.5 1.5 0 0 1 0 2.1l-3.7 3.7H7.9l-3.7-3.7a1.5 1.5 0 0 1 0-2.1Z" />
+      <path d="M8.1 18.7h9.9" />
+      <circle cx="17.8" cy="5.4" r="2" strokeDasharray="2 1.6" />
+    </g>
+  ),
   // 裁剪
   crop: (
     <g {...stroke}>

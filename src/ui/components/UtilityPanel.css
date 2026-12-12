@@ -330,3 +330,9 @@
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+
+.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;margin-top:10px}
+.lib-card{display:flex;flex-direction:column;gap:6px;padding:6px;background:var(--panel-2,#1b1b20);border:1px solid var(--line,#2e2e36);border-radius:6px;color:inherit;cursor:pointer}
+.lib-card:hover{border-color:var(--accent,#6fc0ff)}
+.lib-card img{width:100%;height:72px;object-fit:contain;background:repeating-conic-gradient(#2a2a30 0 25%,#222228 0 50%) 0 0/12px 12px}
+.lib-card span{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

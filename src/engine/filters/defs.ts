@@ -77,6 +77,50 @@ import {
 import { displaceWithMap, glass, reedGlass } from "./glass";
 import { flame, lensFlare, lightingEffects, pictureFrame, tree } from "./renderFx";
 import { adaptiveWideAngle, lensCorrection } from "./lens";
+import {
+  accentedEdges,
+  angledStrokes,
+  basRelief,
+  chalkCharcoal,
+  charcoal,
+  chrome,
+  coloredPencil,
+  conteCrayon,
+  craquelure,
+  crosshatch,
+  cutout,
+  darkStrokes,
+  diffuseGlow,
+  dryBrush,
+  filmGrain,
+  fresco,
+  glowingEdges,
+  graphicPen,
+  inkOutlines,
+  mosaicTiles,
+  neonGlow,
+  notePaper,
+  oceanRipple,
+  paintDaubs,
+  paletteKnife,
+  photocopy,
+  plaster,
+  plasticWrap,
+  posterEdges,
+  reticulation,
+  roughPastels,
+  smudgeStick,
+  spatter,
+  sponge,
+  sprayedStrokes,
+  stainedGlass,
+  stamp,
+  sumiE,
+  texturizer,
+  tornEdges,
+  underpainting,
+  waterPaper,
+} from "./legacyFilters";
 
 /** 一个滤镜参数。与调整层的 AdjustParam 字段语义一致，弹窗直接复用样式。 */
 export interface FilterParam {
@@ -102,6 +146,7 @@ export type FilterGroup =
   | "noise"
   | "pixelate"
   | "distort"
+  | "brushStrokes"
   | "stylize"
   | "sketch"
   | "texture"
@@ -225,15 +270,19 @@ const SHARPEN_DEFS: FilterDef[] = [
     id: "filter.sharpen.sharpen",
     label: "锐化",
     group: "sharpen",
-    params: [],
-    apply: (b) => convolve3x3(b, sharpenKernel(1)),
+    params: [
+      { id: "strength", label: "强度", min: 0.1, max: 10, step: 0.1, dec: 1, def: 1, unit: " 倍" },
+    ],
+    apply: (b, p) => convolve3x3(b, sharpenKernel(p.strength)),
   },
   {
     id: "filter.sharpen.sharpenMore",
     label: "进一步锐化",
     group: "sharpen",
-    params: [],
-    apply: (b) => convolve3x3(b, sharpenKernel(2)),
+    params: [
+      { id: "strength", label: "强度", min: 0.1, max: 10, step: 0.1, dec: 1, def: 2, unit: " 倍" },
+    ],
+    apply: (b, p) => convolve3x3(b, sharpenKernel(p.strength)),
   },
   {
     id: "filter.sharpen.sharpenEdges",
@@ -300,8 +349,10 @@ const NOISE_DEFS: FilterDef[] = [
     id: "filter.noise.despeckle",
     label: "去斑",
     group: "noise",
-    params: [],
-    apply: (b) => median(b, 1),
+    params: [
+      { id: "radius", label: "半径", min: 1, max: 6, step: 1, def: 1, unit: " 像素" },
+    ],
+    apply: (b, p) => median(b, p.radius),
   },
   {
     id: "filter.noise.median",
@@ -434,8 +485,22 @@ const STYLIZE_DEFS: FilterDef[] = [
     id: "filter.stylize.findEdges",
     label: "查找边缘",
     group: "stylize",
-    params: [],
-    apply: (b) => findEdges(b),
+    params: [
+      { id: "amount", label: "数量", min: 1, max: 300, step: 1, def: 100, unit: "%" },
+      {
+        id: "invert",
+        label: "反相",
+        min: 0,
+        max: 1,
+        step: 1,
+        def: 0,
+        choices: [
+          { label: "白底黑线", value: 0 },
+          { label: "黑底白线", value: 1 },
+        ],
+      },
+    ],
+    apply: (b, p) => findEdges(b, p.amount, p.invert),
   },
   {
     id: "filter.stylize.emboss",
@@ -452,8 +517,10 @@ const STYLIZE_DEFS: FilterDef[] = [
     id: "filter.stylize.solarize",
     label: "曝光过度",
     group: "stylize",
-    params: [],
-    apply: (b) => solarize(b),
+    params: [
+      { id: "threshold", label: "阈值", min: 1, max: 254, step: 1, def: 128, unit: " 色阶" },
+    ],
+    apply: (b, p) => solarize(b, p.threshold),
   },
   {
     id: "filter.stylize.wind",
@@ -533,8 +600,10 @@ const BLUR_EXTRA_DEFS: FilterDef[] = [
     id: "filter.blur.average",
     label: "平均",
     group: "blur",
-    params: [],
-    apply: (b) => average(b),
+    params: [
+      { id: "mix", label: "强度", min: 0, max: 100, step: 1, def: 100, unit: "%" },
+    ],
+    apply: (b, p) => average(b, p.mix),
   },
 ];
 
@@ -1247,8 +1316,11 @@ const VIDEO_DEFS: FilterDef[] = [
     id: "filter.video.ntscColors",
     label: "NTSC 颜色",
     group: "video",
-    params: [],
-    apply: (b) => ntscColors(b),
+    params: [
+      { id: "strength", label: "强度", min: 0, max: 100, step: 1, def: 100, unit: "%" },
+      { id: "threshold", label: "阈值", min: 0, max: 255, step: 1, def: 200, unit: " 色阶" },
+    ],
+    apply: (b, p) => ntscColors(b, p.strength, p.threshold),
   },
   {
     id: "filter.video.deInterlace",
@@ -1273,7 +1345,526 @@ const VIDEO_DEFS: FilterDef[] = [
 ];
 
 /** 全部已注册滤镜（试点 3 件 + 第一批 + 二三批 + 第三批补齐）。 */
-/* ---------------------------------------------------------------- 人像修图 */
+/* ═══════════════════════════ 传统滤镜家族：3.0.47 全量补齐 ═══════════════════════════ */
+
+function fp(
+  id: string,
+  label: string,
+  min: number,
+  max: number,
+  step: number,
+  def: number,
+  unit?: string,
+  extra?: Partial<FilterParam>,
+): FilterParam {
+  return { id, label, min, max, step, def, ...(unit ? { unit } : {}), ...extra };
+}
+
+const LEGACY_DEFS: FilterDef[] = [
+  /* ---------------------------------------------------------- Brush Strokes */
+  {
+    id: "filter.brushStrokes.accentedEdges",
+    label: "强化的边缘",
+    group: "brushStrokes",
+    params: [
+      fp("width", "边缘宽度", 1, 14, 1, 2, " 像素"),
+      fp("brightness", "边缘亮度", 0, 100, 1, 50, "%"),
+      fp("smoothness", "平滑度", 1, 15, 1, 5),
+    ],
+    apply: (b, p) => accentedEdges(b, p.width, p.brightness, p.smoothness),
+  },
+  {
+    id: "filter.brushStrokes.angledStrokes",
+    label: "成角的线条",
+    group: "brushStrokes",
+    params: [
+      fp("balance", "方向平衡", -100, 100, 1, 50),
+      fp("length", "描边长度", 1, 50, 1, 10),
+      fp("sharpness", "锐化程度", 0, 20, 1, 3),
+    ],
+    apply: (b, p) => angledStrokes(b, p.balance, p.length, p.sharpness),
+  },
+  {
+    id: "filter.brushStrokes.crosshatch",
+    label: "交叉排线",
+    group: "brushStrokes",
+    params: [
+      fp("length", "描边长度", 1, 50, 1, 9),
+      fp("sharpness", "锐化程度", 0, 20, 1, 6),
+      fp("strength", "强度", 1, 3, 1, 1),
+    ],
+    apply: (b, p) => crosshatch(b, p.length, p.sharpness, p.strength),
+  },
+  {
+    id: "filter.brushStrokes.darkStrokes",
+    label: "深色线条",
+    group: "brushStrokes",
+    params: [
+      fp("balance", "平衡", -100, 100, 1, 0),
+      fp("black", "黑色强度", 0, 100, 1, 50, "%"),
+      fp("white", "白色强度", 0, 100, 1, 50, "%"),
+    ],
+    apply: (b, p) => darkStrokes(b, p.balance, p.black, p.white),
+  },
+  {
+    id: "filter.brushStrokes.inkOutlines",
+    label: "油墨概况",
+    group: "brushStrokes",
+    params: [
+      fp("length", "描边长度", 1, 50, 1, 10),
+      fp("dark", "深色强度", 0, 100, 1, 50, "%"),
+      fp("light", "浅色强度", 0, 100, 1, 50, "%"),
+    ],
+    apply: (b, p) => inkOutlines(b, p.length, p.dark, p.light),
+  },
+  {
+    id: "filter.brushStrokes.spatter",
+    label: "喷溅",
+    group: "brushStrokes",
+    params: [
+      fp("radius", "喷溅半径", 1, 25, 1, 10),
+      fp("smoothness", "平滑度", 1, 15, 1, 5),
+    ],
+    apply: (b, p) => spatter(b, p.radius, p.smoothness),
+  },
+  {
+    id: "filter.brushStrokes.sprayedStrokes",
+    label: "喷色描边",
+    group: "brushStrokes",
+    params: [
+      fp("length", "描边长度", 1, 50, 1, 12),
+      fp("radius", "喷溅半径", 1, 25, 1, 7),
+      fp("direction", "方向", 0, 2, 1, 1, undefined, {
+        choices: [
+          { label: "右倾斜", value: 0 },
+          { label: "水平", value: 1 },
+          { label: "左倾斜", value: 2 },
+        ],
+      }),
+    ],
+    apply: (b, p) => sprayedStrokes(b, p.length, p.radius, p.direction),
+  },
+  {
+    id: "filter.brushStrokes.sumiE",
+    label: "烟灰墨",
+    group: "brushStrokes",
+    params: [
+      fp("width", "描边宽度", 3, 15, 1, 6),
+      fp("pressure", "描边压力", 0, 15, 1, 3),
+      fp("contrast", "对比度", 0, 100, 1, 50, "%"),
+    ],
+    apply: (b, p) => sumiE(b, p.width, p.pressure, p.contrast),
+  },
+
+  /* ---------------------------------------------------------------- Artistic */
+  {
+    id: "filter.artistic.coloredPencil",
+    label: "彩色铅笔",
+    group: "artistic",
+    params: [
+      fp("width", "铅笔宽度", 1, 24, 1, 6),
+      fp("pressure", "描边压力", 0, 100, 1, 50, "%"),
+      fp("brightness", "纸张亮度", 0, 50, 1, 25),
+    ],
+    apply: (b, p) => coloredPencil(b, p.width, p.pressure, p.brightness),
+  },
+  {
+    id: "filter.artistic.cutout",
+    label: "剪贴画",
+    group: "artistic",
+    params: [
+      fp("levels", "色阶数", 2, 8, 1, 4),
+      fp("simplicity", "边缘简化度", 0, 10, 1, 4),
+      fp("fidelity", "边缘逼真度", 0, 10, 1, 5),
+    ],
+    apply: (b, p) => cutout(b, p.levels, p.simplicity, p.fidelity),
+  },
+  {
+    id: "filter.artistic.dryBrush",
+    label: "干画笔",
+    group: "artistic",
+    params: [
+      fp("size", "画笔大小", 1, 50, 1, 10),
+      fp("detail", "画笔细节", 0, 10, 1, 5),
+      fp("texture", "纹理", 1, 3, 1, 2),
+    ],
+    apply: (b, p) => dryBrush(b, p.size, p.detail, p.texture),
+  },
+  {
+    id: "filter.artistic.filmGrain",
+    label: "胶片颗粒",
+    group: "artistic",
+    params: [
+      fp("grain", "颗粒", 0, 20, 1, 8),
+      fp("highlight", "高光区域", 0, 100, 1, 50),
+      fp("intensity", "强度", 0, 100, 1, 50, "%"),
+    ],
+    apply: (b, p) => filmGrain(b, p.grain, p.highlight, p.intensity),
+  },
+  {
+    id: "filter.artistic.fresco",
+    label: "壁画",
+    group: "artistic",
+    params: [
+      fp("size", "画笔大小", 1, 50, 1, 10),
+      fp("detail", "画笔细节", 0, 10, 1, 5),
+      fp("texture", "纹理", 1, 3, 1, 2),
+    ],
+    apply: (b, p) => fresco(b, p.size, p.detail, p.texture),
+  },
+  {
+    id: "filter.artistic.neonGlow",
+    label: "霓虹灯光",
+    group: "artistic",
+    params: [
+      fp("size", "发光大小", 1, 24, 1, 8),
+      fp("brightness", "发光亮度", 0, 100, 1, 50, "%"),
+      fp("hue", "发光色相", 0, 360, 1, 210, "°"),
+    ],
+    apply: (b, p) => neonGlow(b, p.size, p.brightness, p.hue),
+  },
+  {
+    id: "filter.artistic.paintDaubs",
+    label: "绘画涂抹",
+    group: "artistic",
+    params: [
+      fp("size", "画笔大小", 1, 50, 1, 10),
+      fp("type", "画笔类型", 0, 2, 1, 1, undefined, {
+        choices: [
+          { label: "简单", value: 0 },
+          { label: "简易", value: 1 },
+          { label: "涂抹", value: 2 },
+        ],
+      }),
+      fp("sharpness", "锐化程度", 0, 40, 1, 10),
+    ],
+    apply: (b, p) => paintDaubs(b, p.size, p.type, p.sharpness),
+  },
+  {
+    id: "filter.artistic.paletteKnife",
+    label: "调色刀",
+    group: "artistic",
+    params: [
+      fp("size", "描边大小", 1, 50, 1, 12),
+      fp("detail", "描边细节", 0, 10, 1, 5),
+      fp("softness", "软化度", 0, 10, 1, 3),
+    ],
+    apply: (b, p) => paletteKnife(b, p.size, p.detail, p.softness),
+  },
+  {
+    id: "filter.artistic.plasticWrap",
+    label: "塑料包装",
+    group: "artistic",
+    params: [
+      fp("highlight", "高光强度", 0, 20, 1, 10),
+      fp("detail", "细节", 0, 15, 1, 5),
+      fp("smoothness", "平滑度", 0, 15, 1, 5),
+    ],
+    apply: (b, p) => plasticWrap(b, p.highlight, p.detail, p.smoothness),
+  },
+  {
+    id: "filter.artistic.posterEdges",
+    label: "海报边缘",
+    group: "artistic",
+    params: [
+      fp("thickness", "边缘厚度", 0, 10, 1, 3),
+      fp("intensity", "边缘强度", 0, 10, 1, 5),
+      fp("posterization", "海报化", 2, 8, 1, 4),
+    ],
+    apply: (b, p) => posterEdges(b, p.thickness, p.intensity, p.posterization),
+  },
+  {
+    id: "filter.artistic.roughPastels",
+    label: "粗糙蜡笔",
+    group: "artistic",
+    params: [
+      fp("length", "描边长度", 0, 50, 1, 10),
+      fp("detail", "描边细节", 0, 20, 1, 8),
+      fp("texture", "纹理", 1, 4, 1, 1),
+      fp("scaling", "缩放", 50, 200, 1, 100, "%"),
+      fp("relief", "凸现", 0, 50, 1, 20),
+    ],
+    apply: (b, p) => roughPastels(b, p.length, p.detail, p.texture, p.scaling, p.relief),
+  },
+  {
+    id: "filter.artistic.smudgeStick",
+    label: "涂抹棒",
+    group: "artistic",
+    params: [
+      fp("length", "描边长度", 1, 50, 1, 10),
+      fp("highlight", "高光区域", 0, 50, 1, 10),
+      fp("intensity", "强度", 0, 10, 1, 5),
+    ],
+    apply: (b, p) => smudgeStick(b, p.length, p.highlight, p.intensity),
+  },
+  {
+    id: "filter.artistic.sponge",
+    label: "海绵",
+    group: "artistic",
+    params: [
+      fp("size", "画笔大小", 0, 25, 1, 10),
+      fp("definition", "清晰度", 0, 25, 1, 10),
+      fp("smoothness", "平滑度", 0, 15, 1, 5),
+    ],
+    apply: (b, p) => sponge(b, p.size, p.definition, p.smoothness),
+  },
+  {
+    id: "filter.artistic.underpainting",
+    label: "底纹效果",
+    group: "artistic",
+    params: [
+      fp("size", "画笔大小", 1, 50, 1, 12),
+      fp("coverage", "纹理覆盖", 0, 100, 1, 60, "%"),
+      fp("texture", "纹理", 1, 4, 1, 2),
+    ],
+    apply: (b, p) => underpainting(b, p.size, p.coverage, p.texture),
+  },
+
+  /* ----------------------------------------------------------------- Sketch */
+  {
+    id: "filter.sketch.basRelief",
+    label: "基底凸现",
+    group: "sketch",
+    params: [
+      fp("detail", "细节", 1, 15, 1, 5),
+      fp("smoothness", "平滑度", 1, 15, 1, 5),
+      fp("light", "光照方向", 0, 360, 1, 135, "°"),
+    ],
+    apply: (b, p) => basRelief(b, p.detail, p.smoothness, p.light),
+  },
+  {
+    id: "filter.sketch.chalkCharcoal",
+    label: "粉笔和炭笔",
+    group: "sketch",
+    params: [
+      fp("charcoal", "炭笔区", 0, 12, 1, 6),
+      fp("chalk", "粉笔区", 0, 12, 1, 6),
+      fp("pressure", "描边压力", 0, 5, 1, 1),
+    ],
+    apply: (b, p) => chalkCharcoal(b, p.charcoal, p.chalk, p.pressure),
+  },
+  {
+    id: "filter.sketch.charcoal",
+    label: "炭笔",
+    group: "sketch",
+    params: [
+      fp("thickness", "炭笔粗细", 1, 24, 1, 6),
+      fp("detail", "细节", 0, 10, 1, 5),
+      fp("balance", "明暗平衡", 0, 100, 1, 50),
+    ],
+    apply: (b, p) => charcoal(b, p.thickness, p.detail, p.balance),
+  },
+  {
+    id: "filter.sketch.chrome",
+    label: "铬黄",
+    group: "sketch",
+    params: [
+      fp("detail", "细节", 0, 10, 1, 5),
+      fp("smoothness", "平滑度", 0, 10, 1, 5),
+    ],
+    apply: (b, p) => chrome(b, p.detail, p.smoothness),
+  },
+  {
+    id: "filter.sketch.conteCrayon",
+    label: "康泰克蜡笔",
+    group: "sketch",
+    params: [
+      fp("foreground", "前景色阶", 0, 15, 1, 8),
+      fp("background", "背景色阶", 0, 15, 1, 8),
+      fp("texture", "纹理", 1, 4, 1, 2),
+    ],
+    apply: (b, p) => conteCrayon(b, p.foreground, p.background, p.texture),
+  },
+  {
+    id: "filter.sketch.graphicPen",
+    label: "绘图笔",
+    group: "sketch",
+    params: [
+      fp("length", "描边长度", 1, 50, 1, 15),
+      fp("balance", "明暗平衡", 0, 100, 1, 50),
+      fp("direction", "描边方向", 0, 4, 1, 2, undefined, {
+        choices: [
+          { label: "右对角", value: 0 },
+          { label: "水平", value: 1 },
+          { label: "左对角", value: 2 },
+          { label: "垂直", value: 3 },
+          { label: "右对角", value: 4 },
+        ],
+      }),
+    ],
+    apply: (b, p) => graphicPen(b, p.length, p.balance, p.direction),
+  },
+  {
+    id: "filter.sketch.notePaper",
+    label: "便条纸",
+    group: "sketch",
+    params: [
+      fp("balance", "图像平衡", 0, 25, 1, 12),
+      fp("graininess", "粒度", 0, 20, 1, 10),
+      fp("relief", "凸现", 0, 25, 1, 10),
+    ],
+    apply: (b, p) => notePaper(b, p.balance, p.graininess, p.relief),
+  },
+  {
+    id: "filter.sketch.photocopy",
+    label: "影印",
+    group: "sketch",
+    params: [
+      fp("detail", "细节", 1, 24, 1, 8),
+      fp("darkness", "暗度", 0, 50, 1, 20),
+    ],
+    apply: (b, p) => photocopy(b, p.detail, p.darkness),
+  },
+  {
+    id: "filter.sketch.plaster",
+    label: "塑料效果",
+    group: "sketch",
+    params: [
+      fp("balance", "图像平衡", 0, 50, 1, 20),
+      fp("smoothness", "平滑度", 0, 20, 1, 10),
+      fp("light", "光照方向", 0, 360, 1, 135, "°"),
+    ],
+    apply: (b, p) => plaster(b, p.balance, p.smoothness, p.light),
+  },
+  {
+    id: "filter.sketch.reticulation",
+    label: "网状",
+    group: "sketch",
+    params: [
+      fp("density", "密度", 0, 50, 1, 20),
+      fp("foreground", "前景色阶", 0, 50, 1, 20),
+      fp("background", "背景色阶", 0, 50, 1, 20),
+    ],
+    apply: (b, p) => reticulation(b, p.density, p.foreground, p.background),
+  },
+  {
+    id: "filter.sketch.stamp",
+    label: "图章",
+    group: "sketch",
+    params: [
+      fp("balance", "明暗平衡", 0, 50, 1, 20),
+      fp("smoothness", "平滑度", 0, 50, 1, 10),
+    ],
+    apply: (b, p) => stamp(b, p.balance, p.smoothness),
+  },
+  {
+    id: "filter.sketch.tornEdges",
+    label: "撕边",
+    group: "sketch",
+    params: [
+      fp("balance", "图像平衡", 0, 50, 1, 25),
+      fp("smoothness", "平滑度", 0, 20, 1, 10),
+      fp("contrast", "对比度", 0, 50, 1, 20),
+    ],
+    apply: (b, p) => tornEdges(b, p.balance, p.smoothness, p.contrast),
+  },
+  {
+    id: "filter.sketch.waterPaper",
+    label: "水彩画纸",
+    group: "sketch",
+    params: [
+      fp("fiber", "纤维长度", 1, 50, 1, 15),
+      fp("brightness", "亮度", 0, 100, 1, 60, "%"),
+      fp("contrast", "对比度", 0, 100, 1, 50, "%"),
+    ],
+    apply: (b, p) => waterPaper(b, p.fiber, p.brightness, p.contrast),
+  },
+
+  /* ---------------------------------------------------------------- Texture */
+  {
+    id: "filter.texture.craquelure",
+    label: "龟裂缝",
+    group: "texture",
+    params: [
+      fp("spacing", "裂缝间距", 4, 100, 1, 20, " 像素"),
+      fp("depth", "裂缝深度", 0, 10, 1, 3),
+      fp("brightness", "裂缝亮度", 0, 10, 1, 5),
+    ],
+    apply: (b, p) => craquelure(b, p.spacing, p.depth, p.brightness),
+  },
+  {
+    id: "filter.texture.mosaicTiles",
+    label: "马赛克拼贴",
+    group: "texture",
+    params: [
+      fp("size", "拼贴大小", 2, 100, 1, 12, " 像素"),
+      fp("grout", "缝隙宽度", 0, 10, 1, 2, " 像素"),
+      fp("lighten", "加亮缝隙", 0, 1, 1, 0, undefined, {
+        choices: [
+          { label: "关", value: 0 },
+          { label: "开", value: 1 },
+        ],
+      }),
+    ],
+    apply: (b, p) => mosaicTiles(b, p.size, p.grout, p.lighten > 0.5),
+  },
+  {
+    id: "filter.texture.stainedGlass",
+    label: "染色玻璃",
+    group: "texture",
+    params: [
+      fp("cell", "单元格大小", 4, 100, 1, 20, " 像素"),
+      fp("border", "边框粗细", 0, 20, 1, 4),
+      fp("light", "光照强度", 0, 10, 1, 3),
+    ],
+    apply: (b, p) => stainedGlass(b, p.cell, p.border, p.light),
+  },
+  {
+    id: "filter.texture.texturizer",
+    label: "纹理化",
+    group: "texture",
+    params: [
+      fp("texture", "纹理", 1, 4, 1, 2, undefined, {
+        choices: [
+          { label: "砖形", value: 1 },
+          { label: "麻布", value: 2 },
+          { label: "画布", value: 3 },
+          { label: "砂岩", value: 4 },
+        ],
+      }),
+      fp("scaling", "缩放", 50, 200, 1, 100, "%"),
+      fp("relief", "凸现", 0, 50, 1, 20),
+      fp("light", "光照方向", 0, 8, 1, 4),
+    ],
+    apply: (b, p) => texturizer(b, p.texture, p.scaling, p.relief, p.light),
+  },
+
+  /* ---------------------------------------------------- Stylize / Distort */
+  {
+    id: "filter.stylize.glowingEdges",
+    label: "照亮边缘",
+    group: "stylize",
+    params: [
+      fp("width", "边缘宽度", 1, 14, 1, 2),
+      fp("brightness", "边缘亮度", 0, 20, 1, 6),
+      fp("smoothness", "平滑度", 1, 15, 1, 5),
+    ],
+    apply: (b, p) => glowingEdges(b, p.width, p.brightness, p.smoothness),
+  },
+  {
+    id: "filter.distort.diffuseGlow",
+    label: "扩散亮光",
+    group: "distort",
+    params: [
+      fp("grain", "粒度", 0, 10, 1, 6),
+      fp("glow", "发光量", 0, 20, 1, 10),
+      fp("clear", "清除数量", 0, 20, 1, 0),
+    ],
+    apply: (b, p) => diffuseGlow(b, p.grain, p.glow, p.clear),
+  },
+  {
+    id: "filter.distort.oceanRipple",
+    label: "海洋波纹",
+    group: "distort",
+    params: [
+      fp("size", "波纹大小", 1, 15, 1, 9),
+      fp("magnitude", "波纹幅度", 0, 20, 1, 5),
+    ],
+    apply: (b, p) => oceanRipple(b, p.size, p.magnitude),
+  },
+];
+
+
 
 const RETOUCH_DEFS: FilterDef[] = [
   {
@@ -1301,6 +1892,7 @@ const RETOUCH_DEFS: FilterDef[] = [
 
 export const FILTER_DEFS: readonly FilterDef[] = [
   ...RETOUCH_DEFS,
+  ...LEGACY_DEFS,
   ...BLUR_DEFS,
   ...BLUR_EXTRA_DEFS,
   ...BLUR_ADVANCED_DEFS,

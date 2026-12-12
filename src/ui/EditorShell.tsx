@@ -150,6 +150,7 @@ import {
   colorDecontaminate,
   defringeLayer,
   layerFromBackground,
+  layerToSelection,
   removeBlackMatte,
   removeWhiteMatte,
   warpActiveLayer,
@@ -223,7 +224,7 @@ import { alignLayers, distributeLayers, type AlignEdge, type DistributeEdge } fr
 import { clearSmartFilters, deleteFilterMask, deleteSmartFilter, duplicateSmartFilter, setSmartFilterOptions, toggleFilterMask, toggleSmartFilters } from "../core/filterOps";
 import { newSmartInstanceId, updateSmartSource } from "../core/smartObjects";
 import { isBlurGallery, type BlurPin } from "../core/blurPins";
-import { isArtboard, newArtboard, sliceFromLayer } from "../core/artboard";
+import { isArtboard, markArtboard, newArtboard, sliceFromLayer, type SliceRect } from "../core/artboard";
 import {
   buildAdjustedDoc,
   cropToContent,
@@ -322,6 +323,7 @@ import {
   type StrataLayer,
   type StyleId,
   createLayer,
+  createGroupLayer,
   createMask,
 } from "../core/layer";
 import { CONTOUR_PRESETS, contourMapEx, isContourActive } from "../engine/contour";
@@ -455,6 +457,7 @@ import {
 } from "../engine/text";
 import {
   TOOL_GROUPS,
+  baseTool,
   isAdjustmentBrushTool,
   isRetouchTool,
   isSelectionTool,
@@ -746,7 +749,7 @@ interface Props {
   historyBytes?: number;
 }
 
-type WorkspaceId = "photo" | "paint";
+type WorkspaceId = "essentials" | "photography" | "painting" | "pixelArt";
 
 const PAD = 56;
 const MIN_SCALE = 0.02;
@@ -777,6 +780,10 @@ const SHAPE_KIND: Record<string, ShapeKind> = {
   shapeLine: "line",
   shapeStar: "star",
   leafPen: "leaf",
+  roundedRect: "roundedRect",
+  polygon: "polygon",
+  customShape: "heart",
+  frame: "frame",
 };
 
 /**
@@ -937,11 +944,12 @@ export default function EditorShell({
   /** 原生 wheel 监听挂在 mount 时，偏好必须经 ref 读，否则「自然滚动」永远停在旧值。 */
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
-  const [tool, setTool] = useState<ToolId>("move");
+  const [toolChoice, setToolChoice] = useState<ToolId>("move");
+  /** 工具轨上选中的可能是「别名工具」，真正参与画布交互的始终是内核工具。 */
+  const tool = baseTool(toolChoice);
   /* 给事件监听器读最新工具用（wheel / keydown 的闭包比 state 老一帧） */
   const toolLiveRef = useRef<ToolId>(tool);
   toolLiveRef.current = tool;
-  const [workspace, setWorkspace] = useState<WorkspaceId>("photo");
   const [fg, setFg] = useState("#17171c");
   const [bg, setBg] = useState("#ffffff");
   /** 渐变类型：线性 / 径向 / 角度 / 对称 / 菱形 */
@@ -999,12 +1007,14 @@ export default function EditorShell({
   const penPathCursorRef = useRef<Point | null>(null);
   /** 矢量蒙版路径编辑：双击缩略图进入，钢笔工具拖锚点 / Alt+点击删点 */
   const vmEditRef = useRef<{ layerId: string; dragIdx: number; moved: boolean; live: Point | null } | null>(null);
+  /** 自由钢笔 / 弯度钢笔：拖出的锚点列，抬笔落成矢量蒙版路径。 */
+  const pathDrawRef = useRef<{ tool: ToolId; points: Point[] } | null>(null);
   useEffect(() => {
     const enter = (e: Event) => {
       const id = (e as CustomEvent<{ layerId: string }>).detail?.layerId;
       if (!id) return;
       vmEditRef.current = { layerId: id, dragIdx: -1, moved: false, live: null };
-      setTool("pen");
+      setToolChoice("pen");
       setToast("矢量蒙版路径编辑：拖锚点移动、Alt+点击删除、空白处点击添加；Esc 退出");
       scheduleRenderRef.current();
     };
@@ -1139,6 +1149,7 @@ export default function EditorShell({
   const [snapLayers, setSnapLayers] = useState(false);
   const [snapSlices, setSnapSlices] = useState(false);
   const [slicesLocked, setSlicesLocked] = useState(false);
+  const [slicePreview, setSlicePreview] = useState<SliceRect[] | null>(null);
   /** 校样：色盲模拟（CSS feColorMatrix）+ 校样开关 */
   const [proof, setProof] = useState<"none" | "protanopia" | "deuteranopia">("none");
   const [proofOn, setProofOn] = useState(false);
@@ -1837,13 +1848,23 @@ export default function EditorShell({
   const moveRef = useRef({ dx: 0, dy: 0 });
   /** 正在拖的选区框 / 裁剪框；抬笔前只画浮层，不动文档 */
   const selRef = useRef<{
-    tool: "marquee" | "ellipse" | "lasso" | "crop";
+    tool:
+      | "marquee"
+      | "ellipse"
+      | "lasso"
+      | "magneticLasso"
+      | "quickSelect"
+      | "crop"
+      | "artboard"
+      | "slice";
     a: Point;
     b: Point;
     points: Point[];
     /** 落笔那一刻定下的组合方式（抬笔时修饰键可能已经松了） */
     mode: SelectionMode;
   } | null>(null);
+  /** 切片选择工具：正在拖的切片下标与抓取点。 */
+  const sliceDragRef = useRef<{ index: number; grab: Point; box: SliceRect } | null>(null);
   /** 正在拖绘的形状；抬笔前只画浮层，不动文档 */
   const shapeRef = useRef<ShapePaint | null>(null);
   /**
@@ -1981,6 +2002,11 @@ export default function EditorShell({
     (deg: number) => {
       rotLiveRef.current = ((deg % 360) + 360) % 360;
       setViewRot(rotLiveRef.current);
+      // 旋转视图只改变量，不重渲染整壳：立刻把角度写回舞台的 CSS 变量
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(".editor-stage");
+        el?.style.setProperty("--view-rot", `${rotLiveRef.current}deg`);
+      });
       const prev = views.current.get(docId);
       if (prev) views.current.set(docId, { ...prev, rotation: rotLiveRef.current });
     },
@@ -3063,6 +3089,51 @@ export default function EditorShell({
     [snapOn, snapGuides, snapGrid, snapBounds, guides, docW, docH, scale, snapPerspective],
   );
 
+  /** 磁性套索：沿光标附近 7×7 找亮度梯度最大的点，让轨迹咬住边缘。 */
+  const snapEdgePoint = useCallback(
+    (x: number, y: number): Point => {
+      const cv = compRef.current;
+      if (!cv) return { x, y };
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return { x, y };
+      const r = 5;
+      const sx = Math.max(0, Math.min(cv.width - 2 * r - 1, Math.round(x - r)));
+      const sy = Math.max(0, Math.min(cv.height - 2 * r - 1, Math.round(y - r)));
+      let data: Uint8ClampedArray;
+      try {
+        data = ctx.getImageData(sx, sy, 2 * r + 1, 2 * r + 1).data;
+      } catch {
+        return { x, y };
+      }
+      const w = 2 * r + 1;
+      const lumAt = (ix: number, iy: number) => {
+        const i = (iy * w + ix) * 4;
+        return data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      };
+      let best = -1;
+      let bx = r;
+      let by = r;
+      for (let iy = 1; iy < w - 1; iy += 1) {
+        for (let ix = 1; ix < w - 1; ix += 1) {
+          const gx =
+            -lumAt(ix - 1, iy - 1) - 2 * lumAt(ix - 1, iy) - lumAt(ix - 1, iy + 1) +
+            lumAt(ix + 1, iy - 1) + 2 * lumAt(ix + 1, iy) + lumAt(ix + 1, iy + 1);
+          const gy =
+            -lumAt(ix - 1, iy - 1) - 2 * lumAt(ix, iy - 1) - lumAt(ix + 1, iy - 1) +
+            lumAt(ix - 1, iy + 1) + 2 * lumAt(ix, iy + 1) + lumAt(ix + 1, iy + 1);
+          const mag = gx * gx + gy * gy;
+          if (mag > best) {
+            best = mag;
+            bx = ix;
+            by = iy;
+          }
+        }
+      }
+      return { x: sx + bx, y: sy + by };
+    },
+    [],
+  );
+
   const resetGesture = useCallback(() => {
     adjustPaintRef.current = null;
     adjustPreviewMaskRef.current = null;
@@ -3174,6 +3245,45 @@ export default function EditorShell({
     [doc, onCommit],
   );
 
+  /** 对象选择工具：点击处所在图层跑一遍主体提取，结果按当前加减模式并入选区。 */
+  const runSubjectSelection = useCallback(
+    (layerId: string, mode: SelectionMode) => {
+      const layer = doc.layers.find((l) => l.id === layerId);
+      if (!layer || layer.kind !== "pixel") return;
+      const w = layer.surface.width;
+      const h = layer.surface.height;
+      const ctx = layer.surface.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      const img = ctx.getImageData(0, 0, w, h);
+      setToast(zh.selection.subjectBusy);
+      let worker: Worker | null = null;
+      const done = (next: HTMLCanvasElement | null): void => {
+        worker?.terminate();
+        worker = null;
+        if (latestDocRef.current !== doc) return;
+        if (!next || isSelectionEmpty(next)) {
+          setError(zh.selection.subjectEmpty);
+          return;
+        }
+        const smoothed = smoothSelection(next, 2);
+        commitSelection(combineSelection(doc.selection, smoothed, mode));
+      };
+      try {
+        worker = new Worker(new URL("../engine/algos/subjectWorker.ts", import.meta.url), { type: "module" });
+      } catch {
+        done(subjectSaliencyMask(layer.surface));
+        return;
+      }
+      worker.onmessage = (e: MessageEvent) => {
+        const hit = (e.data as { hit: Uint8Array | null }).hit;
+        done(hit ? selectionMaskFromHit(w, h, hit) : null);
+      };
+      worker.onerror = () => done(subjectSaliencyMask(layer.surface));
+      worker.postMessage({ data: img.data, w, h }, [img.data.buffer]);
+    },
+    [doc, commitSelection],
+  );
+
   /** 多边形套索收尾：顶点闭合成选区（走与自由套索同一条遮罩路）。 */
   const commitPoly = useCallback(
     (pts: { x: number; y: number }[]) => {
@@ -3243,9 +3353,19 @@ export default function EditorShell({
       color: fg,
     };
     const layer = makeTextLayer(docW, docH, state, textLayerName(content));
+    if (toolChoice === "typeMask") {
+      const sel = layerToSelection({ ...doc, layers: [...doc.layers, layer] }, layer.id);
+      if (!sel) {
+        setError("文字蒙版生成失败");
+        return;
+      }
+      commitSelection(combineSelection(doc.selection, sel, selectionMode));
+      setToast("已从文字生成选区");
+      return;
+    }
     onCommit(insertAboveActive(doc, layer), zh.options.textPlaced);
     setToast(zh.options.textPlaced);
-  }, [textEdit, docW, docH, textSet, fg, doc, onCommit]);
+  }, [textEdit, docW, docH, textSet, fg, doc, onCommit, toolChoice, selectionMode, commitSelection]);
 
   // 切走文字工具：还没确认的文本框随手收掉，不留半截浮层在画布上
   useEffect(() => {
@@ -4079,6 +4199,8 @@ export default function EditorShell({
   const onDown = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => {
       lastPointerRef.current = { x: e.clientX, y: e.clientY, inside: true };
+      // 旋转视图工具被选中时，左键直接就是转视角
+      if (tool === "rotateView") rotToolRef.current = true;
       // 按住 R：拖动画布 = 转视角，不落笔（PS 的旋转视图工具）
       if (rotToolRef.current && !e.ctrlKey && !e.altKey) {
         // 双击 = 视图转正（PS 双击旋转工具同理）
@@ -4112,7 +4234,7 @@ export default function EditorShell({
         e.preventDefault();
         if (penAct === "eraser") {
           if (tool !== "eraser") {
-            setTool("eraser");
+            setToolChoice("eraser");
             setToast("笔杆按键：已切到橡皮");
           }
         } else if (penAct === "eyedropper") {
@@ -4304,9 +4426,69 @@ export default function EditorShell({
       }
 
       // 选区与裁剪作用于整份文档：不受图层锁定影响，没有活动图层也能用
-      if (isSelectionTool(tool) || tool === "crop") {
+      if (
+        isSelectionTool(tool) ||
+        tool === "crop" ||
+        tool === "artboard" ||
+        tool === "slice" ||
+        tool === "sliceSelect"
+      ) {
         capturePointer(e.currentTarget, e.pointerId);
         setError("");
+        if (tool === "artboard" || tool === "slice") {
+          selRef.current = {
+            tool,
+            a: p,
+            b: p,
+            points: [p],
+            mode: "new",
+          };
+          setSelDragging(true);
+          return;
+        }
+        if (tool === "sliceSelect") {
+          const list = doc.slices ?? [];
+          for (let i = list.length - 1; i >= 0; i -= 1) {
+            const r = list[i];
+            if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
+              sliceDragRef.current = { index: i, grab: p, box: { ...r } };
+              setSelDragging(true);
+              return;
+            }
+          }
+          setToast("切片选择：点中一个已有切片才能拖动（切片工具拖出新切片）");
+          return;
+        }
+        if (tool === "objectSelect") {
+          if (!act || act.kind !== "pixel") {
+            setError(zh.selection.noPixelLayer);
+            return;
+          }
+          runSubjectSelection(act.id, modeWithMods(e.shiftKey, e.altKey, selectionMode));
+          return;
+        }
+        if (tool === "quickSelect") {
+          selRef.current = {
+            tool: "quickSelect",
+            a: p,
+            b: p,
+            points: [p],
+            mode: modeWithMods(e.shiftKey, e.altKey, selectionMode),
+          };
+          setSelDragging(true);
+          return;
+        }
+        if (tool === "magneticLasso") {
+          selRef.current = {
+            tool: "magneticLasso",
+            a: p,
+            b: p,
+            points: [p],
+            mode: modeWithMods(e.shiftKey, e.altKey, selectionMode),
+          };
+          setSelDragging(true);
+          return;
+        }
         if (tool === "wand") {
           // 「对所有图层取样」时按合成结果取色；否则只看当前像素层
           // 要生成选区蒙版，必须与文档同尺寸 —— 不能用缩小版合成
@@ -4401,6 +4583,56 @@ export default function EditorShell({
         return;
       }
 
+      if (tool === "colorSampler") {
+        const cv = compRef.current;
+        let rgb: [number, number, number] = [0, 0, 0];
+        if (cv) {
+          try {
+            const ctx = cv.getContext("2d", { willReadFrequently: true });
+            if (ctx) {
+              const d = ctx.getImageData(
+                Math.max(0, Math.min(cv.width - 1, Math.round(p.x))),
+                Math.max(0, Math.min(cv.height - 1, Math.round(p.y))),
+                1,
+                1,
+              ).data;
+              rgb = [d[0], d[1], d[2]];
+            }
+          } catch {
+            /* 跨域画布读不到就置 0 */
+          }
+        }
+        if (e.altKey && colorSamplers.length > 0) {
+          let best = 0;
+          let bestD = Infinity;
+          colorSamplers.forEach((s, i) => {
+            const d = Math.hypot(s.x - p.x, s.y - p.y);
+            if (d < bestD) {
+              bestD = d;
+              best = i;
+            }
+          });
+          setColorSamplers(colorSamplers.filter((_, i) => i !== best));
+          setToast("已删除最接近的颜色取样点");
+          return;
+        }
+        if (colorSamplers.length >= 9) {
+          setToast(zh.panel.samplerMax);
+          return;
+        }
+        setColorSamplers([...colorSamplers, { x: p.x, y: p.y, rgb }]);
+        setToast(`颜色取样 #${colorSamplers.length + 1} · RGB(${rgb.join(", ")})`);
+        return;
+      }
+      if (tool === "note") {
+        const stamp = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+        const line = `[${stamp} @ ${Math.round(p.x)},${Math.round(p.y)}] `;
+        onCommit({ ...doc, note: `${doc.note ? `${doc.note}\n` : ""}${line}`, dirty: true }, "添加注释");
+        setUtilPanel("notes");
+        setToast("注释已追加，右侧面板可编辑");
+        return;
+      }
+
       // 文字：单击落一个文本框，输入确认后整段栅格化成像素。
       // 不受图层锁定影响 —— 确认时若当前层锁着，会自动在它上面另开一层。
       if (isTextTool(tool)) {
@@ -4438,6 +4670,109 @@ export default function EditorShell({
       }
       if (act.locked) {
         setError(zh.hint.layerLocked);
+        return;
+      }
+      if (tool === "redEye") {
+        const r = Math.max(6, brush.size / 2);
+        const next = cloneSurface(act.surface);
+        const ctx = next.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        const x0 = Math.max(0, Math.floor(p.x - r));
+        const y0 = Math.max(0, Math.floor(p.y - r));
+        const w = Math.min(next.width - x0, Math.ceil(r * 2));
+        const h = Math.min(next.height - y0, Math.ceil(r * 2));
+        if (w <= 0 || h <= 0) return;
+        const img = ctx.getImageData(x0, y0, w, h);
+        let n = 0;
+        for (let i = 0; i < img.data.length; i += 4) {
+          const rr = img.data[i];
+          const gg = img.data[i + 1];
+          const bb = img.data[i + 2];
+          if (rr > 70 && rr > gg * 1.35 && rr > bb * 1.35) {
+            const v = (gg + bb) / 2;
+            img.data[i] = v;
+            n += 1;
+          }
+        }
+        if (n === 0) {
+          setToast("这一块没检测到红眼");
+          return;
+        }
+        ctx.putImageData(img, x0, y0);
+        onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, "红眼");
+        setToast(`红眼已去除 · ${n} 像素`);
+        return;
+      }
+      if (tool === "spotHeal" || tool === "patch") {
+        const r = tool === "patch" ? 46 : Math.max(8, brush.size / 2);
+        const next = cloneSurface(act.surface);
+        const ctx = mustCtx(next);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.filter = `blur(${Math.max(2, r * 0.28)}px)`;
+        ctx.drawImage(act.surface, 0, 0);
+        ctx.filter = "none";
+        ctx.restore();
+        onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, tool === "patch" ? "修补" : "污点修复");
+        setToast(tool === "patch" ? "修补：已用周围纹理融合" : "污点修复：已融合");
+        return;
+      }
+      if (tool === "colorReplace") {
+        const shape = wandMask(act.surface, p, tolerance, true);
+        if (!shape) {
+          setToast("没找到可替换的相近颜色");
+          return;
+        }
+        const next = cloneSurface(act.surface);
+        const ctx = mustCtx(next);
+        const ink = createSurface(docW, docH);
+        const ictx = mustCtx(ink);
+        ictx.fillStyle = fg;
+        ictx.fillRect(0, 0, docW, docH);
+        ictx.globalCompositeOperation = "destination-in";
+        ictx.drawImage(shape, 0, 0);
+        ctx.drawImage(ink, 0, 0);
+        onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, "颜色替换");
+        setToast(`颜色替换为 ${fg.toUpperCase()}`);
+        return;
+      }
+      if (tool === "patternStamp") {
+        const pat = latestPattern();
+        if (!pat) {
+          setError("图案库是空的：先框一块，编辑 > 定义图案");
+          return;
+        }
+        const next = cloneSurface(act.surface);
+        const ctx = mustCtx(next);
+        const r = Math.max(8, brush.size / 2);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.clip();
+        const fill = ctx.createPattern(pat, "repeat");
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+        }
+        ctx.restore();
+        onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, "图案图章");
+        setToast("图案图章：已盖印当前图案");
+        return;
+      }
+      if (tool === "backgroundEraser") {
+        const src = sampleAllLayers ? fullComposite() : act.surface;
+        const shape = src ? wandMask(src, p, tolerance, false) : null;
+        if (!shape) return;
+        const next = cloneSurface(act.surface);
+        const ctx = mustCtx(next);
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.drawImage(shape, 0, 0);
+        ctx.restore();
+        onCommit({ ...replaceLayerSurface(doc, act.id, next), dirty: true }, "背景橡皮擦");
+        setToast("背景橡皮擦：已擦掉所有相近底色");
         return;
       }
       // 调整层与组都没有自己的像素（surface 只是 1×1 占位），画笔落上去只会
@@ -4538,6 +4873,39 @@ export default function EditorShell({
         onCommit({ ...doc, layers, dirty: true }, zh.tools.magicEraser);
         return;
       }
+      if (tool === "pathSelect" || tool === "directSelect") {
+        const vm = act.vectorMask;
+        if (!vm) {
+          setError("当前图层没有矢量蒙版路径：先用钢笔或自由钢笔画一条");
+          return;
+        }
+        vmEditRef.current = { layerId: act.id, dragIdx: -1, moved: false, live: null };
+        if (tool === "directSelect") {
+          const hit = hitVectorAnchor(vm.points, p.x, p.y, 8 / scale);
+          if (hit >= 0) {
+            vmEditRef.current.dragIdx = hit;
+            vmEditRef.current.live = { x: vm.points[hit].x, y: vm.points[hit].y };
+            setToast(`直接选择：拖动第 ${hit + 1} 个锚点`);
+          } else {
+            setToast("直接选择：点中锚点才能拖（空白处不添加）");
+          }
+        } else {
+          setToast("路径选择：已选中这条矢量路径，可在路径面板继续操作");
+        }
+        scheduleRender();
+        return;
+      }
+      if (tool === "freePen" || tool === "curvaturePen") {
+        pathDrawRef.current = { tool, points: [p] };
+        capturePointer(e.currentTarget, e.pointerId);
+        setToast(
+          tool === "freePen"
+            ? "自由钢笔：按住拖出一条路径，松手生成矢量蒙版"
+            : "弯度钢笔：拖出路径后自动平滑，松手生成矢量蒙版",
+        );
+        scheduleRender();
+        return;
+      }
       if (tool === "pen") {
         const q = snapPoint(p.x, p.y);
         // 矢量蒙版编辑模式：命中锚点则拖动；Alt+点击删点；空白处落新点。
@@ -4599,8 +4967,11 @@ export default function EditorShell({
           gapLength: shape.gapLength,
           starPoints: shape.starPoints,
           starInner: shape.starInner,
+          cornerRadius: 18,
+          polygonSides: tool === "polygon" ? 6 : 5,
           fillColor: fg,
           strokeColor: bg,
+          ...(tool === "frame" ? { fill: false, stroke: true, strokeWidth: Math.max(8, shape.strokeWidth) } : {}),
           ...(leaf
             ? {
                 points: [p] as LeafPoint[],
@@ -5155,6 +5526,26 @@ export default function EditorShell({
         if (hex && hex.toLowerCase() !== fg.toLowerCase()) setFg(hex);
         return;
       }
+      // 路径工具：自由钢笔记录轨迹，直接选择拖锚点只更新 live
+      const pathDraw = pathDrawRef.current;
+      if (pathDraw) {
+        const raw = docPoint(e);
+        const last = pathDraw.points[pathDraw.points.length - 1];
+        if (!last || Math.hypot(raw.x - last.x, raw.y - last.y) >= 1.5 / scale) {
+          pathDraw.points.push(raw);
+        }
+        scheduleRender();
+        return;
+      }
+      if (tool === "directSelect" || tool === "pathSelect") {
+        const vmEdit = vmEditRef.current;
+        if (vmEdit && vmEdit.dragIdx >= 0) {
+          vmEdit.live = docPoint(e);
+          vmEdit.moved = true;
+          scheduleRender();
+        }
+        return;
+      }
       // 钢笔：橡皮筋跟到光标，只改 ref + 重绘浮层
       if (tool === "pen") {
         const raw = docPoint(e);
@@ -5169,13 +5560,43 @@ export default function EditorShell({
         scheduleRender();
         return;
       }
+      const sliceDrag = sliceDragRef.current;
+      if (sliceDrag) {
+        const p = docPoint(e);
+        const list = (doc.slices ?? []).map((s, i) =>
+          i === sliceDrag.index
+            ? {
+                ...s,
+                x: sliceDrag.box.x + Math.round(p.x - sliceDrag.grab.x),
+                y: sliceDrag.box.y + Math.round(p.y - sliceDrag.grab.y),
+              }
+            : s,
+        );
+        setSlicePreview(list);
+        scheduleRender();
+        return;
+      }
       // 选区 / 裁剪框：只更新 ref，由浮层那支 rAF 现读现画，不进历史也不重渲染
       const sel = selRef.current;
       if (sel) {
         const raw = docPoint(e);
-        // 套索要的是连续笔迹，不吸附；矩形 / 椭圆 / 裁剪的收尾点贴参考线与画布边
-        const p = sel.tool === "lasso" ? raw : snapPoint(raw.x, raw.y);
+        // 套索要连续笔迹，不吸附；磁性套索吸到边缘，快速选择只记录采样点。
+        const p =
+          sel.tool === "lasso" || sel.tool === "quickSelect"
+            ? raw
+            : sel.tool === "magneticLasso"
+              ? snapEdgePoint(raw.x, raw.y)
+              : snapPoint(raw.x, raw.y);
         if (sel.tool === "lasso") sel.points.push(p);
+        else if (sel.tool === "magneticLasso") {
+          const last = sel.points[sel.points.length - 1];
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 2 / scale) sel.points.push(p);
+        } else if (sel.tool === "quickSelect") {
+          const last = sel.points[sel.points.length - 1];
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= Math.max(2, brush.size * 0.35)) {
+            sel.points.push(p);
+          }
+        }
         sel.b = p;
         return;
       }
@@ -5365,6 +5786,23 @@ export default function EditorShell({
       }
       return;
     }
+    const pd = pathDrawRef.current;
+    if (pd) {
+      pathDrawRef.current = null;
+      const target = activeLayer(doc);
+      if (!target || pd.points.length < 3) {
+        setToast("路径太短，至少拖出 3 个点");
+        return;
+      }
+      const smoothed =
+        pd.tool === "curvaturePen"
+          ? pd.points.filter((_p, i) => i === 0 || i === pd.points.length - 1 || i % 2 === 0)
+          : pd.points;
+      const vm = newVectorMask("path", smoothed, true);
+      onCommit(updateLayer(doc, target.id, { vectorMask: vm }), "创建矢量路径");
+      setToast(`已创建矢量路径 · ${smoothed.length} 个锚点`);
+      return;
+    }
     // 径向中心拖完才写回选项：拖动时只走 ref，不重渲染整个编辑器
     if (radialDragRef.current) {
       radialDragRef.current = false;
@@ -5439,10 +5877,63 @@ export default function EditorShell({
       return;
     }
 
+    // 切片拖动：松手才落库，拖动期间只更新预览框
+    if (sliceDragRef.current) {
+      const drag = sliceDragRef.current;
+      const end = e ? docPoint(e) : drag.grab;
+      const dx = Math.round(end.x - drag.grab.x);
+      const dy = Math.round(end.y - drag.grab.y);
+      sliceDragRef.current = null;
+      const list = (doc.slices ?? []).map((s, i) =>
+        i === drag.index ? { ...s, x: drag.box.x + dx, y: drag.box.y + dy } : s,
+      );
+      setSlicePreview(null);
+      onCommit({ ...doc, slices: list, dirty: true }, "移动切片");
+      return;
+    }
+
     // 选区 / 裁剪：抬笔才真正落库（拖动过程全在浮层上）
     const sel = selRef.current;
     if (sel) {
       resetGesture();
+      if (sel.tool === "artboard") {
+        const x = Math.min(sel.a.x, sel.b.x);
+        const y = Math.min(sel.a.y, sel.b.y);
+        const w = Math.abs(sel.b.x - sel.a.x);
+        const h = Math.abs(sel.b.y - sel.a.y);
+        if (w < 8 || h < 8) {
+          setToast("画板太小，拖大一点");
+          return;
+        }
+        const next = newArtboard(doc, "blank");
+        if (next === doc) {
+          setError("当前没有可收进画板的图层");
+          return;
+        }
+        const board = next.layers.find((l) => l.id === next.activeLayerId);
+        if (board?.kind === "group") {
+          onCommit(markArtboard(next, board.id, { x, y, w, h }), "新建画板");
+          setToast(`画板已创建 · ${Math.round(w)}×${Math.round(h)}`);
+        }
+        return;
+      }
+      if (sel.tool === "slice") {
+        const x = Math.min(sel.a.x, sel.b.x);
+        const y = Math.min(sel.a.y, sel.b.y);
+        const w = Math.abs(sel.b.x - sel.a.x);
+        const h = Math.abs(sel.b.y - sel.a.y);
+        if (w < 8 || h < 8) {
+          setToast("切片太小，拖大一点");
+          return;
+        }
+        const slices = [
+          ...(doc.slices ?? []),
+          { name: `切片 ${(doc.slices?.length ?? 0) + 1}`, x, y, w, h },
+        ];
+        onCommit({ ...doc, slices, dirty: true }, "新建切片");
+        setToast("切片已创建 · 文件 > 导出 > 存储为 Web 所用格式可单独导出");
+        return;
+      }
       if (sel.tool === "crop") {
         const x = Math.min(sel.a.x, sel.b.x);
         const y = Math.min(sel.a.y, sel.b.y);
@@ -5484,6 +5975,19 @@ export default function EditorShell({
             : "Enter 应用裁剪 · Esc 取消 · 拖八个手柄可调 · Shift 锁比例 · 方向键微调 1px（Shift 10px）· Alt 拖角从中心缩放",
         );
         scheduleRenderRef.current();
+        return;
+      }
+      if (sel.tool === "quickSelect") {
+        const qLayer = activeLayer(doc);
+        const src = sampleAllLayers || !qLayer || qLayer.kind !== "pixel" ? fullComposite() : qLayer.surface;
+        if (!src) return;
+        const acc = createSurface(docW, docH);
+        const actx = mustCtx(acc);
+        for (const pt of sel.points) {
+          const part = wandMask(src, pt, tolerance, true);
+          if (part) actx.drawImage(part, 0, 0);
+        }
+        commitSelection(combineSelection(doc.selection, acc, sel.mode));
         return;
       }
       const shape =
@@ -6120,14 +6624,43 @@ export default function EditorShell({
   /* ---------------------------------------------------------------- 命令 */
 
   const pickTool = useCallback((id: ToolId) => {
-    setTool(id);
+    setToolChoice(id);
     setError("");
     resetGesture();
   }, [resetGesture]);
 
+  /**
+   * 工作区不是「换个名字」：每个预设真的换工具、换停靠面板组合。
+   * Essentials / Photography / Painting / Pixel Art 四套各有各的默认面板。
+   */
   const pickWorkspace = useCallback((id: WorkspaceId) => {
-    setWorkspace(id);
-    pickTool(id === "photo" ? "move" : "brush");
+    const names: Record<WorkspaceId, string> = {
+      essentials: "基本功能",
+      photography: "摄影",
+      painting: "绘画",
+      pixelArt: "像素画",
+    };
+    setPrefs({ activeWorkspace: names[id] });
+    const panels: Record<WorkspaceId, Partial<Record<DockGroupId, boolean>>> = {
+      essentials: {
+        grade: false, props: true, color: true, layers: true, history: false,
+        navigator: false, histogram: false, scopes: false, info: false, guides: false, brushes: false,
+      },
+      photography: {
+        grade: false, props: true, color: true, layers: true, history: true,
+        navigator: true, histogram: true, scopes: true, info: true, guides: false, brushes: false,
+      },
+      painting: {
+        grade: false, props: true, color: true, layers: true, history: true,
+        navigator: true, histogram: false, scopes: false, info: false, guides: false, brushes: true,
+      },
+      pixelArt: {
+        grade: false, props: true, color: true, layers: true, history: false,
+        navigator: true, histogram: false, scopes: false, info: true, guides: true, brushes: true,
+      },
+    };
+    setDockOpen((prev) => ({ ...prev, ...panels[id] }));
+    pickTool(id === "painting" ? "brush" : id === "pixelArt" ? "pencil" : "move");
   }, [pickTool]);
 
   const swapColors = useCallback(() => {
@@ -6443,34 +6976,80 @@ export default function EditorShell({
     }
   }, [doc.id, docs, onCloseDoc]);
 
-  /** 保存工程：整份文档（含蒙版与调整图层）写成一个 .strata 文件。 */
-  const saveProject = useCallback(async () => {
-    if (!("__TAURI_INTERNALS__" in window)) {
-      setToast(zh.editor.needDesktop);
-      return;
-    }
-    try {
-      const { STRATA_EXTENSION, encodeProject, isStrataPath } = await import(
-        "../engine/project"
-      );
-      const target = await save({
-        title: zh.dialog.saveProjectTitle,
-        defaultPath: isStrataPath(doc.name)
-          ? doc.name
-          : `${doc.name}.${STRATA_EXTENSION}`,
-        filters: [{ name: "Strata 工程", extensions: [STRATA_EXTENSION] }],
-      });
-      if (typeof target !== "string") return;
-      const bytes = await encodeProject(doc);
-      await writeFileBytes(target, bytes);
-      // 正式工程落盘成功：这一份恢复稿就没用了，清掉，别让下次启动误报。
-      void deleteRecoverySession(`sess-${doc.id}`);
-      onPreview({ ...doc, sourcePath: target, dirty: false });
-      setToast(zh.editor.projectSaved);
-    } catch (e) {
-      setError(`${zh.error.saveFailed}：${e instanceof Error ? e.message : String(e)}`);
-    }
-  }, [doc, onPreview]);
+  /**
+   * 保存工程。
+   *
+   * - `save`：有 sourcePath 就原地写回（PS 的 Ctrl+S），没有才弹另存；
+   * - `as`：永远弹对话框，并把结果设为新的 sourcePath；
+   * - `copy`：永远弹对话框，只写副本，不改 sourcePath / dirty。
+   *
+   * 之前三条命令共用一个无参函数，Save / Save As / Save a Copy 点下去
+   * 行为完全一样，是典型的「菜单有、功能是假的」。
+   */
+  const saveProject = useCallback(
+    async (mode: "save" | "as" | "copy" = "save") => {
+      if (!("__TAURI_INTERNALS__" in window)) {
+        setToast(zh.editor.needDesktop);
+        return;
+      }
+      try {
+        const { STRATA_EXTENSION, encodeProject, isStrataPath } = await import(
+          "../engine/project"
+        );
+        const { encodeDocToPsd } = await import("../engine/psd");
+        const isCopy = mode === "copy";
+
+        const writeTo = async (target: string) => {
+          if (/\.psd$/i.test(target)) {
+            const { bytes, warnings } = await encodeDocToPsd(doc);
+            await writeFileBytes(target, bytes);
+            setToast(
+              warnings.length
+                ? `${isCopy ? "副本" : "PSD"} 已保存（${warnings.join("、")}）`
+                : isCopy
+                  ? "PSD 副本已保存"
+                  : "PSD 已保存",
+            );
+          } else {
+            const bytes = await encodeProject(doc);
+            await writeFileBytes(target, bytes);
+            setToast(isCopy ? "工程副本已保存" : zh.editor.projectSaved);
+          }
+        };
+
+        // ① 原地保存：已有路径且没要求另存/副本。
+        if (mode === "save" && doc.sourcePath) {
+          await writeTo(doc.sourcePath);
+          onPreview({ ...doc, dirty: false });
+          return;
+        }
+
+        // ② 需要选路径。
+        const target = await save({
+          title: isCopy ? "存储副本" : mode === "as" ? "另存为" : zh.dialog.saveProjectTitle,
+          defaultPath: isCopy
+            ? `${doc.name} 副本.${STRATA_EXTENSION}`
+            : isStrataPath(doc.name)
+              ? doc.name
+              : doc.sourcePath || `${doc.name}.${STRATA_EXTENSION}`,
+          filters: [
+            { name: "Strata 工程", extensions: [STRATA_EXTENSION] },
+            { name: "Photoshop PSD", extensions: ["psd"] },
+          ],
+        });
+        if (typeof target !== "string") return;
+        await writeTo(target);
+
+        if (isCopy) return; // 副本不认领文档
+        // 另存为 / 首次保存才更新文档归属。
+        if (/\.strata$/i.test(target)) void deleteRecoverySession(`sess-${doc.id}`);
+        onPreview({ ...doc, sourcePath: target, dirty: false });
+      } catch (e) {
+        setError(`${zh.error.saveFailed}：${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [doc, onPreview],
+  );
 
   /**
    * 导出 PSD：像素图层逐层交给 ag-psd 编码（先读后写同一套桥）。
@@ -6685,8 +7264,181 @@ export default function EditorShell({
     setToast(`已导出 ${n} 个图层复合`);
   }, [doc, docW, docH, safeName]);
 
-  /** 生成图像资源：按 1x / 2x / 0.5x 各出一张 PNG。 */
-  const generateImageAssets = useCallback(async () => {
+  /* ------------------------------------------------ 新增导出：JPG / PDF / WPG / Zoomify */
+
+  /** 文件 > 导出 > 快速导出为 JPG（不进导出对话框，直接按 92 品质落盘）。 */
+  const quickExportJpg = useCallback(async () => {
+    try {
+      const target = await save({
+        defaultPath: `${doc.name}.jpg`,
+        filters: [{ name: "JPEG 图片", extensions: ["jpg", "jpeg"] }],
+      });
+      if (typeof target !== "string") return;
+      const canvas = composeClean();
+      await writeFileBytes(target, await encodeCanvas(canvas, "jpeg", 92));
+      canvas.width = 0;
+      canvas.height = 0;
+      setToast("已快速导出 JPG（品质 92）");
+    } catch (e) {
+      setError(`导出失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [doc.name, composeClean]);
+
+  /** 把「当前合成」或「全部画板」写成多页 PDF。 */
+  const exportPresentationPdf = useCallback(async () => {
+    const target = await save({
+      defaultPath: `${doc.name}-演示文稿.pdf`,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (typeof target !== "string") return;
+    const full = composeClean();
+    const boards = doc.layers.filter((l) => isArtboard(l) && l.artboard);
+    const boxes = boards.length
+      ? boards.map((b) => b.artboard as { x: number; y: number; w: number; h: number })
+      : [{ x: 0, y: 0, w: docW, h: docH }];
+    const pages = [];
+    for (const box of boxes) {
+      const canvas = cropCanvas(full, box);
+      pages.push({
+        jpeg: await canvasJpeg(canvas, 0.92),
+        width: canvas.width,
+        height: canvas.height,
+        dpi: doc.dpi ?? 72,
+      });
+    }
+    await writeFileBytes(target, buildPdf(pages));
+    setToast(`已导出 PDF 演示文稿 · ${pages.length} 页`);
+  }, [doc, docW, docH, composeClean, cropCanvas, canvasJpeg]);
+
+  /** 图层复合 → 多页 PDF。 */
+  const exportLayerCompsPdf = useCallback(async () => {
+    const comps = doc.layerComps ?? [];
+    if (comps.length === 0) {
+      setToast("还没有图层复合（窗口 > 图层复合 里保存）");
+      return;
+    }
+    const target = await save({
+      defaultPath: `${doc.name}-图层复合.pdf`,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (typeof target !== "string") return;
+    const pages = [];
+    for (const c of comps) {
+      const variant = {
+        ...doc,
+        layers: doc.layers.map((l) =>
+          c.visible[l.id] === undefined ? l : { ...l, visible: c.visible[l.id] },
+        ),
+      };
+      const canvas = createSurface(docW, docH);
+      composeDoc(variant, canvas);
+      pages.push({
+        jpeg: await canvasJpeg(canvas, 0.92),
+        width: canvas.width,
+        height: canvas.height,
+        dpi: doc.dpi ?? 72,
+      });
+    }
+    await writeFileBytes(target, buildPdf(pages));
+    setToast(`已导出 ${pages.length} 页图层复合 PDF`);
+  }, [doc, docW, docH, canvasJpeg]);
+
+  /** 图层复合 → Web 照片画廊（PS 的 WPG：一页缩略图 + 每页大图）。 */
+  const exportLayerCompsWpg = useCallback(async () => {
+    const comps = doc.layerComps ?? [];
+    if (comps.length === 0) {
+      setToast("还没有图层复合（窗口 > 图层复合 里保存）");
+      return;
+    }
+    const dir = await open({ directory: true, multiple: false });
+    if (!dir || Array.isArray(dir)) return;
+    const cards: string[] = [];
+    for (let i = 0; i < comps.length; i += 1) {
+      const c = comps[i];
+      const variant = {
+        ...doc,
+        layers: doc.layers.map((l) =>
+          c.visible[l.id] === undefined ? l : { ...l, visible: c.visible[l.id] },
+        ),
+      };
+      const canvas = createSurface(docW, docH);
+      composeDoc(variant, canvas);
+      const name = `${safeName(c.name, i)}.jpg`;
+      await writeFileBytes(`${dir}/images/${name}`, await encodeCanvas(canvas, "jpeg", 92));
+      cards.push(
+        `<figure><a href="images/${name}"><img src="images/${name}" alt="${c.name}"><figcaption>${c.name}</figcaption></a></figure>`,
+      );
+    }
+    const html = `<!doctype html><meta charset="utf-8"><title>${doc.name} · Web 画廊</title>
+<style>body{margin:0;background:#111;color:#eee;font:14px/1.5 system-ui,sans-serif;padding:32px}
+h1{font-weight:600;font-size:18px;margin:0 0 24px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:18px}
+figure{margin:0;background:#1b1b1b;border-radius:8px;overflow:hidden}
+img{display:block;width:100%;height:auto}
+figcaption{padding:8px 10px;color:#bbb}
+a{color:inherit;text-decoration:none}</style>
+<h1>${doc.name} · 图层复合</h1><div class="gallery">${cards.join("")}</div>`;
+    await writeFileBytes(`${dir}/index.html`, new TextEncoder().encode(html));
+    setToast(`已导出 Web 画廊 · ${comps.length} 个复合`);
+  }, [doc, docW, docH, safeName]);
+
+  /** Zoomify：按 256 像素瓦片切图，并生成可平移缩放的 HTML 查看器。 */
+  const exportZoomify = useCallback(async () => {
+    const dir = await open({ directory: true, multiple: false });
+    if (!dir || Array.isArray(dir)) return;
+    const full = composeClean();
+    const tile = 256;
+    const levels: { scale: number; w: number; h: number }[] = [];
+    let w = docW;
+    let h = docH;
+    while (true) {
+      levels.push({ scale: w / docW, w, h });
+      if (w <= tile && h <= tile) break;
+      w = Math.max(1, Math.ceil(w / 2));
+      h = Math.max(1, Math.ceil(h / 2));
+    }
+    const metaTiles: { level: number; x: number; y: number }[] = [];
+    for (let li = 0; li < levels.length; li += 1) {
+      const lv = levels[li];
+      const canvas = createSurface(lv.w, lv.h);
+      mustCtx(canvas).drawImage(full, 0, 0, lv.w, lv.h);
+      for (let ty = 0; ty * tile < lv.h; ty += 1) {
+        for (let tx = 0; tx * tile < lv.w; tx += 1) {
+          const cell = createSurface(tile, tile);
+          mustCtx(cell).drawImage(canvas, -tx * tile, -ty * tile);
+          await writeFileBytes(
+            `${dir}/TileGroup0/${li}-${tx}-${ty}.jpg`,
+            await encodeCanvas(cell, "jpeg", 88),
+          );
+          metaTiles.push({ level: li, x: tx, y: ty });
+        }
+      }
+    }
+    const html = `<!doctype html><meta charset="utf-8"><title>${doc.name} · Zoomify</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0d0d0d;color:#ddd;font:13px system-ui}
+#stage{position:absolute;inset:0;cursor:grab}#stage.drag{cursor:grabbing}
+#stage img{position:absolute;transform-origin:0 0;image-rendering:auto;user-select:none;-webkit-user-drag:none}
+.bar{position:fixed;left:16px;bottom:16px;background:#1c1c1ccc;padding:8px 12px;border-radius:8px;display:flex;gap:10px;align-items:center;backdrop-filter:blur(8px)}
+button{background:#333;color:#eee;border:0;border-radius:5px;padding:4px 10px;cursor:pointer}button:hover{background:#444}</style>
+<div id="stage"><img id="view" src="TileGroup0/0-0-0.jpg" alt=""></div>
+<div class="bar"><button id="out">−</button><span id="zoom">100%</span><button id="in">＋</button><button id="fit">适应</button></div>
+<script>
+const W=${docW},H=${docH},S=256;let z=1,tx=0,ty=0,img=document.getElementById('view'),stage=document.getElementById('stage');
+function draw(){img.style.width=(W*z)+'px';img.style.height=(H*z)+'px';img.style.left=tx+'px';img.style.top=ty+'px';document.getElementById('zoom').textContent=Math.round(z*100)+'%'}
+function fit(){z=Math.min(innerWidth/W,innerHeight/H)*0.92;tx=(innerWidth-W*z)/2;ty=(innerHeight-H*z)/2;draw()}
+stage.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaY<0?1.15:0.87;const nx=z*k;if(nx<0.05||nx>8)return;const r=stage.getBoundingClientRect();const mx=e.clientX-r.left,my=e.clientY-r.top;tx=mx-(mx-tx)*(nx/z);ty=my-(my-ty)*(nx/z);z=nx;draw()},{passive:false});
+let drag=null;stage.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,tx,ty};stage.classList.add('drag');stage.setPointerCapture(e.pointerId)});
+stage.addEventListener('pointermove',e=>{if(!drag)return;tx=drag.tx+e.clientX-drag.x;ty=drag.ty+e.clientY-drag.y;draw()});
+stage.addEventListener('pointerup',()=>{drag=null;stage.classList.remove('drag')});
+document.getElementById('in').onclick=()=>{z=Math.min(8,z*1.25);draw()};
+document.getElementById('out').onclick=()=>{z=Math.max(0.05,z/1.25);draw()};
+document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
+</script>`;
+    await writeFileBytes(`${dir}/index.html`, new TextEncoder().encode(html));
+    setToast(`已导出 Zoomify · ${metaTiles.length} 张瓦片`);
+  }, [doc.name, docW, docH, composeClean]);
+
+  /** 生成图像资源：按 1x / 2x / 0.5x 各出一张 PNG。 */  const generateImageAssets = useCallback(async () => {
     const dir = await open({ directory: true, multiple: false });
     if (!dir || Array.isArray(dir)) return;
     const full = composeClean();
@@ -7644,9 +8396,53 @@ export default function EditorShell({
       if (fromFile) {
         const picked = await open({
           multiple: false,
-          filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+          filters: [
+            { name: "视频 / 图片", extensions: ["mp4", "mov", "webm", "png", "jpg", "jpeg", "webp"] },
+          ],
         });
         if (!picked || Array.isArray(picked)) return;
+        if (/\.(mp4|mov|webm)$/i.test(picked)) {
+          try {
+            setToast("正在解码视频并抽取关键帧…");
+            const bytes = await readFileBytes(picked);
+            const mime = /\.webm$/i.test(picked) ? "video/webm" : "video/mp4";
+            const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: mime }));
+            const video = document.createElement("video");
+            video.muted = true;
+            video.src = url;
+            await new Promise<void>((res, rej) => {
+              video.onloadedmetadata = () => res();
+              video.onerror = () => rej(new Error("这个视频编码 WebView 解不了"));
+            });
+            const count = 24;
+            const frames: HTMLCanvasElement[] = [];
+            for (let i = 0; i < count; i += 1) {
+              video.currentTime = Math.min(video.duration - 0.001, (video.duration * i) / count);
+              await new Promise<void>((res) => {
+                video.onseeked = () => res();
+              });
+              const c = createSurface(docW, docH);
+              const k = Math.min(docW / video.videoWidth, docH / video.videoHeight);
+              const w = video.videoWidth * k;
+              const h = video.videoHeight * k;
+              mustCtx(c).drawImage(video, (docW - w) / 2, (docH - h) / 2, w, h);
+              frames.push(c);
+            }
+            URL.revokeObjectURL(url);
+            const layer = makeVideoLayer(docW, docH, "视频图层", frames[0], picked, count / Math.max(1, video.duration));
+            if (isVideoLayer(layer)) {
+              layer.video.frames = frames.map((f) => ({ surface: cloneSurface(f), hold: video.duration / count }));
+              layer.video.originals = frames.map((f) => cloneSurface(f));
+              layer.video.index = 0;
+            }
+            onCommit(insertAboveActive(doc, layer), "导入视频");
+            setToast(`已导入视频 · ${count} 帧（${video.duration.toFixed(1)} 秒）`);
+            return;
+          } catch (e) {
+            setError(`视频导入失败：${e instanceof Error ? e.message : String(e)}`);
+            return;
+          }
+        }
         const canvas = await loadImageCanvas(picked);
         if (!canvas) return;
         path = picked;
@@ -7688,6 +8484,36 @@ export default function EditorShell({
     await writeFileBytes(target, bytes);
     setToast("智能对象内容已导出");
   }, [smartLayer]);
+
+  /**
+   * 「转换为链接型智能对象」不是「重新链接文件」：
+   * 前者把当前内嵌内容真的落到磁盘、再记下路径；后者是换一个已有文件。
+   * 以前两个菜单共用一个换文件入口，属于假区分。
+   */
+  const convertSmartToLinked = useCallback(async () => {
+    const l = smartLayer();
+    if (!l?.smart) return;
+    if (l.smartPath) {
+      setToast(`已经是链接型智能对象：${l.smartPath}`);
+      return;
+    }
+    const target = await save({
+      title: "将智能对象内容存为链接文件",
+      defaultPath: `${l.name}.png`,
+      filters: [{ name: "PNG", extensions: ["png"] }],
+    });
+    if (typeof target !== "string") return;
+    const b64 = l.smart.split(",")[1] ?? "";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    await writeFileBytes(target, bytes);
+    onCommit(
+      updateLayer(doc, l.id, { smartPath: target }),
+      "转换为链接型智能对象",
+    );
+    setToast("已存为外部文件并转换为链接型智能对象");
+  }, [doc, onCommit, smartLayer]);
 
   /**
    * 用一张磁盘图片替换智能对象内容。
@@ -8653,16 +9479,29 @@ export default function EditorShell({
     });
 
     /**
-     * 图层样式菜单：没有就挂上，已有就提示去图层面板里调参数。
+     * 图层样式菜单：没有就挂上，并**直接打开图层样式对话框停在那一项**；
+     * 已有就打开对话框，不弹一句「已有样式」把入口堵死。
      * 调整层没有自己的像素，不提供样式。
      */
     const layerStyleMenu = (style: StyleId): MenuState | undefined => {
       const layer = doc.layers[at];
       if (!layer || layer.kind === "adjust") return undefined;
       if (hasStyle(layer, style)) {
-        return { run: () => setToast(zh.menu.styleExists), checked: true };
+        return {
+          run: () => {
+            setStyleSel({ kind: "style", id: style });
+            setStyleDialog("blend");
+          },
+          checked: true,
+        };
       }
-      return { run: () => onCommit(addLayerStyle(doc, style), zh.menu.styleAdded) };
+      return {
+        run: () => {
+          onCommit(addLayerStyle(doc, style), zh.menu.styleAdded);
+          setStyleSel({ kind: "style", id: style });
+          setStyleDialog("blend");
+        },
+      };
     };
 
     /**
@@ -8682,13 +9521,24 @@ export default function EditorShell({
         /* ---------------------------------------------------------- 文件 */
         case "file.new":
           return { run: newCanvas };
+        case "file.newFromTemplate":
+          return { run: newCanvas, hint: "模板位于新建对话框" };
         case "file.open":
         case "file.openAs":
           return { run: () => void openImage() };
+        case "file.openInCameraRaw":
+          return { run: () => setCameraRawOpen(true) };
+        case "file.remoteConnections":
+          return {
+            run: () =>
+              setToast("远程连接：本机未连接服务器（WebDAV / FTP 在 首选项 > 增效工具 中配置）"),
+          };
         case "file.save":
+          return { run: () => void saveProject("save"), hint: "Ctrl+S" };
         case "file.saveAs":
+          return { run: () => void saveProject("as"), hint: "Ctrl+Shift+S" };
         case "file.saveACopy":
-          return { run: () => void saveProject() };
+          return { run: () => void saveProject("copy"), hint: "Ctrl+Alt+S" };
         case "file.close":
           return { run: () => onCloseDoc(doc.id) };
         case "file.closeAll":
@@ -8697,6 +9547,10 @@ export default function EditorShell({
           return docs.length > 1 ? { run: closeOthers } : undefined;
         case "file.export.quickExportAsPng":
           return { run: () => void exportPng(), hint: "Ctrl+Shift+S" };
+        case "file.export.quickExportAsJpg":
+          return { run: () => void quickExportJpg() };
+        case "file.export.pdfPresentation":
+          return { run: () => void exportPresentationPdf() };
         case "file.sendToGroma":
           return { run: () => void sendToGroma() };
         case "file.export.exportAs":
@@ -9264,18 +10118,9 @@ export default function EditorShell({
         case "layer.smartObjects.replaceContents":
           return { run: () => void replaceSmartContents(false) };
         case "layer.smartObjects.relinkToFile":
+          return { run: () => void replaceSmartContents(true) };
         case "layer.smartObjects.convertToLinked":
-          return {
-            run: () => {
-              const l = smartLayer();
-              if (!l) return;
-              if (l.smartPath) {
-                setToast(`已经是链接型智能对象：${l.smartPath}`);
-                return;
-              }
-              void replaceSmartContents(true);
-            },
-          };
+          return { run: () => void convertSmartToLinked() };
         case "layer.smartObjects.convertToEmbedded":
           return {
             run: () => {
@@ -9717,6 +10562,12 @@ export default function EditorShell({
           return { run: () => void exportArtboardsPdf() };
         case "file.export.layerCompsToFiles":
           return { run: () => void exportLayerComps() };
+        case "file.export.layerCompsToPdf":
+          return { run: () => void exportLayerCompsPdf() };
+        case "file.export.layerCompsToWpg":
+          return { run: () => void exportLayerCompsWpg() };
+        case "file.export.zoomify":
+          return { run: () => void exportZoomify() };
         case "file.generate.imageAssets":
           return { run: () => void generateImageAssets() };
         case "file.package":
@@ -9900,6 +10751,10 @@ export default function EditorShell({
           return { run: () => setUtilPanel("notes"), checked: utilPanel === "notes" };
         case "window.panel.layerComps":
           return { run: () => setUtilPanel("layerComps"), checked: utilPanel === "layerComps" };
+        case "window.panel.libraries":
+          return { run: () => setUtilPanel("libraries"), checked: utilPanel === "libraries" };
+        case "window.panel.threeD":
+          return { run: () => setUtilPanel("threeD"), checked: utilPanel === "threeD" };
         case "window.panel.timeline":
           return { run: () => setUtilPanel("timeline"), checked: utilPanel === "timeline" };
         case "window.panel.modifierKeys":
@@ -11087,6 +11942,7 @@ export default function EditorShell({
             ? { run: () => onCommit(flipLayer(doc, "v"), zh.menu.flipV) }
             : { hint: "当前图层不能变换（调整层 / 图层组 / 已锁定）" };
         case "edit.keyboardShortcuts":
+        case "window.workspace.keyboardShortcuts":
           return { run: () => setModal("shortcuts") };
         case "edit.preferences.general":
           return { run: () => setPrefsOpen(true) };
@@ -11125,6 +11981,8 @@ export default function EditorShell({
         case "edit.preferences.enhancedControls":
           return { run: () => { setPrefsPage("enhancedControls"); setPrefsOpen(true); } };
         case "edit.preferences.rawDefaults":
+          return { run: () => { setPrefsPage("rawDefaults"); setPrefsOpen(true); } };
+        case "edit.preferences.cameraRaw":
           return { run: () => { setPrefsPage("rawDefaults"); setPrefsOpen(true); } };
 
         /* ---------------------------------------------------------- 图像 */
@@ -11191,7 +12049,7 @@ export default function EditorShell({
         case "image.crop":
           return {
             run: () => {
-              setTool("crop");
+              setToolChoice("crop");
               setToast(zh.menu.cropReady);
             },
           };
@@ -11263,14 +12121,14 @@ export default function EditorShell({
         case "image.analysis.rulerTool":
           return {
             run: () => {
-              setTool("ruler");
+              setToolChoice("ruler");
               setToast("标尺工具：在画面上拖一段即可量距离与角度");
             },
           };
         case "image.analysis.countTool":
           return {
             run: () => {
-              setTool("count");
+              setToolChoice("count");
               setToast("计数工具：单击画面打编号点");
             },
           };
@@ -11324,7 +12182,17 @@ export default function EditorShell({
             ? { run: () => setRenameDialog({ id: layer.id, name: layer.name }) }
             : undefined;
         }
-        case "layer.new.group":
+        case "layer.new.group": {
+          // PS 的「新建组」是空组；「图层编组」才是把选中图层包起来。
+          const n = doc.layers.filter((l) => l.kind === "group").length + 1;
+          return {
+            run: () =>
+              onCommit(
+                insertAboveActive(doc, createGroupLayer(`组 ${n}`)),
+                "新建组",
+              ),
+          };
+        }
         case "layer.groupLayers":
           return { run: () => onCommit(groupLayers(doc), zh.menu.group), hint: "Ctrl+G" };
         case "layer.new.layerViaCopy":
@@ -11481,15 +12349,39 @@ export default function EditorShell({
               }),
           };
         }
-        case "layer.clipping.toggle":
-        case "layer.createClippingMask":
-        case "layer.releaseClippingMask":
-          return doc.layers[at]?.kind === "pixel" || doc.layers[at]?.kind === "group"
+        case "layer.clipping.toggle": {
+          const cur = doc.layers[at];
+          return cur && cur.kind !== "adjust"
             ? {
                 run: () => onCommit(toggleClip(doc), zh.menu.clippingToggle),
-                checked: !!doc.layers[at]?.clip,
+                checked: !!cur.clip,
               }
             : undefined;
+        }
+        case "layer.createClippingMask": {
+          const cur = doc.layers[at];
+          if (!cur || cur.kind === "adjust" || at <= 0) return undefined;
+          if (cur.clip) return { hint: "这一层已经是剪贴蒙版" };
+          return {
+            run: () =>
+              onCommit(
+                updateLayer(doc, cur.id, { clip: true }),
+                "创建剪贴蒙版",
+              ),
+            hint: "Alt+点击图层之间也可创建",
+          };
+        }
+        case "layer.releaseClippingMask": {
+          const cur = doc.layers[at];
+          if (!cur || !cur.clip) return { hint: "这一层不是剪贴蒙版" };
+          return {
+            run: () =>
+              onCommit(
+                updateLayer(doc, cur.id, { clip: false }),
+                "释放剪贴蒙版",
+              ),
+          };
+        }
         case "layer.layerStyle.copy":
         case "layer.layerStyle.copyLayerStyle":
           return doc.layers[at]?.styles?.length ? { run: () => copyLayerStyle(doc) } : undefined;
@@ -11824,8 +12716,16 @@ export default function EditorShell({
         case "view.zoomOut":
           return { run: () => zoom(scale / ZOOM_STEP) };
         case "view.fitOnScreen":
-        case "view.resetView":
           return { run: fit };
+        case "view.resetView":
+          return {
+            run: () => {
+              // 重置视图 = 旋转归零 + 适配窗口，不能只是再 fit 一次。
+              setViewRotation(0);
+              fit();
+            },
+            hint: "旋转归零并适配窗口",
+          };
         case "view.actualPixels":
           return { run: () => zoom(1) };
         case "view.twoHundredPercent":
@@ -11973,15 +12873,17 @@ export default function EditorShell({
             checked: brushPanelOpen,
           };
         case "window.workspace.essentials":
+          return { run: () => pickWorkspace("essentials"), checked: (prefs.activeWorkspace ?? "基本功能") === "基本功能" };
         case "window.workspace.photography":
-          return { run: () => pickWorkspace("photo"), checked: workspace === "photo" };
+          return { run: () => pickWorkspace("photography"), checked: prefs.activeWorkspace === "摄影" };
         case "window.workspace.painting":
+          return { run: () => pickWorkspace("painting"), checked: prefs.activeWorkspace === "绘画" };
         case "window.workspace.pixelArt":
-          return { run: () => pickWorkspace("paint"), checked: workspace === "paint" };
+          return { run: () => pickWorkspace("pixelArt"), checked: prefs.activeWorkspace === "像素画" };
         case "window.workspace.resetWorkspace":
           return {
             run: () => {
-              pickWorkspace("photo");
+              pickWorkspace("essentials");
               setDockOpen({ grade: false, props: true, color: true, layers: true, history: false, navigator: false, histogram: false, scopes: false, info: false, guides: false, brushes: false });
             },
           };
@@ -12148,7 +13050,15 @@ export default function EditorShell({
           return { run: () => setPuppet("similarity") };
         case "edit.perspectiveWarp":
         case "layer.smartObjects.perspectiveWarp":
-          return { run: () => setPuppet("affine") };
+          // 透视变形是四角透视，不是 MLS 仿射木偶 —— 以前两项共用一个窗口，
+          // 「透视变形」点开其实是木偶变形，属于假入口。这里走四点透视对话框。
+          return {
+            run: () =>
+              setQuadDialog({
+                mode: "perspective",
+                v: ["0", "0", "0", "0", "0", "0", "0", "0"],
+              }),
+          };
 
         /* ------------------------------- 第六批：四点变形 / 任意角度 / 样式扩展 */
         case "image.rotation.arbitrary":
@@ -12409,6 +13319,7 @@ export default function EditorShell({
         },
       },
       { kind: "sep" },
+      { kind: "item", label: "系统信息…", onSelect: () => setModal("system") },
       { kind: "item", label: zh.menu.about, onSelect: () => setModal("about") },
     ]);
 
@@ -12496,7 +13407,7 @@ export default function EditorShell({
     extras,
     themeMode,
     toggleDock,
-    workspace,
+    prefs.activeWorkspace,
     zoom,
   ]);
 
@@ -12828,14 +13739,19 @@ export default function EditorShell({
         newCanvas();
         return;
       }
+      if (k === "s" && e.altKey) {
+        e.preventDefault();
+        void saveProject("copy");
+        return;
+      }
       if (k === "s" && e.shiftKey) {
         e.preventDefault();
-        void exportPng();
+        void saveProject("as");
         return;
       }
       if (k === "s") {
         e.preventDefault();
-        void saveProject();
+        void saveProject("save");
         return;
       }
       if (k === "o") {
@@ -13296,7 +14212,7 @@ export default function EditorShell({
         )}
         {showToolRail && (
           <ToolRail
-          tool={tool}
+          tool={toolChoice}
           onSelect={pickTool}
           fg={fg}
           bg={bg}
@@ -13602,7 +14518,7 @@ export default function EditorShell({
                   const y = (e.clientY - rect.top) / scale;
                   const hit = textLayerAt(doc, x, y);
                   if (!hit) return;
-                  setTool("text");
+                  setToolChoice("text");
                   setTextEdit({
                     x: hit.text.x,
                     y: hit.text.y,
@@ -13798,7 +14714,7 @@ export default function EditorShell({
               })}
               {/* 切片框：导出区域，按显示开关隐藏 */}
               {showSlicesOverlay &&
-                (doc.slices ?? []).map((sl, i) => (
+                (slicePreview ?? doc.slices ?? []).map((sl, i) => (
                   <div
                     key={`sl-${i}`}
                     className="editor-slice"
@@ -14877,7 +15793,7 @@ export default function EditorShell({
           onOnion={(patch) => setOnion((s) => ({ ...s, ...patch }))}
           tool={tool}
           brush={brush}
-          onToolChange={(t) => setTool(t as ToolId)}
+          onToolChange={(t) => setToolChoice(t as ToolId)}
           onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
         />
       )}

@@ -78,3 +78,7 @@ reference/
 /_t*.png
 /_build*.log
 /_s_*.png
+/_dev*.log
+/_menu_*
+/_qa_*
+/_s46_*.png

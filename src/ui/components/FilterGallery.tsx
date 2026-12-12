@@ -26,7 +26,6 @@ import FilterPreview from "./FilterPreview";
 import MiniHistogram from "./MiniHistogram";
 import NumericField from "./NumericField";
 import "./FilterGallery.css";
-import RangeInput from "./RangeInput";
 
 interface Props {
   doc: StrataDoc;
@@ -219,6 +218,27 @@ export default function FilterGallery({ doc, onPreview, onApply, onClose }: Prop
             <div className="fg-body">
               {selDef.params.map((p) => {
                 const v = selectedItem.params[p.id] ?? p.def;
+                if (p.choices) {
+                  return (
+                    <label className="fg-field" key={p.id}>
+                      <span className="fg-field-head">
+                        <b>{p.label}</b>
+                      </span>
+                      <select
+                        className="fg-select"
+                        value={v}
+                        aria-label={p.label}
+                        onChange={(e) => setParam(p.id, Number(e.currentTarget.value))}
+                      >
+                        {p.choices.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                }
                 return (
                   <label className="fg-field" key={p.id}>
                     <span className="fg-field-head">
@@ -235,17 +255,6 @@ export default function FilterGallery({ doc, onPreview, onApply, onClose }: Prop
                         onGestureEnd={endGesture}
                       />
                     </span>
-                    <RangeInput
-                      className="fg-range"
-                      min={p.min}
-                      max={p.max}
-                      step={p.step}
-                      value={v}
-                      aria-label={p.label}
-                      onChange={(nv) => setParam(p.id, nv)}
-                      onDragStart={beginGesture}
-                      onDragEnd={endGesture}
-                    />
                   </label>
                 );
               })}

@@ -10,7 +10,16 @@ import { mustCtx } from "./surface";
 import { smoothLeafPoints, type LeafMode, type LeafPoint } from "../core/leafBrush";
 import { DEFAULT_STAR_INNER, DEFAULT_STAR_POINTS, starVertices } from "../core/starShape";
 
-export type ShapeKind = "rect" | "ellipse" | "line" | "leaf" | "star";
+export type ShapeKind =
+  | "rect"
+  | "roundedRect"
+  | "ellipse"
+  | "line"
+  | "leaf"
+  | "star"
+  | "polygon"
+  | "heart"
+  | "frame";
 
 export interface ShapeSettings {
   /** 用前景色铺满形状内部 */
@@ -82,6 +91,10 @@ export interface ShapePaint {
   /** 星形：点数与内外半径比 */
   starPoints?: number;
   starInner?: number;
+  /** 圆角矩形：圆角半径（文档像素） */
+  cornerRadius?: number;
+  /** 多边形：边数 3–24 */
+  polygonSides?: number;
 }
 
 export interface ShapeBounds {
@@ -132,6 +145,51 @@ function pathOf(c: CanvasRenderingContext2D, s: ShapePaint, reset = true): boole
     const vs = starVertices(s.a, s.b, s.starPoints ?? DEFAULT_STAR_POINTS, s.starInner ?? DEFAULT_STAR_INNER);
     c.moveTo(vs[0].x, vs[0].y);
     for (let i = 1; i < vs.length; i += 1) c.lineTo(vs[i].x, vs[i].y);
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "roundedRect" || s.kind === "frame") {
+    const r = Math.max(0, Math.min(s.cornerRadius ?? 18, Math.min(b.width, b.height) / 2));
+    c.moveTo(b.x + r, b.y);
+    c.lineTo(b.x + b.width - r, b.y);
+    c.quadraticCurveTo(b.x + b.width, b.y, b.x + b.width, b.y + r);
+    c.lineTo(b.x + b.width, b.y + b.height - r);
+    c.quadraticCurveTo(b.x + b.width, b.y + b.height, b.x + b.width - r, b.y + b.height);
+    c.lineTo(b.x + r, b.y + b.height);
+    c.quadraticCurveTo(b.x, b.y + b.height, b.x, b.y + b.height - r);
+    c.lineTo(b.x, b.y + r);
+    c.quadraticCurveTo(b.x, b.y, b.x + r, b.y);
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "polygon") {
+    const n = Math.max(3, Math.min(24, Math.round(s.polygonSides ?? 5)));
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    for (let i = 0; i < n; i += 1) {
+      const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+      const px = cx + Math.cos(a) * (b.width / 2);
+      const py = cy + Math.sin(a) * (b.height / 2);
+      if (i === 0) c.moveTo(px, py);
+      else c.lineTo(px, py);
+    }
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "heart") {
+    const cx = b.x + b.width / 2;
+    const top = b.y + b.height * 0.28;
+    c.moveTo(cx, b.y + b.height * 0.96);
+    c.bezierCurveTo(
+      b.x - b.width * 0.06, b.y + b.height * 0.62,
+      b.x + b.width * 0.06, b.y + b.height * 0.02,
+      cx, top,
+    );
+    c.bezierCurveTo(
+      b.x + b.width * 0.94, b.y + b.height * 0.02,
+      b.x + b.width * 1.06, b.y + b.height * 0.62,
+      cx, b.y + b.height * 0.96,
+    );
     c.closePath();
     return true;
   }

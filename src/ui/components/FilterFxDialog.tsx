@@ -24,7 +24,6 @@ import DraggableModal from "./DraggableModal";
 import FilterPreview from "./FilterPreview";
 import MiniHistogram from "./MiniHistogram";
 import NumericField from "./NumericField";
-import RangeInput from "./RangeInput";
 import "./FilterGallery.css";
 import "./FilterFxDialog.css";
 
@@ -52,6 +51,7 @@ const GROUP_LABELS: Record<FilterGroup, string> = {
   noise: "杂色",
   pixelate: "像素化",
   distort: "扭曲",
+  brushStrokes: "画笔描边",
   stylize: "风格化",
   sketch: "素描",
   texture: "纹理",
@@ -193,6 +193,13 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
     previewRef.current(preview);
   }, [preview]);
 
+  /** 目录里 77 个滤镜，从菜单直接点名深色列表里的一项时，把它滚到可见处。 */
+  const catalogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const on = catalogRef.current?.querySelector(".fg-item.is-on");
+    on?.scrollIntoView({ block: "nearest" });
+  }, [id]);
+
   /** 窗口内独立预览：滤镜预览文档合成离屏画布（尾随节流，不是防抖）。 */
   const { canvas: previewCanvas, version: previewVersion } = useComposedPreview(preview, 120);
   const baseCanvas = useBaseComposite(base);
@@ -247,7 +254,7 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
     >
       <div className="fxw">
         {/* 左：滤镜目录（沿用滤镜库的分组列表样式） */}
-        <div className="fxw-catalog" role="listbox" aria-label={zh.dialog.filterTitle}>
+        <div className="fxw-catalog" role="listbox" aria-label={zh.dialog.filterTitle} ref={catalogRef}>
           <div className="ad-pane-head">{zh.dialog.filterTitle}</div>
           {GROUP_ORDER.map((g) => {
             const items = FILTER_DEFS.filter((d) => d.group === g);
@@ -332,6 +339,33 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
                   </div>
                 );
               }
+              /* 枚举参数只给下拉框：以前数字框和下拉并排出现，同一个「插值方式」写两遍。 */
+              if (p.choices) {
+                return (
+                  <label className="fg-field" key={p.id}>
+                    <span className="fg-field-head">
+                      <b>{p.label}</b>
+                    </span>
+                    <select
+                      className="fg-select"
+                      value={v}
+                      aria-label={p.label}
+                      onChange={(e) =>
+                        setFx((prev) => ({
+                          ...prev,
+                          params: { ...prev.params, [p.id]: Number(e.target.value) },
+                        }))
+                      }
+                    >
+                      {p.choices.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                );
+              }
               return (
                 <label className="fg-field" key={p.id}>
                   <span className="fg-field-head">
@@ -348,36 +382,6 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
                       onGestureEnd={endGesture}
                     />
                   </span>
-                  {p.choices ? (
-                    <select
-                      className="fg-select"
-                      value={v}
-                      onChange={(e) =>
-                        setFx((prev) => ({
-                          ...prev,
-                          params: { ...prev.params, [p.id]: Number(e.target.value) },
-                        }))
-                      }
-                    >
-                      {p.choices.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <RangeInput
-                      className="fg-range"
-                      min={p.min}
-                      max={p.max}
-                      step={p.step}
-                      value={v}
-                      aria-label={p.label}
-                      onChange={(nv) => setFx((prev) => ({ ...prev, params: { ...prev.params, [p.id]: nv } }))}
-                      onDragStart={beginGesture}
-                      onDragEnd={endGesture}
-                    />
-                  )}
                 </label>
               );
             })}
