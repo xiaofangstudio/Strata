@@ -85,7 +85,7 @@ import "./OptionsBar.css";
  * 选项条里以前塞了一堆「在红眼区域单击…」「平滑度越高…」的说明，
  * 点开「更多」先看到一屏字，真正要调的参数反而被挤下去。
  */
-function stripNotes(node: ReactNode): ReactNode {
+export function stripNotes(node: ReactNode): ReactNode {
   const out: ReactNode[] = [];
   Children.forEach(node, (child) => {
     if (!isValidElement(child)) {
@@ -135,6 +135,10 @@ interface Props {
   /** 修饰工具参数（仿制 / 修复 / 模糊 / 锐化 / 减淡 / 加深 / 海绵共用一套） */
   retouch: RetouchSettings;
   onRetouch: (patch: Partial<RetouchSettings>) => void;
+  /** 图案图章：当前图案与已定义图案列表 */
+  stampPatternId?: string;
+  stampPatterns?: { id: string; name: string }[];
+  onStampPattern?: (id: string) => void;
   /** 涂抹力度（推颜色强度 0–100） */
   smudgeStrength: number;
   onSmudgeStrength: (v: number) => void;
@@ -237,6 +241,9 @@ interface Props {
   onSampleAllLayers?: (v: boolean) => void;
   /** 当前画布尺寸，供裁剪工具只读显示 */
   docSize: string;
+  /** 切片锁定：锁定后切片工具不能新建 / 拖动 / 清除 */
+  slicesLocked?: boolean;
+  onSlicesLocked?: (v: boolean) => void;
   /** 打开画笔设置面板（F5）；只有画笔类工具会显示入口 */
   onOpenBrushPanel?: () => void;
   /** 打开绘制录制 / 回放小窗 */
@@ -251,6 +258,9 @@ export default function OptionsBar({
   onMixer,
   retouch,
   onRetouch,
+  stampPatternId,
+  stampPatterns,
+  onStampPattern,
   smudgeStrength,
   onSmudgeStrength,
   penSimulatePressure,
@@ -304,6 +314,8 @@ export default function OptionsBar({
   sampleAllLayers,
   onSampleAllLayers,
   docSize,
+  slicesLocked,
+  onSlicesLocked,
   onOpenBrushPanel,
   onOpenPlayback,
   onZoomIn,
@@ -362,6 +374,9 @@ export default function OptionsBar({
     onMixer,
     retouch,
     onRetouch,
+    stampPatternId,
+    stampPatterns,
+    onStampPattern,
     smudgeStrength,
     onSmudgeStrength,
     penSimulatePressure,
@@ -415,6 +430,8 @@ export default function OptionsBar({
     sampleAllLayers,
     onSampleAllLayers,
     docSize,
+    slicesLocked,
+    onSlicesLocked,
   };
   const { main, extra } = buildControls(tool, ctx);
   const extraClean = stripNotes(extra);
@@ -499,6 +516,9 @@ export interface Ctx {
   onMixer: (patch: Partial<MixerSettings>) => void;
   retouch: RetouchSettings;
   onRetouch: (patch: Partial<RetouchSettings>) => void;
+  stampPatternId?: string;
+  stampPatterns?: { id: string; name: string }[];
+  onStampPattern?: (id: string) => void;
   smudgeStrength: number;
   onSmudgeStrength: (v: number) => void;
   penSimulatePressure: boolean;
@@ -553,6 +573,8 @@ export interface Ctx {
   sampleAllLayers?: boolean;
   onSampleAllLayers?: (v: boolean) => void;
   docSize: string;
+  slicesLocked?: boolean;
+  onSlicesLocked?: (v: boolean) => void;
 }
 
 interface Built {
@@ -1034,18 +1056,20 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
       main: [
         <BrushTipPreview key="tip" brush={c.brush} isEraser={isEraser} />,
         <BrushGalleryButton key="gallery" brush={c.brush} onPatch={c.onBrush} />,
-        <ColorField
-          key="color"
-          label={zh.options.color}
-          hex={c.brush.color}
-          onChange={c.onFg}
-          hint={zh.options.brushColorHint}
-          footer={
-            <button type="button" className="btn-ghost btn-xs" onClick={c.onSwap}>
-              {zh.options.swap}
-            </button>
-          }
-        />,
+        isEraser ? null : (
+          <ColorField
+            key="color"
+            label={zh.options.color}
+            hex={c.brush.color}
+            onChange={c.onFg}
+            hint={zh.options.brushColorHint}
+            footer={
+              <button type="button" className="btn-ghost btn-xs" onClick={c.onSwap}>
+                {zh.options.swap}
+              </button>
+            }
+          />
+        ),
         <Slider
           key="size"
           label={zh.options.size}
@@ -1072,6 +1096,15 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
           onChange={(v) => c.onBrush({ opacity: v })}
           suffix="%"
         />,
+        <Slider
+          key="flow"
+          label={zh.options.flow}
+          min={1}
+          max={100}
+          value={c.brush.flow}
+          onChange={(v) => c.onBrush({ flow: v })}
+          suffix="%"
+        />,
       ],
       extra: (
         <>
@@ -1083,15 +1116,6 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
             <BrushPresetGroup brush={c.brush} onPatch={c.onBrush} />
           </div>
           <div className="opt-extra-row">
-            <Slider
-              key="flow"
-              label={zh.options.flow}
-              min={1}
-              max={100}
-              value={c.brush.flow}
-              onChange={(v) => c.onBrush({ flow: v })}
-              suffix="%"
-            />
             <Slider
               key="spacing"
               label={zh.options.spacing}
@@ -1366,6 +1390,22 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
   if (tool === "patternStamp") {
     return {
       main: [
+        <span className="opt" key="stamp-pattern">
+          <span className="opt-label">图案</span>
+          <select
+            className="opt-select"
+            aria-label="图案"
+            value={c.stampPatternId ?? ""}
+            onChange={(e) => c.onStampPattern?.(e.target.value)}
+          >
+            <option value="">{c.stampPatterns?.length ? "最新图案" : "尚无图案"}</option>
+            {(c.stampPatterns ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </span>,
         <NumericField
           key="stamp-size"
           label="图章大小"
@@ -2552,6 +2592,19 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
           </button>
         </>
       ),
+    };
+  }
+  if (tool === "slice" || tool === "sliceSelect") {
+    return {
+      main: [
+        <Check
+          key="slice-lock"
+          label="锁定切片"
+          on={c.slicesLocked ?? false}
+          onChange={(v) => c.onSlicesLocked?.(v)}
+        />,
+      ],
+      extra: null,
     };
   }
   if (tool === "eyedropper")

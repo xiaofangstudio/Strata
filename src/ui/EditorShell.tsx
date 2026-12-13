@@ -308,7 +308,7 @@ import {
   updateTextSettings,
 } from "../core/textLayer";
 import { defaultTextState, type TextLayerState } from "../engine/text";
-import { definePattern, latestPattern, loadPatterns, patternList } from "../core/patterns";
+import { definePattern, latestPattern, loadPatterns, patternById, patternList } from "../core/patterns";
 import {
   BLEND_MODES,
   STYLE_DEFS,
@@ -1001,6 +1001,13 @@ export default function EditorShell({
   const [smudgeStrength, setSmudgeStrength] = useTuningState(60);
   const [smudgeAngle, setSmudgeAngle] = useTuningState(0);
   const [mixerParams, setMixerParams] = useTuningState<MixerSettings>(DEFAULT_MIXER);
+  /** 图案图章当前选中的图案；空串表示跟随最新定义的一条。 */
+  const [stampPatternId, setStampPatternId] = useState("");
+  const stampPatternRef = useRef("");
+  const pickStampPattern = (id: string) => {
+    stampPatternRef.current = id;
+    setStampPatternId(id);
+  };
   /** 钢笔描边路径：模拟压力默认开，和 PS「描边路径」勾选一致。 */
   const [penSimulatePressure, setPenSimulatePressure] = useState(true);
   const penPathRef = useRef<PenPoint[]>([]);
@@ -3102,9 +3109,36 @@ export default function EditorShell({
         if (Math.abs(sy) <= thr) sy = 0;
         else if (Math.abs(sy - docH) <= thr) sy = docH;
       }
+      if (snapLayers) {
+        for (const l of doc.layers) {
+          if (l.visible === false) continue;
+          const b = l.artboard
+            ? { x: l.artboard.x, y: l.artboard.y, w: l.artboard.w, h: l.artboard.h }
+            : l.surface
+              ? contentBounds(l.surface)
+              : null;
+          if (!b) continue;
+          for (const ex of [b.x, b.x + b.w]) {
+            if (Math.abs(sx - ex) <= thr) sx = ex;
+          }
+          for (const ey of [b.y, b.y + b.h]) {
+            if (Math.abs(sy - ey) <= thr) sy = ey;
+          }
+        }
+      }
+      if (snapSlices) {
+        for (const sl of doc.slices ?? []) {
+          for (const ex of [sl.x, sl.x + sl.w]) {
+            if (Math.abs(sx - ex) <= thr) sx = ex;
+          }
+          for (const ey of [sl.y, sl.y + sl.h]) {
+            if (Math.abs(sy - ey) <= thr) sy = ey;
+          }
+        }
+      }
       return snapPerspective({ x: sx, y: sy });
     },
-    [snapOn, snapGuides, snapGrid, snapBounds, guides, docW, docH, scale, snapPerspective],
+    [snapOn, snapGuides, snapGrid, snapBounds, snapLayers, snapSlices, guides, doc, docW, docH, scale, snapPerspective],
   );
 
   /** 磁性套索：沿光标附近宽度内找亮度梯度最大的点，让轨迹咬住边缘。 */
@@ -3175,6 +3209,8 @@ export default function EditorShell({
     strokeCapRef.current = null;
     selRef.current = null;
     shapeRef.current = null;
+    sliceDragRef.current = null;
+    setSlicePreview(null);
     setSelDragging(false);
     setShapeDragging(false);
   }, []);
@@ -4387,6 +4423,9 @@ export default function EditorShell({
         return;
       }
       if (e.button === 1 || spaceDown || tool === "hand") {
+        // 中键在 WebView2 里会触发浏览器自动滚动：屏幕上出现上下左右锚点，
+        // 指针像被钉住一样，必须先取消默认动作再接管为画布平移。
+        if (e.button === 1) e.preventDefault();
         panRef.current = { x: e.clientX, y: e.clientY };
         capturePointer(e.currentTarget, e.pointerId);
         return;
@@ -4550,6 +4589,10 @@ export default function EditorShell({
         tool === "slice" ||
         tool === "sliceSelect"
       ) {
+        if ((tool === "slice" || tool === "sliceSelect") && slicesLocked) {
+          setToast("切片已锁定：先在选项栏解锁");
+          return;
+        }
         capturePointer(e.currentTarget, e.pointerId);
         setError("");
         if (tool === "artboard" || tool === "slice") {
@@ -4866,7 +4909,7 @@ export default function EditorShell({
         return;
       }
       if (tool === "patternStamp") {
-        const pat = latestPattern();
+        const pat = patternById(stampPatternRef.current) ?? latestPattern();
         if (!pat) {
           setError("图案库是空的：先框一块，编辑 > 定义图案");
           return;
@@ -5890,7 +5933,7 @@ export default function EditorShell({
         scheduleRender();
       }
     },
-    [docPoint, docXY, doc, emitRecord, fg, brush.penPressure, scheduleRender, scheduleGradientPreview, snapPoint, snapPerspective, syncCursor, tool, viewAlpha, quickSelectSize, magneticWidth, magneticContrast],
+    [docPoint, docXY, doc, emitRecord, fg, brush.penPressure, scheduleRender, scheduleGradientPreview, snapPoint, snapPerspective, syncCursor, tool, viewAlpha, quickSelectSize, magneticWidth, magneticContrast, stampPatternId, slicesLocked],
   );
 
   const onUp = useCallback((e?: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -11631,6 +11674,10 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
         case "view.clearSlices":
           return {
             run: () => {
+              if (slicesLocked) {
+                setToast("切片已锁定：先在选项栏解锁");
+                return;
+              }
               if (!doc.slices?.length) { setToast("文档里没有切片"); return; }
               onCommit({ ...doc, slices: [], dirty: true }, "清除切片");
             },
@@ -12965,8 +13012,10 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
               setSnapGuides(true);
               setSnapGrid(true);
               setSnapBounds(true);
+              setSnapLayers(true);
+              setSnapSlices(true);
             },
-            checked: snapOn && snapGuides && snapGrid && snapBounds,
+            checked: snapOn && snapGuides && snapGrid && snapBounds && snapLayers && snapSlices,
           };
         case "view.show.all":
           return {
@@ -14202,6 +14251,57 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
     };
   }, []);
 
+  /**
+   * 拖拽兜底收尾。
+   *
+   * 画布上的平移 / 旋转 / 移动图层都靠 pointerup 结束。指针在窗口外松开、
+   * 系统弹窗抢焦点、或 setPointerCapture 失败时，这个 pointerup 可能永远
+   * 到不了画布，panRef / rotToolDragRef 就会一直留着；之后鼠标一动，画布
+   * 就继续跟着平移或旋转，看起来像「鼠标被钉死在画布上」。
+   *
+   * 这里在 window 冒泡阶段兜底：画布自己的 onUp 先跑完（提交笔迹 / 位移），
+   * 再统一清掉残留手势。blur / 页面隐藏也走同一条路。
+   */
+  useEffect(() => {
+    const endGesture = () => {
+      panRef.current = null;
+      rulerDragRef.current = null;
+      guideDragRef.current = null;
+      rotToolDragRef.current = null;
+      rotToolRef.current = false;
+      cropDragRef.current = null;
+      freeDragRef.current = null;
+      resetGesture();
+    };
+    // 桌面编辑器不需要浏览器的中键自动滚动：它会在画布上落一个四向锚点，
+    // 指针像被钉住一样，直到再点一下才解除。整窗范围内直接取消默认动作。
+    const stopMiddle = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") endGesture();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") endGesture();
+    };
+    document.addEventListener("mousedown", stopMiddle, true);
+    document.addEventListener("auxclick", stopMiddle, true);
+    window.addEventListener("pointerup", endGesture);
+    window.addEventListener("pointercancel", endGesture);
+    window.addEventListener("blur", endGesture);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("mousedown", stopMiddle, true);
+      document.removeEventListener("auxclick", stopMiddle, true);
+      window.removeEventListener("pointerup", endGesture);
+      window.removeEventListener("pointercancel", endGesture);
+      window.removeEventListener("blur", endGesture);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [resetGesture]);
+
   /* ------------------------------------------------------------------ 渲染 */
 
   const panning = spaceDown || tool === "hand";
@@ -14431,6 +14531,9 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                 onMixer: (patch) => setMixerParams((m2) => ({ ...m2, ...patch })),
                 retouch,
                 onRetouch: (patch) => setRetouch((r) => ({ ...r, ...patch })),
+                stampPatternId,
+                stampPatterns: patternList().map((p) => ({ id: p.id, name: p.name })),
+                onStampPattern: pickStampPattern,
                 smudgeStrength,
                 onSmudgeStrength: setSmudgeStrength,
                 penSimulatePressure,
@@ -14472,6 +14575,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                 sampleAllLayers,
                 onSampleAllLayers: setSampleAllLayers,
                 docSize,
+                slicesLocked,
+                onSlicesLocked: setSlicesLocked,
               }}
               onFit={fit}
               onActual={() => zoom(1)}
@@ -14545,6 +14650,9 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
             onMixer={(patch) => setMixerParams((m2) => ({ ...m2, ...patch }))}
             retouch={retouch}
             onRetouch={(patch) => setRetouch((r) => ({ ...r, ...patch }))}
+            stampPatternId={stampPatternId}
+            stampPatterns={patternList().map((p) => ({ id: p.id, name: p.name }))}
+            onStampPattern={pickStampPattern}
             smudgeStrength={smudgeStrength}
             onSmudgeStrength={setSmudgeStrength}
             penSimulatePressure={penSimulatePressure}
@@ -14600,6 +14708,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
             sampleAllLayers={sampleAllLayers}
             onSampleAllLayers={setSampleAllLayers}
             docSize={docSize}
+            slicesLocked={slicesLocked}
+            onSlicesLocked={setSlicesLocked}
             onOpenBrushPanel={() => setBrushPanelOpen(true)}
             onOpenPlayback={() => setPlaybackOpen(true)}
           />
@@ -14705,9 +14815,15 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                     proofOn && proof !== "none" ? `url(#strata-proof-${proof})` : undefined,
                 }}
                 onPointerDown={onDown}
+                onMouseDown={(e) => {
+                  // 中键自动滚动是 mousedown 的默认动作，单靠 pointerdown 的
+                  // preventDefault 在部分 WebView2 版本里拦不住，这里再兜一层。
+                  if (e.button === 1) e.preventDefault();
+                }}
                 onPointerMove={onMove}
                 onPointerUp={onUp}
                 onPointerCancel={onUp}
+                onAuxClick={(e) => e.preventDefault()}
                 onPointerLeave={hideCursor}
                 onDoubleClick={(e) => {
                   // 裁剪：在待确认的框里双击 = 应用（PS 一样，不必非得按 Enter）

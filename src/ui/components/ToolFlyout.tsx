@@ -12,7 +12,7 @@
  */
 import { zh } from "../../i18n";
 import { usesBrush, type ToolId } from "../../tools/catalog";
-import { buildControls, type Ctx } from "./OptionsBar";
+import { buildControls, stripNotes, type Ctx } from "./OptionsBar";
 import { BrushTipPreview } from "./controls";
 import "./OptionsBar.css";
 import "./ToolFlyout.css";
@@ -29,6 +29,8 @@ interface Props {
 export default function ToolFlyout({ tool, ctx, onFit, onActual }: Props) {
   const title = zh.tools[tool];
   const { main, extra } = buildControls(tool, ctx);
+  const extraClean = extra ? stripNotes(extra) : extra;
+  const hasExtra = Array.isArray(extraClean) ? extraClean.length > 0 : Boolean(extraClean);
   const brushy = usesBrush(tool);
 
   return (
@@ -56,10 +58,10 @@ export default function ToolFlyout({ tool, ctx, onFit, onActual }: Props) {
         <p className="fly-note">{zh.tools.flyoutHint}</p>
       )}
 
-      {extra ? (
+      {hasExtra ? (
         <details className="fly-more" open>
           <summary>{zh.options.more}</summary>
-          <div className="fly-fields is-sub">{extra}</div>
+          <div className="fly-fields is-sub">{extraClean}</div>
         </details>
       ) : null}
 

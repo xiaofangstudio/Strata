@@ -82,6 +82,12 @@ export function latestPattern(): HTMLCanvasElement | null {
   return entries.length > 0 ? entries[0].canvas : null;
 }
 
+/** 按 id 取图案；图案库被清空或 id 失效时返回 null。 */
+export function patternById(id: string | null | undefined): HTMLCanvasElement | null {
+  if (!id) return null;
+  return entries.find((p) => p.id === id)?.canvas ?? null;
+}
+
 /**
  * 定义图案：把活动图层里「选区范围（没有选区就取内容范围）」截下来存进图案库。
  * 返回新图案的名字；截不到东西时返回 null。

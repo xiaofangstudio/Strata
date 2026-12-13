@@ -1,1 +1,0 @@
-{"port":9336,"steps":[{"type":"eval","expr":"return [...document.querySelectorAll('.editor-stage > *')].map(e=>({c:e.className.tagName||e.className,pos:getComputedStyle(e).position,z:getComputedStyle(e).zIndex,op:getComputedStyle(e).opacity,disp:getComputedStyle(e).display}))"}]}
