@@ -317,6 +317,10 @@
     box-shadow var(--dur-fast) var(--ease);
   /* 新建 / 粘贴出来的图层「落」进列表；老行不会重挂载，因此不会跟着抖 */
   animation: row-in var(--dur-fast) var(--ease-out) both;
+  /* 图层几百行时把每行的布局/绘制隔离开，滚动和改一层不会牵动整列重排 */
+  contain: layout paint style;
+  content-visibility: auto;
+  contain-intrinsic-size: 38px;
 }
 
 .ly-row:hover {

@@ -176,14 +176,39 @@ function isFloatRect(v: unknown): v is DockFloatRect {
   );
 }
 
+/**
+ * 拆离面板的位置兜底。
+ *
+ * 老版本把「拆离」坐标无条件写进 localStorage，换屏幕 / 缩小窗口后整块面板
+ * 会停在视口外，只剩一条边露出来，用户看到的就是「右边一列被切掉」。
+ * 这里统一夹回可视区，并给一个还能操作的最小尺寸。
+ */
+export function clampDockRect(r: DockFloatRect): DockFloatRect {
+  const vw = typeof window === "undefined" ? 1600 : window.innerWidth;
+  const vh = typeof window === "undefined" ? 900 : window.innerHeight;
+  const maxW = Math.max(180, vw - 16);
+  const maxH = Math.max(140, vh - 56);
+  const w = Math.round(Math.min(maxW, Math.max(220, r.w)));
+  const h = Math.round(Math.min(maxH, Math.max(140, r.h)));
+  const x = Math.round(Math.min(vw - w - 8, Math.max(8, r.x)));
+  const y = Math.round(Math.min(vh - h - 8, Math.max(8, r.y)));
+  return { x, y, w, h };
+}
+
 function readDetached(): Partial<Record<GroupId, DockFloatRect>> {
   try {
     const raw = localStorage.getItem(DETACHED_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const out: Partial<Record<GroupId, DockFloatRect>> = {};
+    const vw = typeof window === "undefined" ? 1600 : window.innerWidth;
+    const vh = typeof window === "undefined" ? 900 : window.innerHeight;
     for (const [k, v] of Object.entries(parsed)) {
-      if (isGroupId(k) && isFloatRect(v)) out[k] = v;
+      if (!isGroupId(k) || !isFloatRect(v)) continue;
+      // 旧版把整块面板留在视口外：这种状态直接收回停靠坞，
+      // 不要「夹」成一条贴边浮窗继续挡着颜色面板。
+      if (v.x + Math.min(v.w, 80) > vw || v.y + Math.min(v.h, 80) > vh) continue;
+      out[k] = clampDockRect(v);
     }
     return out;
   } catch {
@@ -522,8 +547,23 @@ export default function RightDock({
     [onDetachedChange],
   );
 
-  const groupRefs = useRef(new Map<GroupId, HTMLDivElement>());
-  const visibleOrderRef = useRef<GroupId[]>([]);
+  /** 窗口缩小后把拆离面板拉回可视区，不等下一次重启。 */
+  useEffect(() => {
+    const onResize = () => {
+      const next: Partial<Record<GroupId, DockFloatRect>> = {};
+      let changed = false;
+      for (const [id, r] of Object.entries(detached) as [GroupId, DockFloatRect][]) {
+        const c = clampDockRect(r);
+        next[id] = c;
+        if (c.x !== r.x || c.y !== r.y || c.w !== r.w || c.h !== r.h) changed = true;
+      }
+      if (changed) setDetached(next);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [detached, setDetached]);
+
+  const groupRefs = useRef(new Map<GroupId, HTMLDivElement>());  const visibleOrderRef = useRef<GroupId[]>([]);
 
   /* 菜单 / 快捷键打开的面板也要被带到眼前：轨道点击有 scrollIntoView，
      但「窗口 > 面板」走的是外部 onToggle，同样得滚。只在 false→true 时滚一次。 */
@@ -885,7 +925,7 @@ export default function RightDock({
         key={id}
         label={RAIL.find((g) => g.id === id)?.label ?? id}
         rect={detached[id]!}
-        onRect={(r) => setDetached({ ...detached, [id]: r })}
+        onRect={(r) => setDetached({ ...detached, [id]: clampDockRect(r) })}
         onDock={() => dockBack(id)}
         onClose={() => toggle(id)}
         locked={locked}

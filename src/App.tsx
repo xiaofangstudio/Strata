@@ -498,6 +498,7 @@ export default function App() {
           size: opened.size,
         });
         openDoc(opened.doc);
+        setWelcomeOpen(false);
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         setBootError(`${zh.error.openFailed}：${why}`);
@@ -528,6 +529,7 @@ export default function App() {
         for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
         const { decodeProject } = await import("./engine/project");
         openDoc(await decodeProject(bytes));
+        setWelcomeOpen(false);
       } catch {
         /* 交接失败就当普通启动：回到欢迎页，而不是停在占位屏 */
         setLaunch({ kind: "home" });
@@ -629,8 +631,12 @@ export default function App() {
 
   /** 落一步可撤销的改动：先入栈，再更新文档。 */
   const commit = useCallback((next: StrataDoc, label: string) => {
-    stacks.current.get(next.id)?.commit(captureDoc(next, label));
-    setDocs((prev) => prev.map((d) => (d.id === next.id ? next : d)));
+    const prev = docsRef.current.find((d) => d.id === next.id);
+    // 图层数组没换 = 这一步没动像素（选区 / 参考线 / 切片 / 注释 / 激活层）。
+    // 这种步骤不必复制整份 4K 画布，历史里只存选区与元信息。
+    const layersUnchanged = !!prev && prev.layers === next.layers;
+    stacks.current.get(next.id)?.commit(captureDoc(next, label, layersUnchanged));
+    setDocs((prevDocs) => prevDocs.map((d) => (d.id === next.id ? next : d)));
     setRevision((n) => n + 1);
   }, []);
 

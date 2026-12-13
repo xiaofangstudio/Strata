@@ -801,3 +801,41 @@
   background: var(--accent-soft, var(--accent));
   color: var(--text);
 }
+
+/* 生产界面只留参数与状态，不铺教学文案。
+   选项条里的说明已在组件层过滤；这里收掉面板/对话框里同类的解释性段落。 */
+.bsp-note:not(.bsp-note-warn),
+.opt-note,
+.bsp-foot-note,
+.bsp-preview-hint,
+.cr-tab-hint,
+.bg-hint,
+.bg-tip,
+.import-hint,
+.foot-note,
+.empty-hint,
+.ly-hint,
+.ly-adjust-note {
+  display: none !important;
+}
+/* 标尺测量线 / 计数编号：必须压在 editor-overlay(z3) 和光标之上，否则整层被盖住 */
+.editor-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* 画板框 / 切片框 / 图层边界 / 注释 / 工作路径 / 图案预览 / 像素网格
+   都是画布上的信息浮层；不写 z 会被 canvas(1) 和 overlay(3) 盖死。 */
+.editor-artboard,
+.editor-slice,
+.editor-layer-edges,
+.editor-note-marker,
+.editor-workpath,
+.editor-pattern-preview,
+.editor-pixelgrid {
+  z-index: 4;
+}

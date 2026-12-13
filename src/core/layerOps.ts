@@ -56,6 +56,7 @@ import {
   type Rect,
   type SelectionMask,
 } from "./selection";
+import { translateVectorMaskPoints } from "./vectorMask";
 
 /** 图层可改属性。 */
 export type LayerPatch = Partial<
@@ -562,29 +563,111 @@ export function canShiftLayer(doc: StrataDoc, dir: 1 | -1): boolean {
  * 组必须整棵一起挪 —— 只挪组这层壳等于什么都没挪，而拖动一个组在画面上正是
  * 「把这一摞东西一起搬走」。平移后原位置留空，与 PS 的移动工具一致。
  */
-export function translateLayer(doc: StrataDoc, dx: number, dy: number): StrataDoc {
+/**
+ * 平移图层内容。
+ *
+ * 与 PS 的移动工具对齐：
+ * - 多选图层一起搬（doc.selectedLayerIds），组则连整棵子树；
+ * - 图层蒙版默认跟内容一起走，矢量蒙版按 linked 开关决定；
+ * - maskEdit 时只搬蒙版，不搬图层像素；
+ * - 有选区时只搬选中的像素（原位置挖空），选区边界跟着位移。
+ */
+export function translateLayer(
+  doc: StrataDoc,
+  dx: number,
+  dy: number,
+  opts?: { maskEdit?: boolean },
+): StrataDoc {
   if (dx === 0 && dy === 0) return doc;
   const cur = activeLayer(doc);
-  if (!cur || cur.kind === "adjust") return doc;
+  if (!cur) return doc;
 
-  const targets = new Set<string>();
-  if (cur.kind === "group") {
-    // 组内子层恒为连续一段，这一段正好就是它的整棵子树
-    const block = blockOf(doc, cur.id);
-    if (block) {
-      for (let i = block.start; i <= block.end; i += 1) targets.add(doc.layers[i].id);
+  const selection =
+    doc.selection && !isSelectionEmpty(doc.selection) ? doc.selection : null;
+  const selected = new Set<string>([cur.id, ...(doc.selectedLayerIds ?? [])]);
+
+  const moveSurface = (src: HTMLCanvasElement): HTMLCanvasElement => {
+    if (!selection) {
+      const out = createSurface(doc.width, doc.height);
+      mustCtx(out).drawImage(src, dx, dy);
+      return out;
     }
-  } else {
-    targets.add(cur.id);
+    // 选区移动：先把选中像素抠出来，原位置挖空，再整块贴到新位置。
+    const out = createSurface(doc.width, doc.height);
+    const octx = mustCtx(out);
+    octx.drawImage(src, 0, 0);
+    octx.globalCompositeOperation = "destination-out";
+    octx.drawImage(selection, 0, 0);
+    octx.globalCompositeOperation = "source-over";
+    const cut = createSurface(doc.width, doc.height);
+    const cctx = mustCtx(cut);
+    cctx.drawImage(src, 0, 0);
+    cctx.globalCompositeOperation = "destination-in";
+    cctx.drawImage(selection, 0, 0);
+    octx.drawImage(cut, dx, dy);
+    return out;
+  };
+  const shiftSurface = (src: HTMLCanvasElement): HTMLCanvasElement => {
+    const out = createSurface(doc.width, doc.height);
+    mustCtx(out).drawImage(src, dx, dy);
+    return out;
+  };
+  const nextSelection = selection ? shiftSurface(selection) : null;
+
+  // 蒙版编辑：只搬蒙版；多选时各层的蒙版一起搬。
+  if (opts?.maskEdit && cur.mask) {
+    let changed = false;
+    const layers = doc.layers.map((l) => {
+      if (!selected.has(l.id) || !l.mask) return l;
+      changed = true;
+      return { ...l, mask: moveSurface(l.mask) };
+    });
+    if (!changed) return doc;
+    return {
+      ...doc,
+      layers,
+      ...(nextSelection ? { selection: nextSelection } : {}),
+      dirty: true,
+    };
   }
 
+  // 组连子树一起搬；普通层只搬自己。多选时把所有目标并起来。
+  const targets = new Set<string>();
+  for (const id of selected) {
+    const layer = doc.layers.find((l) => l.id === id);
+    if (!layer) continue;
+    if (layer.kind === "group") {
+      const block = blockOf(doc, layer.id);
+      if (block) {
+        for (let i = block.start; i <= block.end; i += 1) targets.add(doc.layers[i].id);
+      }
+    } else {
+      targets.add(layer.id);
+    }
+  }
+
+  let changed = false;
   const layers = doc.layers.map((l) => {
     if (!targets.has(l.id) || l.kind !== "pixel") return l;
-    const moved = createSurface(doc.width, doc.height);
-    mustCtx(moved).drawImage(l.surface, dx, dy);
-    return { ...l, surface: moved };
+    changed = true;
+    const next: StrataLayer = { ...l, surface: moveSurface(l.surface) };
+    if (l.mask && l.maskLinked !== false) next.mask = moveSurface(l.mask);
+    if (l.vectorMask && l.vectorMask.linked !== false) {
+      next.vectorMask = {
+        ...l.vectorMask,
+        points: translateVectorMaskPoints(l.vectorMask.points, dx, dy),
+      };
+    }
+    return next;
   });
-  return { ...doc, layers, dirty: true };
+  if (!changed) return doc;
+
+  return {
+    ...doc,
+    layers,
+    ...(selection ? { selection: moveSurface(selection) } : {}),
+    dirty: true,
+  };
 }
 
 /**

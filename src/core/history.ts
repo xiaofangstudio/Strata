@@ -15,7 +15,14 @@ import { cloneSelection } from "./selection";
 export interface HistoryEntry {
   /** 这一步做了什么，给撤销提示用 */
   label: string;
-  layers: StrataLayer[];
+  /**
+   * 图层快照。
+   *
+   * `null` = 这一步只改了选区 / 参考线 / 切片等非像素状态，像素原封不动。
+   * 回填时保留当前图层，不去拷贝一份 4K 画布 —— 选区、标尺、切片的撤销
+   * 不再为整份文档复制几十 MB 像素，低配机也不会因为一次选区改动画布而卡。
+   */
+  layers: StrataLayer[] | null;
   activeLayerId: string;
   width: number;
   height: number;
@@ -28,11 +35,11 @@ export interface HistoryEntry {
   selection: HTMLCanvasElement | null;
 }
 
-/** 快照当前文档状态。会深拷贝全部图层像素，调用点要克制。 */
-export function captureDoc(doc: StrataDoc, label: string): HistoryEntry {
+/** 快照当前文档状态。`layersUnchanged` 时只存选区/元信息，不复制图层像素。 */
+export function captureDoc(doc: StrataDoc, label: string, layersUnchanged = false): HistoryEntry {
   return {
     label,
-    layers: doc.layers.map(dupLayer),
+    layers: layersUnchanged ? null : doc.layers.map(dupLayer),
     activeLayerId: doc.activeLayerId,
     width: doc.width,
     height: doc.height,
@@ -47,7 +54,8 @@ export function captureDoc(doc: StrataDoc, label: string): HistoryEntry {
  * 历史步之间互相污染。
  */
 export function applyEntry(doc: StrataDoc, entry: HistoryEntry): StrataDoc {
-  const layers = entry.layers.map(dupLayer);
+  // layers === null：这一步没动像素，保留当前图层，只还原选区等状态。
+  const layers = entry.layers ? entry.layers.map(dupLayer) : doc.layers;
   const alive = layers.some((l) => l.id === entry.activeLayerId);
   return {
     ...doc,
@@ -58,6 +66,21 @@ export function applyEntry(doc: StrataDoc, entry: HistoryEntry): StrataDoc {
     selection: entry.selection ? cloneSelection(entry.selection) : null,
     dirty: true,
   };
+}
+
+/**
+ * 历史快照的内存预算按机器内存自动收：
+ * 4GB 机器给 192MB、8GB 给 384MB，再高才给 640MB。
+ * 快照是全量像素，低配机如果按 640MB 存，浏览器一换页整机就假死。
+ */
+function defaultHistoryBudget(): number {
+  const mem =
+    typeof navigator === "undefined"
+      ? 8
+      : (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  if (mem <= 4) return 192 * 1024 * 1024;
+  if (mem <= 8) return 384 * 1024 * 1024;
+  return 640 * 1024 * 1024;
 }
 
 export class History {
@@ -75,7 +98,7 @@ export class History {
    */
   constructor(
     private readonly limit = 40,
-    private readonly budgetBytes = 640 * 1024 * 1024,
+    private readonly budgetBytes = defaultHistoryBudget(),
   ) {}
 
   /** 用文档的初始状态开栈。 */
@@ -95,7 +118,7 @@ export class History {
   /** 一步快照大约占多少字节（画布像素 + 蒙版 + 选区）。 */
   private entryBytes(e: HistoryEntry): number {
     let n = 0;
-    for (const l of e.layers) {
+    for (const l of e.layers ?? []) {
       if (l.surface) n += l.surface.width * l.surface.height * 4;
       if (l.mask) n += l.mask.width * l.mask.height * 4;
     }

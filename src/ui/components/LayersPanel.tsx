@@ -144,6 +144,8 @@ interface Props {
    * 否则新建文字层之后点背景层只会改预览，activeLayerId 永远切不回来。
    */
   onSelectLayer: (layerId: string) => void;
+  /** Ctrl / Shift 多选：真正写回 selectedLayerIds，供移动、对齐等一起处理 */
+  onSelectLayers?: (ids: string[], activeId: string) => void;
   /** 当前是否在编辑蒙版（画笔落在蒙版上） */
   maskEdit: boolean;
   onMaskEdit: (on: boolean) => void;
@@ -220,6 +222,7 @@ export default function LayersPanel({
   onChange,
   onPreview,
   onSelectLayer,
+  onSelectLayers,
   maskEdit,
   onMaskEdit,
   channelVis,
@@ -284,6 +287,7 @@ export default function LayersPanel({
           onChange={onChange}
           onPreview={onPreview}
           onSelectLayer={onSelectLayer}
+          onSelectLayers={onSelectLayers}
           maskEdit={maskEdit}
           onMaskEdit={onMaskEdit}
           onLayerContextMenu={onLayerContextMenu}
@@ -1100,6 +1104,7 @@ interface LayerTabProps {
   onChange: (next: StrataDoc, label: string) => void;
   onPreview: (next: StrataDoc) => void;
   onSelectLayer: (layerId: string) => void;
+  onSelectLayers?: (ids: string[], activeId: string) => void;
   maskEdit: boolean;
   onMaskEdit: (on: boolean) => void;
   onLayerContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
@@ -1175,6 +1180,7 @@ function LayerTab({
   onChange,
   onPreview,
   onSelectLayer,
+  onSelectLayers,
   maskEdit,
   onMaskEdit,
   onLayerContextMenu,
@@ -1205,6 +1211,42 @@ function LayerTab({
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
+    });
+  };
+
+  /** Ctrl 点加/减选，Shift 点选一段；只改选择状态，不进历史。 */
+  const selectMulti = (id: string, range: boolean) => {
+    const base =
+      doc.selectedLayerIds && doc.selectedLayerIds.length > 0
+        ? doc.selectedLayerIds
+        : doc.activeLayerId
+          ? [doc.activeLayerId]
+          : [];
+    let next: string[];
+    if (range && doc.activeLayerId) {
+      const a = doc.layers.findIndex((l) => l.id === doc.activeLayerId);
+      const b = doc.layers.findIndex((l) => l.id === id);
+      next =
+        a >= 0 && b >= 0
+          ? doc.layers.slice(Math.min(a, b), Math.max(a, b) + 1).map((l) => l.id)
+          : [...new Set([...base, id])];
+    } else {
+      const set = new Set(base);
+      if (set.has(id)) set.delete(id);
+      else set.add(id);
+      if (set.size === 0) set.add(id);
+      next = [...set];
+    }
+    next = next.filter((x) => doc.layers.some((l) => l.id === x));
+    const ids = next.length > 1 ? next : [id];
+    if (onSelectLayers) {
+      onSelectLayers(ids, id);
+      return;
+    }
+    onPreview({
+      ...doc,
+      activeLayerId: id,
+      selectedLayerIds: ids.length > 1 ? ids : undefined,
     });
   };
 
@@ -1330,6 +1372,7 @@ function LayerTab({
             onToggleCollapse={() => toggleCollapse(layer.id)}
             onChange={onChange}
             onSelectLayer={onSelectLayer}
+            onSelectMulti={selectMulti}
             onContextMenu={onLayerContextMenu}
             onMaskContextMenu={onMaskContextMenu}
             onDoubleClick={onOpenLayerStyle}
@@ -2791,6 +2834,8 @@ interface RowProps {
   onToggleCollapse: () => void;
   onChange: (next: StrataDoc, label: string) => void;
   onSelectLayer: (layerId: string) => void;
+  /** Ctrl / Shift 点行：多选图层（移动、对齐等一起处理） */
+  onSelectMulti?: (layerId: string, range: boolean) => void;
   /** 行右键 / 蒙版缩略图右键（菜单浮层统一在 EditorShell） */
   onContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
   onMaskContextMenu?: (e: ReactMouseEvent, layerId: string) => void;
@@ -2890,6 +2935,7 @@ function LayerRow({
   onToggleCollapse,
   onChange,
   onSelectLayer,
+  onSelectMulti,
   onContextMenu,
   onMaskContextMenu,
   onDoubleClick,
@@ -2946,7 +2992,14 @@ function LayerRow({
       role="option"
       aria-selected={on}
       aria-level={depth + 1}
-      onClick={() => onSelectLayer(layer.id)}
+      onClick={(e) => {
+        if ((e.ctrlKey || e.metaKey || e.shiftKey) && onSelectMulti) {
+          e.preventDefault();
+          onSelectMulti(layer.id, e.shiftKey);
+          return;
+        }
+        onSelectLayer(layer.id);
+      }}
       onDoubleClick={() => onDoubleClick?.(layer.id)}
       onContextMenu={(e) => onContextMenu?.(e, layer.id)}
     >
@@ -3151,7 +3204,9 @@ function LayerThumb({
     const w = doc.width * k;
     const h = doc.height * k;
     ctx.drawImage(layer.surface, (c.width - w) / 2, (c.height - h) / 2, w, h);
-  }, [layer, doc, kind]);
+    // 只跟「这一层的像素 / 文档尺寸」走：选区变化、别的图层改动都会换 doc 对象，
+    // 以前会顺手把整列缩略图全部重画，图层一多就是无意义的主线程开销。
+  }, [layer.surface, kind, doc.width, doc.height]);
 
   if (kind === "adjust") {
     return (

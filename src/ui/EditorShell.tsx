@@ -1025,6 +1025,17 @@ export default function EditorShell({
   const [adjustBrush, setAdjustBrush] = useTuningState<AdjustBrushSettings>(DEFAULT_ADJUST_BRUSH);
   /** 形状工具参数（填充 / 描边 / 线宽），矩形 / 椭圆 / 直线共用一套 */
   const [shape, setShape] = useTuningState<ShapeSettings>(DEFAULT_SHAPE);
+  /** 自定形状：选项条里选中的那一个图形，默认心形。 */
+  const [customShapeKind, setCustomShapeKind] = useState<ShapeKind>("heart");
+  /** 形状路径操作：新建 / 合并 / 减去 / 相交 / 排除。后四种直接与当前层 alpha 合成。 */
+  const [shapePathOp, setShapePathOp] = useState<"new" | CombineOp>("new");
+  /** 自由钢笔 / 弯度钢笔的路径平滑度：越高锚点越少、曲线越顺。 */
+  const [pathSmooth, setPathSmooth] = useState(50);
+  /** 快速选择：画笔大小（像素），决定采样间距和选区外扩量。 */
+  const [quickSelectSize, setQuickSelectSize] = useState(30);
+  /** 磁性套索：检测宽度（像素）与边缘对比度门槛（%）。 */
+  const [magneticWidth, setMagneticWidth] = useState(10);
+  const [magneticContrast, setMagneticContrast] = useState(10);
   /** 仿制 / 修复的取样点（Alt + 单击设定），null 表示还没取样 */
   const [anchor, setAnchor] = useState<Point | null>(null);
   /** 色彩取样器（PS 直方图面板的取样器工具）：最多 9 个，读数随合成更新 */
@@ -2256,6 +2267,12 @@ export default function EditorShell({
         const sw = Math.max(0, Math.min(ink.surface.width, ink.x1) - sx);
         const sh = Math.max(0, Math.min(ink.surface.height, ink.y1) - sy);
         if (sw > 0 && sh > 0) {
+          /* 增量块里装的是「这一块当前的完整笔迹」，不是只新加的一层。
+             直接 source-over 会把重叠区再叠一遍，出现竖直接缝、整笔偏深；
+             先把这一块清掉再贴，才是替换语义。 */
+          if (!ink.erase) {
+            ic.clearRect(sx * dispScale, sy * dispScale, sw * dispScale, sh * dispScale);
+          }
           ic.globalCompositeOperation = ink.erase ? "destination-out" : "source-over";
           ic.globalAlpha = Math.max(0, Math.min(1, ink.opacity / 100));
           ic.drawImage(ink.surface, sx, sy, sw, sh, sx * dispScale, sy * dispScale, sw * dispScale, sh * dispScale);
@@ -2596,7 +2613,7 @@ export default function EditorShell({
         : stroke.consumeInkRect();
       inkRedrawAllRef.current = false;
       inkInfoRef.current = {
-        surface: stroke.buffer,
+        surface: stroke.displaySurface(),
         erase: false,
         opacity: brush.opacity,
         ...(r ?? { x0: 0, y0: 0, x1: 0, y1: 0 }),
@@ -2621,11 +2638,12 @@ export default function EditorShell({
     sctx.clearRect(0, 0, scratch.width, scratch.height);
     sctx.drawImage(act.surface, offset ? moving.dx : 0, offset ? moving.dy : 0);
     if (stroke) {
+      stroke.syncDisplay();
       sctx.save();
       sctx.globalAlpha = brush.opacity / 100;
       sctx.globalCompositeOperation =
         tool === "eraser" ? "destination-out" : "source-over";
-      sctx.drawImage(stroke.buffer, 0, 0);
+      sctx.drawImage(stroke.displaySurface(), 0, 0);
       sctx.restore();
     }
     // 涂抹的 buffer 是「只含被推过像素」的增量层，直接 source-over 到本层副本，
@@ -3089,14 +3107,14 @@ export default function EditorShell({
     [snapOn, snapGuides, snapGrid, snapBounds, guides, docW, docH, scale, snapPerspective],
   );
 
-  /** 磁性套索：沿光标附近 7×7 找亮度梯度最大的点，让轨迹咬住边缘。 */
+  /** 磁性套索：沿光标附近宽度内找亮度梯度最大的点，让轨迹咬住边缘。 */
   const snapEdgePoint = useCallback(
-    (x: number, y: number): Point => {
+    (x: number, y: number, width = 10, contrast = 10): Point => {
       const cv = compRef.current;
       if (!cv) return { x, y };
       const ctx = cv.getContext("2d", { willReadFrequently: true });
       if (!ctx) return { x, y };
-      const r = 5;
+      const r = Math.max(2, Math.min(20, Math.round(width / 2)));
       const sx = Math.max(0, Math.min(cv.width - 2 * r - 1, Math.round(x - r)));
       const sy = Math.max(0, Math.min(cv.height - 2 * r - 1, Math.round(y - r)));
       let data: Uint8ClampedArray;
@@ -3129,6 +3147,8 @@ export default function EditorShell({
           }
         }
       }
+      // 对比度是「认边缘的门槛」：低于门槛就老老实实跟着光标走。
+      if (best < Math.max(0, contrast) * 500) return { x, y };
       return { x: sx + bx, y: sy + by };
     },
     [],
@@ -3138,6 +3158,11 @@ export default function EditorShell({
     adjustPaintRef.current = null;
     adjustPreviewMaskRef.current = null;
     strokeRef.current = null;
+    /* 抬笔 / 撤销 / 换工具都会走这里：显示层的增量墨迹缓存必须同时作废，
+       否则撤销后上一次笔尖的那块矩形会留在画布上（用户看到的「标准方块」）。 */
+    inkInfoRef.current = null;
+    inkPrevRef.current = false;
+    inkLayerRef.current = null;
     retouchRef.current = null;
     smudgeRef.current = null;
     mixerStrokeRef.current = null;
@@ -3313,6 +3338,46 @@ export default function EditorShell({
         };
         worker.postMessage({ data: img.data, w: sw, h: sh }, [img.data.buffer]);
       }),
+    [],
+  );
+
+  /**
+   * 天空 / 焦点区域选区也在小图上算，再放大回文档尺寸。
+   *
+   * 这两个算法原本直接 `readPixels` 整层：4K 图层一次就是 33MB，
+   * 低配机上点一下「选择天空」能停好几秒。选区边缘不需要像素级精确，
+   * 长边 1280 足够，算完平滑放大，主线程成本降到几十分之一。
+   */
+  const scaledMask = useCallback(
+    (
+      layer: StrataLayer,
+      make: (small: HTMLCanvasElement) => HTMLCanvasElement | null,
+    ): HTMLCanvasElement | null => {
+      const w = layer.surface.width;
+      const h = layer.surface.height;
+      const maxSide = 1280;
+      const k = Math.min(1, maxSide / Math.max(w, h));
+      if (k >= 0.999) return make(layer.surface);
+      const sw = Math.max(8, Math.round(w * k));
+      const sh = Math.max(8, Math.round(h * k));
+      const small = createSurface(sw, sh);
+      const sc = mustCtx(small);
+      sc.imageSmoothingQuality = "medium";
+      sc.drawImage(layer.surface, 0, 0, sw, sh);
+      const m = make(small);
+      small.width = 0;
+      small.height = 0;
+      if (!m) return null;
+      if (m.width === w && m.height === h) return m;
+      const full = createSurface(w, h);
+      const fc = mustCtx(full);
+      fc.imageSmoothingEnabled = true;
+      fc.imageSmoothingQuality = "medium";
+      fc.drawImage(m, 0, 0, w, h);
+      m.width = 0;
+      m.height = 0;
+      return full;
+    },
     [],
   );
 
@@ -4728,7 +4793,8 @@ export default function EditorShell({
         return;
       }
       if (tool === "redEye") {
-        const r = Math.max(6, brush.size / 2);
+        const r = Math.max(4, retouch.size / 2);
+        const darken = Math.min(100, Math.max(0, retouch.strength)) / 100;
         const next = cloneSurface(act.surface);
         const ctx = next.getContext("2d", { willReadFrequently: true });
         if (!ctx) return;
@@ -4745,7 +4811,7 @@ export default function EditorShell({
           const bb = img.data[i + 2];
           if (rr > 70 && rr > gg * 1.35 && rr > bb * 1.35) {
             const v = (gg + bb) / 2;
-            img.data[i] = v;
+            img.data[i] = Math.round(rr * (1 - darken) + v * darken);
             n += 1;
           }
         }
@@ -4759,14 +4825,19 @@ export default function EditorShell({
         return;
       }
       if (tool === "spotHeal" || tool === "patch") {
-        const r = tool === "patch" ? 46 : Math.max(8, brush.size / 2);
+        const r = Math.max(6, retouch.size / 2);
         const next = cloneSurface(act.surface);
         const ctx = mustCtx(next);
         ctx.save();
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
         ctx.clip();
-        ctx.filter = `blur(${Math.max(2, r * 0.28)}px)`;
+        // 硬度越高，融合半径越小；强度越高，周围纹理参与越多。
+        const blurPx = Math.max(
+          1,
+          r * (0.08 + ((100 - retouch.hardness) / 100) * 0.45) * (0.35 + retouch.strength / 100),
+        );
+        ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
         ctx.drawImage(act.surface, 0, 0);
         ctx.filter = "none";
         ctx.restore();
@@ -4775,7 +4846,8 @@ export default function EditorShell({
         return;
       }
       if (tool === "colorReplace") {
-        const shape = wandMask(act.surface, p, tolerance, true);
+        const src = sampleAllLayers ? fullComposite() : act.surface;
+        const shape = src ? wandMask(src, p, tolerance, contiguous) : null;
         if (!shape) {
           setToast("没找到可替换的相近颜色");
           return;
@@ -4801,7 +4873,7 @@ export default function EditorShell({
         }
         const next = cloneSurface(act.surface);
         const ctx = mustCtx(next);
-        const r = Math.max(8, brush.size / 2);
+        const r = Math.max(4, retouch.size / 2);
         ctx.save();
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -4818,7 +4890,7 @@ export default function EditorShell({
       }
       if (tool === "backgroundEraser") {
         const src = sampleAllLayers ? fullComposite() : act.surface;
-        const shape = src ? wandMask(src, p, tolerance, false) : null;
+        const shape = src ? wandMask(src, p, tolerance, contiguous) : null;
         if (!shape) return;
         const next = cloneSurface(act.surface);
         const ctx = mustCtx(next);
@@ -5008,7 +5080,7 @@ export default function EditorShell({
       if (isShapeTool(tool)) {
         const leaf = tool === "leafPen";
         shapeRef.current = {
-          kind: SHAPE_KIND[tool],
+          kind: tool === "customShape" ? customShapeKind : SHAPE_KIND[tool],
           a: p,
           b: p,
           fill: shape.fill,
@@ -5026,7 +5098,10 @@ export default function EditorShell({
           polygonSides: tool === "polygon" ? 6 : 5,
           fillColor: fg,
           strokeColor: bg,
-          ...(tool === "frame" ? { fill: false, stroke: true, strokeWidth: Math.max(8, shape.strokeWidth) } : {}),
+          // 框架只有描边，没有填充；描边必须用前景色，否则默认白描边落在白底上等于没画
+          ...(tool === "frame"
+            ? { fill: false, stroke: true, strokeWidth: Math.max(8, shape.strokeWidth), strokeColor: fg }
+            : {}),
           ...(leaf
             ? {
                 points: [p] as LeafPoint[],
@@ -5205,7 +5280,13 @@ export default function EditorShell({
          * 命中后挑中它，pointerup 再按挑中的 id 落库 —— 不依赖 React 状态是否已刷新。
          */
         autoPickRef.current = null;
-        if (autoSelectLayer) {
+        /**
+         * 只在「没有选区、也不在编辑蒙版」时自动挑层。
+         *
+         * 否则用户明明圈了一块要搬选区里的像素，按下却被自动选择换成下面
+         * 那层（常见是背景），结果变成搬整块背景、图层本身纹丝不动。
+         */
+        if (autoSelectLayer && !doc.selection && !maskEdit) {
           for (let i = doc.layers.length - 1; i >= 0; i -= 1) {
             const l = doc.layers[i];
             if (!l.visible || l.kind !== "pixel" || !l.surface || l.locked) continue;
@@ -5235,6 +5316,7 @@ export default function EditorShell({
       adjustBrush,
       retouch,
       shape,
+      customShapeKind,
       anchor,
       fg,
       bg,
@@ -5640,7 +5722,7 @@ export default function EditorShell({
           sel.tool === "lasso" || sel.tool === "quickSelect"
             ? raw
             : sel.tool === "magneticLasso"
-              ? snapEdgePoint(raw.x, raw.y)
+              ? snapEdgePoint(raw.x, raw.y, magneticWidth, magneticContrast)
               : snapPoint(raw.x, raw.y);
         if (sel.tool === "lasso") sel.points.push(p);
         else if (sel.tool === "magneticLasso") {
@@ -5648,7 +5730,7 @@ export default function EditorShell({
           if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 2 / scale) sel.points.push(p);
         } else if (sel.tool === "quickSelect") {
           const last = sel.points[sel.points.length - 1];
-          if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= Math.max(2, brush.size * 0.35)) {
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= Math.max(2, quickSelectSize * 0.35)) {
             sel.points.push(p);
           }
         }
@@ -5808,7 +5890,7 @@ export default function EditorShell({
         scheduleRender();
       }
     },
-    [docPoint, docXY, doc, emitRecord, fg, brush.penPressure, scheduleRender, scheduleGradientPreview, snapPoint, snapPerspective, syncCursor, tool, viewAlpha],
+    [docPoint, docXY, doc, emitRecord, fg, brush.penPressure, scheduleRender, scheduleGradientPreview, snapPoint, snapPerspective, syncCursor, tool, viewAlpha, quickSelectSize, magneticWidth, magneticContrast],
   );
 
   const onUp = useCallback((e?: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -5845,14 +5927,32 @@ export default function EditorShell({
     if (pd) {
       pathDrawRef.current = null;
       const target = activeLayer(doc);
-      if (!target || pd.points.length < 3) {
+      const raw = pd.points;
+      if (!target) return;
+      if (raw.length < 3) {
         setToast("路径太短，至少拖出 3 个点");
         return;
       }
-      const smoothed =
-        pd.tool === "curvaturePen"
-          ? pd.points.filter((_p, i) => i === 0 || i === pd.points.length - 1 || i % 2 === 0)
-          : pd.points;
+      // 平滑：弯度钢笔先按平滑度抽稀，再对两种钢笔都做几轮邻点平均。
+      const amount = Math.min(1, Math.max(0, pathSmooth / 100));
+      let smoothed = raw;
+      if (pd.tool === "curvaturePen") {
+        const step = 1 + Math.round((1 - amount) * 3);
+        smoothed = raw.filter((_p, i) => i === 0 || i === raw.length - 1 || i % step === 0);
+      }
+      const passes = Math.round(amount * 3);
+      for (let pass = 0; pass < passes; pass += 1) {
+        smoothed = smoothed.map((p, i) => {
+          if (i === 0 || i === smoothed.length - 1) return p;
+          const prev = smoothed[i - 1];
+          const next = smoothed[i + 1];
+          return { x: (prev.x + p.x + next.x) / 3, y: (prev.y + p.y + next.y) / 3 };
+        });
+      }
+      if (smoothed.length < 3) {
+        setToast("平滑后锚点不足 3 个，降低平滑度再试");
+        return;
+      }
       const vm = newVectorMask("path", smoothed, true);
       onCommit(updateLayer(doc, target.id, { vectorMask: vm }), "创建矢量路径");
       setToast(`已创建矢量路径 · ${smoothed.length} 个锚点`);
@@ -6042,7 +6142,10 @@ export default function EditorShell({
           const part = wandMask(src, pt, tolerance, true);
           if (part) actx.drawImage(part, 0, 0);
         }
-        commitSelection(combineSelection(doc.selection, acc, sel.mode));
+        // 画笔大小决定选区外扩量：小笔只选中边缘附近，大笔整块带进来。
+        const grow = Math.max(0, Math.round(quickSelectSize * 0.15));
+        const grown = grow > 0 && !isSelectionEmpty(acc) ? expandSelection(acc, grow) : acc;
+        commitSelection(combineSelection(doc.selection, grown, sel.mode));
         return;
       }
       const shape =
@@ -6165,7 +6268,23 @@ export default function EditorShell({
         ictx.restore();
       }
       const next = cloneSurface(act.surface);
-      mustCtx(next).drawImage(ink, 0, 0);
+      const nctx = mustCtx(next);
+      if (shapePathOp !== "new") {
+        // 路径操作：直接在当前层 alpha 上做布尔，颜色沿用新形状的填充。
+        nctx.save();
+        nctx.globalCompositeOperation =
+          shapePathOp === "unite"
+            ? "source-over"
+            : shapePathOp === "subtract"
+              ? "destination-out"
+              : shapePathOp === "intersect"
+                ? "destination-in"
+                : "xor";
+        nctx.drawImage(ink, 0, 0);
+        nctx.restore();
+      } else {
+        nctx.drawImage(ink, 0, 0);
+      }
       const layers = doc.layers.map((l) => (l.id === act.id ? { ...l, surface: next } : l));
       onCommit({ ...doc, layers, dirty: true }, zh.tools[tool]);
       return;
@@ -6266,13 +6385,14 @@ export default function EditorShell({
         // 自动选择这次挑中的层可能还没进 doc 的 activeLayerId，先按 id 切再搬
         const base =
           picked && picked !== doc.activeLayerId ? selectLayer(doc, picked) : doc;
-        // 选中组时整棵子树一起搬（layerOps 里判断），普通层就是它自己
-        onCommit(translateLayer(base, dx, dy), zh.tools.move);
+        // 选中组时整棵子树一起搬（layerOps 里判断），普通层就是它自己；
+        // 蒙版编辑态只搬蒙版，有选区时只搬选中的像素。
+        onCommit(translateLayer(base, dx, dy, { maskEdit }), zh.tools.move);
         return;
       }
       render();
     }
-  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, gradientDither, gradientBlend, gradientOpacity, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask, syncFreeNumeric]);
+  }, [bg, doc, docH, docW, docPoint, emitRecord, fg, gradientReverse, gradientStyle, gradientDither, gradientBlend, gradientOpacity, onCommit, render, resetGesture, tool, maskEdit, quickMask, viewAlpha, feather, commitSelection, paintingMask, syncFreeNumeric, shapePathOp, pathSmooth, quickSelectSize]);
 
   /* ------------------------------------------------------------ 标尺拖参考线 */
 
@@ -6924,6 +7044,7 @@ export default function EditorShell({
           const bytes = await readFileBytes(path);
           const next = await decodeProject(bytes);
           next.sourcePath = path;
+          setNewDocOpen(false);
           onOpenDoc(next);
           setToast(zh.editor.projectOpened);
         } else {
@@ -6932,6 +7053,7 @@ export default function EditorShell({
           if (isPsdPath(path)) {
             const bytes = await readFileBytes(path);
             const next = decodePsdToDoc(bytes, baseName(path), path);
+            setNewDocOpen(false);
             onOpenDoc(next);
             setToast(zh.editor.projectOpened);
           } else {
@@ -6946,6 +7068,7 @@ export default function EditorShell({
                 : null;
               if (guessed) next.profile = guessed;
             }
+            setNewDocOpen(false);
             onOpenDoc(next);
           }
         }
@@ -6959,8 +7082,13 @@ export default function EditorShell({
     [onOpenDoc, pushRecent],
   );
 
-  /** 文件 > 打开 / 打开为：图片与 .strata 工程共用同一个对话框。 */
-  const openImage = useCallback(async () => {
+  /**
+   * 文件 > 打开 / 打开为。
+   *
+   * 「打开」只列受支持格式；「打开为」不按扩展名过滤，允许强制打开
+   * 改了后缀 / 没有常见后缀的文件 —— 这也是 PS 两条命令的实际差别。
+   */
+  const openImage = useCallback(async (mode: "open" | "as" = "open") => {
     // Web 版没有 Tauri 对话框 / 文件系统：明确告诉用户需桌面版，而不是抛原始报错。
     if (!("__TAURI_INTERNALS__" in window)) {
       setToast(zh.editor.needDesktop);
@@ -6969,15 +7097,18 @@ export default function EditorShell({
     try {
       const { STRATA_EXTENSION } = await import("../engine/project");
       const picked = await open({
-        title: zh.dialog.openTitle,
+        title: mode === "as" ? "打开为" : zh.dialog.openTitle,
         multiple: false,
         directory: false,
-        filters: [
-          {
-            name: "图片 / 工程 / PSD",
-            extensions: [...IMAGE_EXTENSIONS, STRATA_EXTENSION, ...PSD_EXTENSIONS],
-          },
-        ],
+        filters:
+          mode === "as"
+            ? [{ name: "所有文件", extensions: ["*"] }]
+            : [
+                {
+                  name: "图片 / 工程 / PSD",
+                  extensions: [...IMAGE_EXTENSIONS, STRATA_EXTENSION, ...PSD_EXTENSIONS],
+                },
+              ],
       });
       if (typeof picked !== "string") return;
       await openFileAt(picked);
@@ -9611,11 +9742,10 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
         /* ---------------------------------------------------------- 文件 */
         case "file.new":
           return { run: newCanvas };
-        case "file.newFromTemplate":
-          return { run: newCanvas, hint: "模板位于新建对话框" };
         case "file.open":
+          return { run: () => void openImage("open") };
         case "file.openAs":
-          return { run: () => void openImage() };
+          return { run: () => void openImage("as"), hint: "不按扩展名过滤" };
         case "file.openInCameraRaw":
           return { run: () => setCameraRawOpen(true) };
         case "file.remoteConnections":
@@ -11190,14 +11320,6 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           return { run: () => setShowWarpPins((v) => !v), checked: showWarpPins };
         case "view.show.showExtrasOptions":
           return { run: () => setExtrasDialog(true) };
-        case "view.clearSelectedArtboardGuides":
-          return {
-            run: () => {
-              if (guides.x.length === 0 && guides.y.length === 0) { setToast("没有参考线可清除"); return; }
-              setGuides({ x: [], y: [] });
-              setToast(`已清除 ${guides.x.length + guides.y.length} 条参考线`);
-            },
-          };
         case "view.patternPreview":
           return { run: () => setPatternPreviewOn((v) => !v), checked: patternPreviewOn };
 
@@ -12707,12 +12829,16 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           if (!skyLayer || skyLayer.kind !== "pixel") return undefined;
           return {
             run: () => {
-              const next = skyRobustMask(skyLayer.surface);
-              if (!next || isSelectionEmpty(next)) {
-                setError(zh.selection.skyEmpty);
-                return;
-              }
-              onCommit(setSelection(doc, featherSelection(next, 2)), zh.selection.sky);
+              setToast("正在识别天空…（小图计算，不会卡住）");
+              window.setTimeout(() => {
+                if (latestDocRef.current !== doc) return;
+                const next = scaledMask(skyLayer, (small) => skyRobustMask(small));
+                if (!next || isSelectionEmpty(next)) {
+                  setError(zh.selection.skyEmpty);
+                  return;
+                }
+                onCommit(setSelection(doc, featherSelection(next, 2)), zh.selection.sky);
+              }, 24);
             },
           };
         }
@@ -12722,12 +12848,16 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           // focusMask 要 readPixels 整层（24MP 上是几十 MB 的读取），解析期绝不能跑
           return {
             run: () => {
-              const next = focusMask(foLayer.surface, 24);
-              if (!next || isSelectionEmpty(next)) {
-                setError(zh.selection.focusEmpty);
-                return;
-              }
-              onCommit(setSelection(doc, next), zh.selection.focus);
+              setToast("正在识别焦点区域…");
+              window.setTimeout(() => {
+                if (latestDocRef.current !== doc) return;
+                const next = scaledMask(foLayer, (small) => focusMask(small, 24));
+                if (!next || isSelectionEmpty(next)) {
+                  setError(zh.selection.focusEmpty);
+                  return;
+                }
+                onCommit(setSelection(doc, next), zh.selection.focus);
+              }, 24);
             },
           };
         }
@@ -12814,7 +12944,6 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
         case "view.lockGuides":
           return { run: () => setGuidesLocked((v) => !v), checked: guidesLocked };
         case "view.clearGuides":
-        case "view.clearCanvasGuides":
           return {
             run: () => {
               setGuides({ x: [], y: [] });
@@ -13445,6 +13574,7 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
     exportPng,
     quickExportPng,
     doExportLayerPng,
+    scaledMask,
     fg,
     fit,
     freeActive,
@@ -14358,6 +14488,9 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
             onZoomOut={() => zoom(Math.max(0.02, zoomLiveRef.current / ZOOM_STEP))}
             onZoomActual={() => zoom(1)}
             onZoomFit={() => fit()}
+            viewRotation={viewRot}
+            onViewRotation={(deg) => setViewRotation(deg)}
+            onViewReset={() => setViewRotation(0)}
             /* 标尺：轴限制、读数、测量比例、清除 */
             measureAxis={measureAxis}
             onMeasureAxis={setMeasureAxis}
@@ -14426,6 +14559,18 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
             onPerspective={updatePerspective}
             shape={shape}
             onShape={(patch) => setShape((s2) => ({ ...s2, ...patch }))}
+            customShape={customShapeKind}
+            onCustomShape={setCustomShapeKind}
+            shapePathOp={shapePathOp}
+            onShapePathOp={setShapePathOp}
+            quickSelectSize={quickSelectSize}
+            onQuickSelectSize={setQuickSelectSize}
+            magneticWidth={magneticWidth}
+            onMagneticWidth={setMagneticWidth}
+            magneticContrast={magneticContrast}
+            onMagneticContrast={setMagneticContrast}
+            pathSmooth={pathSmooth}
+            onPathSmooth={setPathSmooth}
             text={textSet}
             onText={(patch) => setTextSet((t) => ({ ...t, ...patch }))}
             fg={fg}
@@ -15099,7 +15244,18 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                   vmEditRef.current = null;
                   scheduleRenderRef.current();
                 }
-                if (doc.activeLayerId !== id) onPreview(selectLayer(doc, id));
+                if (doc.activeLayerId !== id || doc.selectedLayerIds?.length) {
+                  onPreview({
+                    ...selectLayer(doc, id),
+                    selectedLayerIds: undefined,
+                  });
+                }
+              }}
+              onSelectLayers={(ids, activeId) => {
+                onPreview({
+                  ...selectLayer(doc, activeId),
+                  selectedLayerIds: ids.length > 1 ? ids : undefined,
+                });
               }}
               // 双击图层行 → 智能对象开「编辑源内容」，其余图层开样式（PS 的习惯）
               onOpenLayerStyle={(layerId) => {

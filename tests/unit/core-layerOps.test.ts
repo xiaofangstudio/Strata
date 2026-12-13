@@ -485,6 +485,34 @@ describe("图层组（M3）", () => {
     expect(translateLayer(withAdjust, 3, 3)).toBe(withAdjust);
   });
 
+  it("translateLayer 多选时所有选中层一起搬", () => {
+    const doc = threeLayers();
+    const multi = {
+      ...doc,
+      selectedLayerIds: [doc.layers[1].id, doc.layers[2].id],
+    };
+    const next = translateLayer(multi, 7, -4);
+    expect(next.layers[0].surface).toBe(doc.layers[0].surface);
+    expect(next.layers[1].surface).not.toBe(doc.layers[1].surface);
+    expect(next.layers[2].surface).not.toBe(doc.layers[2].surface);
+  });
+
+  it("translateLayer 蒙版编辑只搬蒙版，不动图层像素", () => {
+    const doc = addMask(threeLayers());
+    const before = doc.layers[2];
+    expect(before.mask).toBeTruthy();
+    const next = translateLayer(doc, 6, 0, { maskEdit: true });
+    expect(next.layers[2].surface).toBe(before.surface);
+    expect(next.layers[2].mask).not.toBe(before.mask);
+  });
+
+  it("translateLayer 图层移动默认带上链接蒙版", () => {
+    const doc = addMask(threeLayers());
+    const before = doc.layers[2];
+    const next = translateLayer(doc, 3, 2);
+    expect(next.layers[2].mask).not.toBe(before.mask);
+  });
+
   it("duplicateLayer 选中组时连整棵子树一起复制", () => {
     // [背景, L2, L3, X, 组 A]：整块 = [L3, X, 组 A]
     const doc = addLayer(groupLayers(threeLayers(), "组 A"), "X");

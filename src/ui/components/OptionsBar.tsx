@@ -7,7 +7,7 @@
  *
  * 不做假控件：当前工具没有任何参数时，明确写「此工具暂无可调参数」。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   SAMPLE_SIZES,
   getSampleSize,
@@ -15,6 +15,7 @@ import {
   setSampleSize,
 } from "../../engine/input/eyedropperSample";
 import { type MixerSettings } from "../../engine/mixerBrush";
+import type { CombineOp } from "../../core/shapeCombine";
 import { zh } from "../../i18n";
 import {
   isAdjustmentBrushTool,
@@ -35,7 +36,7 @@ import {
   WARP_STYLES,
   type WarpStyle,
 } from "../../engine/text";
-import { DEFAULT_SHAPE, type ShapeSettings } from "../../engine/shapes";
+import { DEFAULT_SHAPE, type ShapeKind, type ShapeSettings } from "../../engine/shapes";
 import {
   TEXT_FAMILIES,
   type TextAlign,
@@ -78,6 +79,52 @@ import ToolIcon from "./ToolIcon";
 import { BrushGalleryButton } from "./BrushGallery";
 import "./OptionsBar.css";
 
+/** 自定形状库：先给 6 个常用轮廓，后续再加也不会影响绘制路径。 */
+/**
+ * 生产界面只留控件，不留教学文案。
+ * 选项条里以前塞了一堆「在红眼区域单击…」「平滑度越高…」的说明，
+ * 点开「更多」先看到一屏字，真正要调的参数反而被挤下去。
+ */
+function stripNotes(node: ReactNode): ReactNode {
+  const out: ReactNode[] = [];
+  Children.forEach(node, (child) => {
+    if (!isValidElement(child)) {
+      out.push(child);
+      return;
+    }
+    const props = child.props as { className?: string; children?: ReactNode };
+    if (
+      typeof props.className === "string" &&
+      props.className.split(/\s+/).includes("opt-note")
+    ) {
+      return;
+    }
+    if (child.type === Fragment) {
+      out.push(<Fragment key={child.key}>{stripNotes(props.children)}</Fragment>);
+      return;
+    }
+    out.push(child);
+  });
+  return out;
+}
+
+const CUSTOM_SHAPES: { value: ShapeKind; label: string }[] = [  { value: "heart", label: "心形" },
+  { value: "triangle", label: "三角形" },
+  { value: "diamond", label: "菱形" },
+  { value: "arrow", label: "箭头" },
+  { value: "cross", label: "十字" },
+  { value: "shield", label: "盾牌" },
+];
+
+/** 形状路径操作：新建是普通落笔，其余四种按 alpha 与当前层做布尔。 */
+const SHAPE_PATH_OPS: { value: "new" | CombineOp; label: string }[] = [
+  { value: "new", label: "新建形状" },
+  { value: "unite", label: "合并形状" },
+  { value: "subtract", label: "减去顶层" },
+  { value: "intersect", label: "与区域相交" },
+  { value: "exclude", label: "排除重叠" },
+];
+
 interface Props {
   tool: ToolId;
   brush: BrushSettings;
@@ -94,6 +141,9 @@ interface Props {
   /** 钢笔描边路径：勾选后两端收尖，模拟手绘笔压 */
   penSimulatePressure: boolean;
   onPenSimulatePressure: (v: boolean) => void;
+  /** 自由钢笔 / 弯度钢笔：路径平滑度 0–100 */
+  pathSmooth?: number;
+  onPathSmooth?: (v: number) => void;
   /** 涂抹笔尖角度（−180…180 整数，与 roundness < 100% 配合可见） */
   smudgeAngle: number;
   onSmudgeAngle: (v: number) => void;
@@ -106,6 +156,20 @@ interface Props {
   /** 形状工具参数（矩形 / 椭圆 / 直线共用一套） */
   shape: ShapeSettings;
   onShape: (patch: Partial<ShapeSettings>) => void;
+  /** 自定形状当前选中的图形（心形 / 三角 / 菱形 / 箭头 / 十字 / 盾牌） */
+  customShape?: ShapeKind;
+  onCustomShape?: (kind: ShapeKind) => void;
+  /** 形状路径操作（新建 / 合并 / 减去 / 相交 / 排除） */
+  shapePathOp?: "new" | CombineOp;
+  onShapePathOp?: (op: "new" | CombineOp) => void;
+  /** 快速选择画笔大小（像素） */
+  quickSelectSize?: number;
+  onQuickSelectSize?: (v: number) => void;
+  /** 磁性套索检测宽度 / 边缘对比度 */
+  magneticWidth?: number;
+  onMagneticWidth?: (v: number) => void;
+  magneticContrast?: number;
+  onMagneticContrast?: (v: number) => void;
   /** 文字工具参数（字体 / 字号 / 行距 / 对齐 / 加粗斜体） */
   text: TextSettings;
   onText: (patch: Partial<TextSettings>) => void;
@@ -121,6 +185,10 @@ interface Props {
   onZoomOut?: () => void;
   onZoomActual?: () => void;
   onZoomFit?: () => void;
+  /** 旋转视图：当前角度（度）与复位 */
+  viewRotation?: number;
+  onViewRotation?: (deg: number) => void;
+  onViewReset?: () => void;
   /** 标尺工具：轴限制、当前读数、测量比例入口、清除 */
   measureAxis?: "free" | "x" | "y";
   onMeasureAxis?: (v: "free" | "x" | "y") => void;
@@ -187,6 +255,8 @@ export default function OptionsBar({
   onSmudgeStrength,
   penSimulatePressure,
   onPenSimulatePressure,
+  pathSmooth,
+  onPathSmooth,
   smudgeAngle,
   onSmudgeAngle,
   adjustBrush,
@@ -195,6 +265,16 @@ export default function OptionsBar({
   onPerspective,
   shape,
   onShape,
+  customShape,
+  onCustomShape,
+  shapePathOp,
+  onShapePathOp,
+  quickSelectSize,
+  onQuickSelectSize,
+  magneticWidth,
+  onMagneticWidth,
+  magneticContrast,
+  onMagneticContrast,
   text,
   onText,
   fg,
@@ -230,6 +310,9 @@ export default function OptionsBar({
   onZoomOut,
   onZoomActual,
   onZoomFit,
+  viewRotation,
+  onViewRotation,
+  onViewReset,
   measureAxis,
   onMeasureAxis,
   measureReadout,
@@ -253,6 +336,9 @@ export default function OptionsBar({
     onZoomOut,
     onZoomActual,
     onZoomFit,
+    viewRotation,
+    onViewRotation,
+    onViewReset,
     measureAxis,
     onMeasureAxis,
     measureReadout,
@@ -280,6 +366,8 @@ export default function OptionsBar({
     onSmudgeStrength,
     penSimulatePressure,
     onPenSimulatePressure,
+    pathSmooth,
+    onPathSmooth,
     smudgeAngle,
     onSmudgeAngle,
     adjustBrush,
@@ -288,6 +376,16 @@ export default function OptionsBar({
     onPerspective,
     shape,
     onShape,
+    customShape,
+    onCustomShape,
+    shapePathOp,
+    onShapePathOp,
+    quickSelectSize,
+    onQuickSelectSize,
+    magneticWidth,
+    onMagneticWidth,
+    magneticContrast,
+    onMagneticContrast,
     text,
     onText,
     fg,
@@ -319,6 +417,7 @@ export default function OptionsBar({
     docSize,
   };
   const { main, extra } = buildControls(tool, ctx);
+  const extraClean = stripNotes(extra);
 
   return (
     <div className="optbar" role="toolbar" aria-label={zh.tools[tool]}>
@@ -331,7 +430,7 @@ export default function OptionsBar({
       <span className="optbar-sep" />
 
       <div className="optbar-items" key={`items-${tool}`}>
-        {main.length > 0 ? main : <span className="optbar-none">{zh.options.none}</span>}
+        {main.length > 0 ? main : <span className="optbar-none">—</span>}
       </div>
 
       {usesBrush(tool) && onOpenBrushPanel && (
@@ -351,7 +450,7 @@ export default function OptionsBar({
       )}
 
       <MoreMenu>
-        {extra}
+        {extraClean}
         <PerspectiveControls c={ctx} />
         {onOpenPlayback && (
           <button type="button" className="btn-ghost btn-sm" onClick={onOpenPlayback}>
@@ -371,6 +470,9 @@ export interface Ctx {
   onZoomOut?: () => void;
   onZoomActual?: () => void;
   onZoomFit?: () => void;
+  viewRotation?: number;
+  onViewRotation?: (deg: number) => void;
+  onViewReset?: () => void;
   /** 标尺工具 */
   measureAxis?: "free" | "x" | "y";
   onMeasureAxis?: (v: "free" | "x" | "y") => void;
@@ -401,6 +503,8 @@ export interface Ctx {
   onSmudgeStrength: (v: number) => void;
   penSimulatePressure: boolean;
   onPenSimulatePressure: (v: boolean) => void;
+  pathSmooth?: number;
+  onPathSmooth?: (v: number) => void;
   smudgeAngle: number;
   onSmudgeAngle: (v: number) => void;
   adjustBrush: AdjustBrushSettings;
@@ -409,6 +513,16 @@ export interface Ctx {
   onPerspective: (patch: Partial<PerspectiveState>) => void;
   shape: ShapeSettings;
   onShape: (patch: Partial<ShapeSettings>) => void;
+  customShape?: ShapeKind;
+  onCustomShape?: (kind: ShapeKind) => void;
+  shapePathOp?: "new" | CombineOp;
+  onShapePathOp?: (op: "new" | CombineOp) => void;
+  quickSelectSize?: number;
+  onQuickSelectSize?: (v: number) => void;
+  magneticWidth?: number;
+  onMagneticWidth?: (v: number) => void;
+  magneticContrast?: number;
+  onMagneticContrast?: (v: number) => void;
   text: TextSettings;
   onText: (patch: Partial<TextSettings>) => void;
   fg: string;
@@ -1177,6 +1291,144 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
   // 修饰七件（仿制 / 修复 / 模糊 / 锐化 / 减淡 / 加深 / 海绵）。
   // 前 3 项恒定（大小 / 硬度 / 力度），其余参数与说明一律进「⋯ 更多」，
   // 这样切工具时选项条长度不跳。
+  // 红眼：瞳孔大小与变暗量都直接进检测/去红公式，不是摆设
+  if (tool === "redEye") {
+    const rt = c.retouch;
+    return {
+      main: [
+        <NumericField
+          key="red-eye-size"
+          label="瞳孔大小"
+          value={rt.size}
+          min={4}
+          max={300}
+          unit="px"
+          onChange={(v) => c.onRetouch({ size: v })}
+        />,
+        <NumericField
+          key="red-eye-darken"
+          label="变暗量"
+          value={rt.strength}
+          min={0}
+          max={100}
+          unit="%"
+          onChange={(v) => c.onRetouch({ strength: v })}
+        />,
+      ],
+      extra: <p className="opt-note">在红眼区域单击；范围由瞳孔大小决定，变暗量控制红色压掉多少。</p>,
+    };
+  }
+
+  // 污点修复 / 修补：大小、边缘硬度、融合强度都作用在同一块局部融合上
+  if (tool === "spotHeal" || tool === "patch") {
+    const rt = c.retouch;
+    return {
+      main: [
+        <NumericField
+          key="heal-size"
+          label="修复大小"
+          value={rt.size}
+          min={4}
+          max={400}
+          unit="px"
+          onChange={(v) => c.onRetouch({ size: v })}
+        />,
+        <NumericField
+          key="heal-hardness"
+          label="边缘硬度"
+          value={rt.hardness}
+          min={0}
+          max={100}
+          unit="%"
+          onChange={(v) => c.onRetouch({ hardness: v })}
+        />,
+        <NumericField
+          key="heal-strength"
+          label="融合强度"
+          value={rt.strength}
+          min={1}
+          max={100}
+          unit="%"
+          onChange={(v) => c.onRetouch({ strength: v })}
+        />,
+      ],
+      extra: (
+        <p className="opt-note">
+          {tool === "patch"
+            ? "修补：在要修的区域单击，圆内用周围纹理做融合。"
+            : "污点修复：在瑕疵上单击，圆内按周围颜色融合。"}
+        </p>
+      ),
+    };
+  }
+
+  // 图案图章：笔尖直径可调，太小的图章盖不出纹理
+  if (tool === "patternStamp") {
+    return {
+      main: [
+        <NumericField
+          key="stamp-size"
+          label="图章大小"
+          value={c.retouch.size}
+          min={4}
+          max={400}
+          unit="px"
+          onChange={(v) => c.onRetouch({ size: v })}
+        />,
+      ],
+      extra: (
+        <p className="opt-note">
+          用最近定义的图案盖印；先在矩形选框里框一块，编辑 &gt; 定义图案。
+        </p>
+      ),
+    };
+  }
+
+  // 背景橡皮擦 / 颜色替换：容差、连续、对所有图层取样都真的参与取样
+  if (tool === "backgroundEraser" || tool === "colorReplace") {
+    return {
+      main: [
+        <NumericField
+          key="bg-tolerance"
+          label={zh.options.tolerance}
+          value={c.tolerance}
+          min={0}
+          max={255}
+          onChange={c.onTolerance}
+        />,
+        <Check
+          key="bg-contiguous"
+          label={zh.options.contiguous}
+          on={c.contiguous}
+          onChange={c.onContiguous}
+          hint={zh.options.contiguousHint}
+        />,
+        <Check
+          key="bg-all"
+          label={zh.options.sampleAllLayers}
+          on={c.sampleAllLayers ?? false}
+          onChange={(v) => c.onSampleAllLayers?.(v)}
+          hint={zh.options.sampleAllLayersHint}
+        />,
+      ],
+      extra: (
+        <p className="opt-note">
+          {tool === "backgroundEraser"
+            ? "在要擦掉的底色上单击；容差越大，擦掉的相近颜色越多。"
+            : "在要替换的颜色上单击，替换成当前前景色。"}
+        </p>
+      ),
+    };
+  }
+
+  // 颜色取样器：取样大小与吸管共用同一套，读数显示在直方图面板
+  if (tool === "colorSampler") {
+    return {
+      main: [<EyedropperOptions key="sampler-size" />],
+      extra: <p className="opt-note">最多 9 个取样点；Alt + 单击删除最近的一个，读数在直方图面板。</p>,
+    };
+  }
+
   if (isRetouchTool(tool)) {
     const mode = tool as RetouchMode;
     const rt = c.retouch;
@@ -1283,6 +1535,30 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
     );
 
     return { main, extra: <>{extra}</> };
+  }
+
+  // 自由钢笔 / 弯度钢笔：路径平滑度决定锚点密度与曲线顺滑程度
+  if (tool === "freePen" || tool === "curvaturePen") {
+    return {
+      main: [
+        <NumericField
+          key="path-smooth"
+          label="平滑"
+          value={c.pathSmooth ?? 50}
+          min={0}
+          max={100}
+          unit="%"
+          onChange={(v) => c.onPathSmooth?.(v)}
+        />,
+      ],
+      extra: (
+        <p className="opt-note">
+          {tool === "curvaturePen"
+            ? "弯度钢笔：拖出路径后自动抽稀锚点；平滑度越高，曲线越顺。"
+            : "自由钢笔：按住拖出一条路径；平滑度越高，锚点抖动越少。"}
+        </p>
+      ),
+    };
   }
 
   // 钢笔：先落锚点、再描边路径；画笔大小与模拟压力是这条路径的核心参数
@@ -1407,26 +1683,64 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
     const st = c.shape;
     return {
       main: [
-        <Check
-          key="fill"
-          label={zh.options.fill}
-          on={st.fill}
-          onChange={(v) => c.onShape({ fill: v })}
-          hint={zh.options.shapeFillHint}
-        />,
-        <Check
-          key="stroke"
-          label={zh.options.stroke}
-          on={st.stroke}
-          onChange={(v) => c.onShape({ stroke: v })}
-          hint={zh.options.shapeStrokeHint}
-        />,
+        tool !== "frame" ? (
+          <span className="opt" key="path-op">
+            <span className="opt-label">路径</span>
+            <select
+              className="opt-select"
+              value={c.shapePathOp ?? "new"}
+              aria-label="形状路径操作"
+              onChange={(e) => c.onShapePathOp?.(e.target.value as "new" | CombineOp)}
+            >
+              {SHAPE_PATH_OPS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </span>
+        ) : null,
+        tool === "customShape" ? (
+          <span className="opt" key="custom-kind">
+            <span className="opt-label">图形</span>
+            <select
+              className="opt-select"
+              value={c.customShape ?? "heart"}
+              aria-label={zh.tools.customShape}
+              onChange={(e) => c.onCustomShape?.(e.target.value as ShapeKind)}
+            >
+              {CUSTOM_SHAPES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </span>
+        ) : null,
+        tool !== "frame" ? (
+          <>
+            <Check
+              key="fill"
+              label={zh.options.fill}
+              on={st.fill}
+              onChange={(v) => c.onShape({ fill: v })}
+              hint={zh.options.shapeFillHint}
+            />
+            <Check
+              key="stroke"
+              label={zh.options.stroke}
+              on={st.stroke}
+              onChange={(v) => c.onShape({ stroke: v })}
+              hint={zh.options.shapeStrokeHint}
+            />
+          </>
+        ) : null,
         <Slider
           key="sw"
           label={zh.options.strokeWidth}
-          min={0}
+          min={tool === "frame" ? 8 : 0}
           max={100}
-          value={st.strokeWidth}
+          value={tool === "frame" ? Math.max(8, st.strokeWidth) : st.strokeWidth}
           onChange={(v) => c.onShape({ strokeWidth: v })}
           suffix="px"
         />,
@@ -1509,28 +1823,39 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
           )}
           <p className="opt-note">{zh.options.shapeHint}</p>
           <div className="opt-extra-row">
-            <ColorField
-              label={zh.options.fill}
-              hex={c.fg}
-              onChange={c.onFg}
-              hint={zh.options.shapeFillHint}
-              footer={
-                <button type="button" className="btn-ghost btn-xs" onClick={c.onSwap}>
-                  {zh.options.swap}
-                </button>
-              }
-            />
-            <ColorField
-              label={zh.options.stroke}
-              hex={c.bg}
-              onChange={c.onBg}
-              hint={zh.options.shapeStrokeHint}
-              footer={
-                <button type="button" className="btn-ghost btn-xs" onClick={c.onResetColors}>
-                  {zh.options.colorsDefault}
-                </button>
-              }
-            />
+            {tool === "frame" ? (
+              <ColorField
+                label={zh.options.stroke}
+                hex={c.fg}
+                onChange={c.onFg}
+                hint={zh.options.shapeStrokeHint}
+              />
+            ) : (
+              <>
+                <ColorField
+                  label={zh.options.fill}
+                  hex={c.fg}
+                  onChange={c.onFg}
+                  hint={zh.options.shapeFillHint}
+                  footer={
+                    <button type="button" className="btn-ghost btn-xs" onClick={c.onSwap}>
+                      {zh.options.swap}
+                    </button>
+                  }
+                />
+                <ColorField
+                  label={zh.options.stroke}
+                  hex={c.bg}
+                  onChange={c.onBg}
+                  hint={zh.options.shapeStrokeHint}
+                  footer={
+                    <button type="button" className="btn-ghost btn-xs" onClick={c.onResetColors}>
+                      {zh.options.colorsDefault}
+                    </button>
+                  }
+                />
+              </>
+            )}
           </div>
           <button
             type="button"
@@ -1576,6 +1901,63 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
             hint={zh.options.sampleAllLayersHint}
           />
         ),
+      );
+    } else if (tool === "quickSelect" && c.onQuickSelectSize) {
+      main.push(
+        <NumericField
+          key="qsize"
+          label="大小"
+          value={c.quickSelectSize ?? 30}
+          min={1}
+          max={500}
+          step={1}
+          dec={0}
+          onChange={c.onQuickSelectSize}
+          unit="px"
+        />,
+        <Slider
+          key="feather"
+          label={zh.options.feather}
+          min={0}
+          max={100}
+          value={c.feather}
+          onChange={c.onFeather}
+          suffix="px"
+        />,
+      );
+    } else if (tool === "magneticLasso" && c.onMagneticWidth && c.onMagneticContrast) {
+      main.push(
+        <NumericField
+          key="mwidth"
+          label="宽度"
+          value={c.magneticWidth ?? 10}
+          min={1}
+          max={40}
+          step={1}
+          dec={0}
+          onChange={c.onMagneticWidth}
+          unit="px"
+        />,
+        <NumericField
+          key="mcontrast"
+          label="对比度"
+          value={c.magneticContrast ?? 10}
+          min={0}
+          max={100}
+          step={1}
+          dec={0}
+          onChange={c.onMagneticContrast}
+          unit="%"
+        />,
+        <Slider
+          key="feather"
+          label={zh.options.feather}
+          min={0}
+          max={100}
+          value={c.feather}
+          onChange={c.onFeather}
+          suffix="px"
+        />,
       );
     } else {
       main.push(
@@ -2022,6 +2404,31 @@ export function buildControls(tool: ToolId, c: Ctx): Built {
         ),
       ],
       extra: <p className="opt-note">{zh.options.autoSelectLayerHint}</p>,
+    };
+  }
+  // 旋转视图：角度直接可控、可一键复位；和 Alt+Shift+滚轮、双指扭转同源
+  if (tool === "rotateView") {
+    return {
+      main: [
+        <NumericField
+          key="view-rot"
+          label="角度"
+          value={c.viewRotation ?? 0}
+          min={-180}
+          max={180}
+          unit="°"
+          onChange={(v) => c.onViewRotation?.(v)}
+        />,
+        <button
+          key="view-rot-reset"
+          type="button"
+          className="btn-ghost btn-xs"
+          onClick={c.onViewReset}
+        >
+          复位
+        </button>,
+      ],
+      extra: <p className="opt-note">在画布上拖动可旋转视图；只转视角，不改像素。</p>,
     };
   }
   if (tool === "hand") return { main: [], extra: <p className="opt-note">{zh.options.handHint}</p> };

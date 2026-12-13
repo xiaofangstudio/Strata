@@ -594,3 +594,35 @@
   box-shadow: inset 0 1px 0 var(--fx-hi-soft);
 }
 
+
+/* ---------- 紧凑坞：每个控件收 1-2px ---------- */
+.dock .panel-tab,
+.dock-float .panel-tab { height: 29px; }
+.dock .dock-head,
+.dock-float .dock-head { height: 28px; padding: 0 8px; }
+.dock .dock-scroll,
+.dock-float .dock-scroll { gap: 5px; padding: 6px; }
+.dock .ly-row,
+.dock-float .ly-row { height: 34px; padding: 0 6px; gap: 6px; contain-intrinsic-size: 34px; }
+.dock .ly-thumb,
+.dock-float .ly-thumb { width: 28px; height: 28px; }
+.dock .ly-caret,
+.dock-float .ly-caret { height: 20px; }
+.dock .ly-eye,
+.dock-float .ly-eye { width: 22px; height: 22px; }
+.dock .ly-name-input,
+.dock-float .ly-name-input { height: 24px; padding: 0 6px; }
+.dock .ly-op,
+.dock-float .ly-op { height: 24px; }
+.dock .ly-op .nf-num,
+.dock-float .ly-op .nf-num,
+.dock .nf-num,
+.dock-float .nf-num { height: 22px; }
+.dock .ly-foot,
+.dock-float .ly-foot { padding: 5px 7px; gap: 1px; }
+.dock .ly-act,
+.dock-float .ly-act { width: 28px; height: 28px; }
+.dock .nf-label,
+.dock-float .nf-label { font-size: 11px; }
+.dock .dock-footer .ly-foot,
+.dock-float .dock-footer .ly-foot { padding: 4px 6px; }

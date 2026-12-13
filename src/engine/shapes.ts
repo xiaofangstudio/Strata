@@ -19,6 +19,11 @@ export type ShapeKind =
   | "star"
   | "polygon"
   | "heart"
+  | "triangle"
+  | "diamond"
+  | "arrow"
+  | "cross"
+  | "shield"
   | "frame";
 
 export interface ShapeSettings {
@@ -189,6 +194,97 @@ function pathOf(c: CanvasRenderingContext2D, s: ShapePaint, reset = true): boole
       b.x + b.width * 0.94, b.y + b.height * 0.02,
       b.x + b.width * 1.06, b.y + b.height * 0.62,
       cx, b.y + b.height * 0.96,
+    );
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "triangle") {
+    c.moveTo(b.x + b.width / 2, b.y);
+    c.lineTo(b.x + b.width, b.y + b.height);
+    c.lineTo(b.x, b.y + b.height);
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "diamond") {
+    c.moveTo(b.x + b.width / 2, b.y);
+    c.lineTo(b.x + b.width, b.y + b.height / 2);
+    c.lineTo(b.x + b.width / 2, b.y + b.height);
+    c.lineTo(b.x, b.y + b.height / 2);
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "arrow") {
+    // 竖向箭头：杆占中间 30%，箭头占下半 45%，整体永远落在拖出的框里
+    const x0 = b.x + b.width * 0.34;
+    const x1 = b.x + b.width * 0.66;
+    const y0 = b.y + b.height * 0.06;
+    const y1 = b.y + b.height * 0.58;
+    const y2 = b.y + b.height * 0.94;
+    c.moveTo(x0, y0);
+    c.lineTo(x1, y0);
+    c.lineTo(x1, y1);
+    c.lineTo(b.x + b.width * 0.96, y1);
+    c.lineTo(b.x + b.width / 2, y2);
+    c.lineTo(b.x + b.width * 0.04, y1);
+    c.lineTo(x0, y1);
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "cross") {
+    // 十字：横竖各 34% 宽，比例与 PS 的自定十字近似
+    const t = 0.33;
+    const l = b.x + b.width * (0.5 - t / 2);
+    const r = b.x + b.width * (0.5 + t / 2);
+    const tp = b.y + b.height * (0.5 - t / 2);
+    const bt = b.y + b.height * (0.5 + t / 2);
+    c.moveTo(l, b.y);
+    c.lineTo(r, b.y);
+    c.lineTo(r, tp);
+    c.lineTo(b.x + b.width, tp);
+    c.lineTo(b.x + b.width, bt);
+    c.lineTo(r, bt);
+    c.lineTo(r, b.y + b.height);
+    c.lineTo(l, b.y + b.height);
+    c.lineTo(l, bt);
+    c.lineTo(b.x, bt);
+    c.lineTo(b.x, tp);
+    c.lineTo(l, tp);
+    c.closePath();
+    return true;
+  }
+  if (s.kind === "shield") {
+    c.moveTo(b.x + b.width / 2, b.y);
+    c.bezierCurveTo(
+      b.x + b.width * 0.78,
+      b.y + b.height * 0.06,
+      b.x + b.width * 0.98,
+      b.y + b.height * 0.1,
+      b.x + b.width * 0.98,
+      b.y + b.height * 0.34,
+    );
+    c.bezierCurveTo(
+      b.x + b.width * 0.98,
+      b.y + b.height * 0.66,
+      b.x + b.width * 0.74,
+      b.y + b.height * 0.88,
+      b.x + b.width / 2,
+      b.y + b.height,
+    );
+    c.bezierCurveTo(
+      b.x + b.width * 0.26,
+      b.y + b.height * 0.88,
+      b.x + b.width * 0.02,
+      b.y + b.height * 0.66,
+      b.x + b.width * 0.02,
+      b.y + b.height * 0.34,
+    );
+    c.bezierCurveTo(
+      b.x + b.width * 0.02,
+      b.y + b.height * 0.1,
+      b.x + b.width * 0.22,
+      b.y + b.height * 0.06,
+      b.x + b.width / 2,
+      b.y,
     );
     c.closePath();
     return true;

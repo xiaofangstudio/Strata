@@ -1000,6 +1000,15 @@ export class Stroke {
   private minY = Infinity;
   private maxX = -Infinity;
   private maxY = -Infinity;
+  /**
+   * 带纹理画笔的「已上纹理」显示副本。
+   *
+   * 原先是画的时候显示生笔迹、抬笔 finish() 才统一裁纹理，结果松手瞬间
+   * 整笔突然变浅、边缘缩一圈；橡皮更明显，看着擦掉了松手又回来一半。
+   * 这里每帧只把新增笔尖的矩形重新裁一次纹理，显示与落库用同一套结果。
+   */
+  private preview: HTMLCanvasElement | null = null;
+  private readonly textured: boolean;
   /* 增量贴图包围盒：自上次 consumeInkRect() 起新落的笔尖范围 */
   private inkMinX = Infinity;
   private inkMinY = Infinity;
@@ -1015,6 +1024,7 @@ export class Stroke {
   ) {
     this.settings = settings;
     this.erase = erase;
+    this.textured = settings.texture !== "none" && settings.textureDepth > 0;
     this.clipMask = clipMask ?? null;
     this.symmetry = settings.symmetry ?? "none";
     this.radial = radialConfigFrom(settings);
@@ -1464,11 +1474,56 @@ export class Stroke {
     const y0 = Math.max(0, Math.floor(this.inkMinY));
     const x1 = Math.min(this.buf.width, Math.ceil(this.inkMaxX));
     const y1 = Math.min(this.buf.height, Math.ceil(this.inkMaxY));
+    if (this.textured) this.syncPreview(x0, y0, x1, y1);
     this.inkMinX = Infinity;
     this.inkMinY = Infinity;
     this.inkMaxX = -Infinity;
     this.inkMaxY = -Infinity;
     return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+  }
+
+  /** 显示用画布：带纹理时返回已裁纹理的副本，否则就是原始笔迹。 */
+  displaySurface(): HTMLCanvasElement {
+    if (!this.textured) return this.buf;
+    if (!this.preview) {
+      this.preview = document.createElement("canvas");
+      this.preview.width = this.buf.width;
+      this.preview.height = this.buf.height;
+    }
+    return this.preview;
+  }
+
+  /** 把 [x0,x1)×[y0,y1) 这块生笔迹重新裁一遍纹理，只动这一块。 */
+  private syncPreview(x0: number, y0: number, x1: number, y1: number): void {
+    if (x1 <= x0 || y1 <= y0) return;
+    const dst = this.displaySurface();
+    const c = mustCtx(dst);
+    c.save();
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = "source-over";
+    c.clearRect(x0, y0, x1 - x0, y1 - y0);
+    c.drawImage(this.buf, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+    c.restore();
+    applyTextureMask(
+      c,
+      this.settings.texture,
+      this.settings.textureScale,
+      this.settings.textureDepth,
+      x0,
+      y0,
+      x1,
+      y1,
+      this.settings.textureInvert === true,
+      this.settings.textureBrightness,
+      this.settings.textureContrast,
+    );
+  }
+
+  /** 非增量路径（橡皮 / 非顶层 / 蒙版）在每帧绘制前同步一次纹理显示副本。 */
+  syncDisplay(): void {
+    if (!this.textured) return;
+    const r = this.consumeInkRect();
+    if (!r) this.displaySurface();
   }
 
   /**
@@ -1542,6 +1597,8 @@ export class Stroke {
   finish(layer: HTMLCanvasElement, mask?: HTMLCanvasElement | null): void {
     // 先把落后的虚拟光标追平，否则末端会缺一截
     this.flush();
+    // 抬笔补出来的末端笔尖也要进显示副本，避免松手前最后一小截跳出来
+    this.syncDisplay();
     // 整笔的纹理只裁一次：逐笔尖裁既慢，又会越叠越深
     this.textureStroke();
     const ctx = mustCtx(layer);

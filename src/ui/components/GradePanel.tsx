@@ -147,6 +147,12 @@ export default function GradePanel({
   onToggleShowAll,
 }: Props) {
   const [tab, setTab] = useState<Tab>("primary");
+  /** 当前套用的预设；必须留在 select 上，否则选完立刻弹回「预设…」，看起来像没生效。 */
+  const [presetId, setPresetId] = useState("");
+  /** 换调色层时预设标签跟着清掉，别把上一层的名字挂到新层上。 */
+  useEffect(() => {
+    setPresetId("");
+  }, [layer.id]);
   /**
    * 一级 = 全画面调色；二级 = 局部（范围）调色。
    *
@@ -220,8 +226,11 @@ export default function GradePanel({
       if (!st) return;
       const next: AdjustState = { ...st, params: { ...st.params, ...ids } };
       const doc2 = setAdjust(doc, layer.id, next);
-      if (commit) onChange(doc2, label);
-      else onPreview(doc2);
+      if (commit) {
+        // 手动拧过参数就不再算某个预设，避免下拉一直挂着旧名字。
+        setPresetId("");
+        onChange(doc2, label);
+      } else onPreview(doc2);
     },
     [doc, layer.id, st, onChange, onPreview],
   );
@@ -231,6 +240,7 @@ export default function GradePanel({
     (p: Preset) => {
       if (!st) return;
       const base = neutralGrade();
+      setPresetId(p.id);
       onChange(
         setAdjust(doc, layer.id, { ...st, params: { ...base, ...p.patch } }),
         `调色预设：${p.label}`,
@@ -256,11 +266,10 @@ export default function GradePanel({
         <select
           className="grade-preset"
           aria-label="调色预设"
-          value=""
+          value={presetId}
           onChange={(e) => {
             const p = PRESETS.find((x) => x.id === e.currentTarget.value);
             if (p) applyPreset(p);
-            e.currentTarget.value = "";
           }}
         >
           <option value="">预设…</option>
@@ -287,7 +296,8 @@ export default function GradePanel({
           className="grade-tool"
           disabled={!dirty}
           title="把这一层调色全部复位"
-          onClick={() =>
+          onClick={() => {
+            setPresetId("");
             onChange(
               setAdjust(doc, layer.id, {
                 ...st,
@@ -298,8 +308,8 @@ export default function GradePanel({
                 curveB: undefined,
               }),
               "调色复位",
-            )
-          }
+            );
+          }}
         >
           复位
         </button>

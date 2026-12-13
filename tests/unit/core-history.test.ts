@@ -5,7 +5,7 @@
  * 不碰 captureDoc / applyEntry —— 那两个要真画布，跑在 node 环境下不了台。
  * 这里用一个假 entry 顶上，正好把「下标与分支」的边界都覆盖到。
  */
-import { History, type HistoryEntry } from "../../src/core/history";
+import { History, applyEntry, captureDoc, type HistoryEntry } from "../../src/core/history";
 
 /** 只带 label 的假快照：栈逻辑只认 label 与位置，不认像素。 */
 function entry(label: string): HistoryEntry {
@@ -125,5 +125,21 @@ describe("History", () => {
     expect(h.currentLabel).toBe("");
     expect(h.canUndo).toBe(false);
     expect(h.canRedo).toBe(false);
+  });
+
+  it("非像素步骤的快照不复制图层，撤销时保留当前像素", () => {
+    const layer = { id: "l1", surface: { width: 4, height: 4 } } as never;
+    const doc = {
+      id: "d1",
+      width: 4,
+      height: 4,
+      layers: [layer],
+      activeLayerId: "l1",
+      selection: null,
+    } as never;
+    const snap = captureDoc(doc, "选择主体", true);
+    expect(snap.layers).toBeNull();
+    const out = applyEntry(doc, snap);
+    expect(out.layers).toBe(doc.layers);
   });
 });

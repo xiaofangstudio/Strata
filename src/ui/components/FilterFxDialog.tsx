@@ -13,7 +13,8 @@ import {
   type FilterDef,
   type FilterGroup,
 } from "../../engine/filters/defs";
-import { applyFilterToLayer } from "../../core/filterOps";
+import { applyFilterToLayer, applyFilterToLayerAsync } from "../../core/filterOps";
+import { getPerfMode } from "../../engine/input/perfMode";
 import { registerTextureMap, textureMapName } from "../../engine/filters/glass";
 import type { StrataDoc } from "../../core/document";
 import { zh } from "../../i18n";
@@ -79,6 +80,18 @@ const GROUP_ORDER: FilterGroup[] = [
 ];
 
 /**
+ * 每个参数窗复用小画布和放大画布。
+ *
+ * 拖动参数时每帧都要「缩图 → 滤镜 → 放回原尺寸」；如果每帧都新建一张 4K
+ * 画布（约 33MB），一分钟就能反复分配几 GB，低配机直接开始换页。
+ * base 在对话框生命周期内不变，所以按 base 缓存这两张画布，只重绘内容。
+ */
+const previewCanvases = new WeakMap<
+  StrataDoc,
+  { small: HTMLCanvasElement; big: HTMLCanvasElement }
+>();
+
+/**
  * 预览用的滤镜：**在小图上算，再放大回原尺寸**。
  *
  * 原来这里是 `applyFilterToLayer(base, ...)` 直接跑全分辨率 ——
@@ -90,8 +103,10 @@ const GROUP_ORDER: FilterGroup[] = [
  * 预览只是"形状对得上"，这正是调参数时需要的。
  */
 export function previewFilter(base: StrataDoc, def: FilterDef, params: Record<string, number>): StrataDoc {
-  const MAX_SIDE = 1100;
-  const s = Math.min(1, MAX_SIDE / Math.max(base.width, base.height));
+  // 低配机把预览边长再降一档：形状够看就行，确认时才跑全分辨率。
+  const maxSide =
+    getPerfMode() === "fast" ? 760 : getPerfMode() === "quality" ? 1300 : 1100;
+  const s = Math.min(1, maxSide / Math.max(base.width, base.height));
   const act = base.layers.find((l) => l.id === base.activeLayerId);
   if (s >= 0.999 || !act || act.kind !== "pixel" || !act.surface) {
     return applyFilterToLayer(base, def, params);
@@ -99,11 +114,16 @@ export function previewFilter(base: StrataDoc, def: FilterDef, params: Record<st
 
   const sw = Math.max(1, Math.round(base.width * s));
   const sh = Math.max(1, Math.round(base.height * s));
-  const small = document.createElement("canvas");
-  small.width = sw;
-  small.height = sh;
+  const cached = previewCanvases.get(base);
+  const small = cached?.small ?? document.createElement("canvas");
+  if (small.width !== sw) small.width = sw;
+  if (small.height !== sh) small.height = sh;
   const sc = small.getContext("2d");
   if (!sc) return applyFilterToLayer(base, def, params);
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.globalAlpha = 1;
+  sc.globalCompositeOperation = "source-over";
+  sc.clearRect(0, 0, sw, sh);
   sc.imageSmoothingQuality = "medium";
   sc.drawImage(act.surface, 0, 0, sw, sh);
 
@@ -120,13 +140,18 @@ export function previewFilter(base: StrataDoc, def: FilterDef, params: Record<st
   if (!resLayer || !resLayer.surface) return base;
 
   // 放大回文档尺寸：doc 的宽高一致，后续合成 / 存盘都不会错位
-  const big = document.createElement("canvas");
-  big.width = base.width;
-  big.height = base.height;
+  const big = cached?.big ?? document.createElement("canvas");
+  if (big.width !== base.width) big.width = base.width;
+  if (big.height !== base.height) big.height = base.height;
   const bc = big.getContext("2d");
   if (!bc) return base;
+  bc.setTransform(1, 0, 0, 1, 0, 0);
+  bc.globalAlpha = 1;
+  bc.globalCompositeOperation = "source-over";
+  bc.clearRect(0, 0, base.width, base.height);
   bc.imageSmoothingQuality = "medium";
   bc.drawImage(resLayer.surface, 0, 0, base.width, base.height);
+  if (!cached) previewCanvases.set(base, { small, big });
 
   return {
     ...base,
@@ -211,13 +236,30 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
     onClose();
   }, [base, onClose]);
 
+  const [applying, setApplying] = useState(false);
   const apply = useCallback(() => {
-    if (closedRef.current) return;
+    if (closedRef.current || applying) return;
     closedRef.current = true;
-    // 确认时重算全分辨率：预览是缩放近似，落库必须是真东西
-    const full = applyFilterToLayer(base, def, params);
-    onApply(full === base ? base : full);
-  }, [base, def, onApply, params]);
+    setApplying(true);
+    /**
+     * 全分辨率滤镜是同步 CPU 活，4K 上可能要一两秒。
+     * 先让出一帧把「应用中…」画出来，再开算，避免按钮点下去像死了。
+     */
+    window.setTimeout(() => {
+      // 确认时重算全分辨率：预览是缩放近似，落库必须是真东西。
+      // 计算放 Worker，主线程保持能响应，低配机不会像死掉。
+      void (async () => {
+        try {
+          const full = await applyFilterToLayerAsync(base, def, params);
+          onApply(full === base ? base : full);
+        } catch {
+          // 兜底：异步路径异常时退回同步，至少不能把用户点下的「确定」吞掉
+          const full = applyFilterToLayer(base, def, params);
+          onApply(full === base ? base : full);
+        }
+      })();
+    }, 32);
+  }, [applying, base, def, onApply, params]);
 
   const pick = (next: FilterDef) => {
     setFx(() => ({ id: next.id, params: filterParams(next) }));
@@ -246,8 +288,8 @@ export default function FilterFxDialog({ doc, filterId, onPreview, onApply, onCl
           <button className="btn-ghost" onClick={cancel}>
             {zh.dialog.cancel}
           </button>
-          <button className="btn-primary" onClick={apply} disabled={!usable}>
-            {zh.dialog.confirm}
+          <button className="btn-primary" onClick={apply} disabled={!usable || applying}>
+            {applying ? "应用中…" : zh.dialog.confirm}
           </button>
         </>
       }

@@ -84,6 +84,120 @@ export function applyFilterToLayer(
   return { ...doc, layers, dirty: true };
 }
 
+/* ------------------------------------------------------------ 异步落盘 */
+
+interface WorkerReply {
+  id: number;
+  ok: boolean;
+  data?: ArrayBuffer;
+  width?: number;
+  height?: number;
+  error?: string;
+}
+
+/** 在 Worker 里跑一次滤镜；拿不到 Worker / 超时就返回 null，让调用方回退同步。 */
+function runFilterWorker(
+  filter: string,
+  params: Record<string, number>,
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<RgbaBuffer | null> {
+  return new Promise((resolve) => {
+    if (typeof Worker === "undefined") {
+      resolve(null);
+      return;
+    }
+    let worker: Worker | null = null;
+    let settled = false;
+    let timer = 0;
+    const finish = (out: RgbaBuffer | null): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      worker?.terminate();
+      worker = null;
+      resolve(out);
+    };
+    try {
+      worker = new Worker(new URL("../engine/filters/filterWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    timer = window.setTimeout(() => finish(null), 20_000);
+    worker.onmessage = (e: MessageEvent<WorkerReply>) => {
+      const r = e.data;
+      if (!r?.ok || !r.data) {
+        finish(null);
+        return;
+      }
+      finish({
+        data: new Uint8ClampedArray(r.data),
+        width: r.width ?? width,
+        height: r.height ?? height,
+      });
+    };
+    worker.onerror = () => finish(null);
+    // 传的是 getImageData 的副本，transfer 不会动到图层本身。
+    worker.postMessage({ id: 1, filter, params, data: data.buffer, width, height }, [
+      data.buffer,
+    ]);
+  });
+}
+
+/**
+ * 异步版 `applyFilterToLayer`：确认滤镜时在 Worker 里算全分辨率，主线程只做
+ * 选区混合与 putImageData。低配机不会因为一次 4K 滤镜把界面钉死，鼠标仍能
+ * 动、取消/切窗口也不至于像卡死。
+ *
+ * Worker 不可用（单测 / 老 WebView）或 20 秒没回音时，自动回退同步版，
+ * 行为与以前完全一致。
+ */
+export async function applyFilterToLayerAsync(
+  doc: StrataDoc,
+  def: FilterDef,
+  params: Record<string, number>,
+): Promise<StrataDoc> {
+  const at = doc.layers.findIndex((l) => l.id === doc.activeLayerId);
+  if (at < 0) return doc;
+  const layer = doc.layers[at];
+  if (layer.kind !== "pixel" || layer.locked) return doc;
+  // 智能滤镜要重放整条栈，逻辑复杂且通常图层不大，仍走同步路径。
+  if (layer.smart) return applyFilterToLayer(doc, def, params);
+
+  const src = mustCtx(layer.surface).getImageData(0, 0, layer.surface.width, layer.surface.height);
+  const sel = doc.selection
+    ? mustCtx(doc.selection).getImageData(0, 0, doc.selection.width, doc.selection.height)
+    : null;
+
+  // 有选区时原图还要用于按 alpha 混合，必须留一份；没选区就直接把这份
+  // getImageData 的 buffer 转给 Worker，省一次 4K 拷贝。
+  const work = sel ? new Uint8ClampedArray(src.data) : src.data;
+  const filtered = await runFilterWorker(
+    def.id,
+    params,
+    work,
+    layer.surface.width,
+    layer.surface.height,
+  );
+  if (!filtered) return applyFilterToLayer(doc, def, params);
+
+  const orig = sel ? toBuffer(src) : null;
+  const merged = orig ? blendWithSelection(orig, filtered, sel) : filtered;
+
+  const next = createSurface(layer.surface.width, layer.surface.height);
+  const img = new ImageData(layer.surface.width, layer.surface.height);
+  img.data.set(merged.data);
+  mustCtx(next).putImageData(img, 0, 0);
+
+  const layers = doc.layers.slice();
+  layers[at] = { ...layer, surface: next };
+  return { ...doc, layers, dirty: true };
+}
+
 /* ------------------------------------------------------------ 智能滤镜 */
 
 /**
