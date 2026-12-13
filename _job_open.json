@@ -1,0 +1,1 @@
+{"port":9336,"steps":[{"type":"wait","ms":800},{"type":"eval","expr":"document.querySelector('.welcome-x')?.click(); return 'ok'"},{"type":"wait","ms":500}]}

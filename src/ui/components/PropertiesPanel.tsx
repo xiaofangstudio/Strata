@@ -20,6 +20,7 @@ import {
   type StrataLayer,
 } from "../../core/layer";
 import { addAdjustLayer, updateLayer } from "../../core/layerOps";
+import { isArtboard } from "../../core/artboard";
 import { AdjustProps, StyleProps } from "./LayersPanel";
 import NumericField from "./NumericField";
 import "./PropertiesPanel.css";
@@ -86,7 +87,7 @@ export default function PropertiesPanel({
         cur ? (
           <div className="dock-scroll pp-body">
             <PropRow label={zh.panel.propName} value={cur.name} />
-            <PropRow label={zh.panel.propKind} value={KIND_LABEL[cur.kind]} />
+            <PropRow label={zh.panel.propKind} value={isArtboard(cur) ? "画板" : KIND_LABEL[cur.kind]} />
             <PropRow label={zh.panel.propSize} value={layerSize(cur)} />
             <PropRow label={zh.panel.propOpacity} value={`${cur.opacity}%`} />
             <PropRow label={zh.panel.propBlend} value={blendLabel(cur)} />
@@ -181,8 +182,9 @@ export default function PropertiesPanel({
   );
 }
 
-/** 图层尺寸：像素层看画布，调整层 / 组不占像素。 */
+/** 图层尺寸：画板看自身范围，像素层看画布，调整层 / 普通组不占像素。 */
 function layerSize(layer: StrataLayer): string {
+  if (layer.artboard) return `${Math.round(layer.artboard.w)} × ${Math.round(layer.artboard.h)}`;
   if (layer.kind !== "pixel") return "—";
   return `${layer.surface.width} × ${layer.surface.height}`;
 }

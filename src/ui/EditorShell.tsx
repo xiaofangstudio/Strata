@@ -5094,7 +5094,7 @@ export default function EditorShell({
           gapLength: shape.gapLength,
           starPoints: shape.starPoints,
           starInner: shape.starInner,
-          cornerRadius: 18,
+          cornerRadius: tool === "frame" ? 0 : 18,
           polygonSides: tool === "polygon" ? 6 : 5,
           fillColor: fg,
           strokeColor: bg,
