@@ -8,9 +8,9 @@
  */
 
 .toolrail {
-  --tool-btn: 28px;
-  --tool-gap: 3px;
-  --tool-pad: 6px;
+  --tool-btn: 27px;
+  --tool-gap: 2px;
+  --tool-pad: 5px;
 
   flex: none;
   width: calc(

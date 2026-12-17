@@ -34,7 +34,7 @@ import {
   videoSummary,
 } from "../../core/videoLayer";
 import type { OnionSettings } from "../../core/onionSkin";
-import { TEXT_FAMILIES } from "../../engine/text";
+import type { ToolId } from "../../tools/catalog";
 import type { BrushSettings } from "../../engine/paint";
 import {
   type ToolPreset,
@@ -354,7 +354,7 @@ export default function UtilityPanel({
       case "swatches":
         return (
           <>
-            <p className="isz-hint">点色块设为前景色。</p>
+
             <div className="util-grid">
               {SWATCHES.map((c) => (
                 <button
@@ -372,9 +372,6 @@ export default function UtilityPanel({
       case "styles":
         return (
           <>
-            <p className="isz-hint">
-              给「{layer?.name ?? "—"}」加图层样式（点一下即添加，可在图层属性里细调）。
-            </p>
             <div className="util-list">
               {STYLE_DEFS.map((d) => (
                 <button
@@ -390,35 +387,33 @@ export default function UtilityPanel({
           </>
         );
       case "patterns":
-        return (
-          <>
-            <p className="isz-hint">
-              共 {patterns.length} 个图案。用「编辑 &gt; 定义图案」把选区存进来，点一下就铺一层。
-            </p>
-            {patterns.length === 0 ? (
-              <p className="isz-hint">还没有图案。</p>
-            ) : (
-              <div className="util-list">
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => onApply(addPatternFillLayer(doc, fg, "#000000"), "图案填充层")}
-                >
-                  用最新图案建填充层
-                </button>
-                {patterns.map((p) => (
-                  <span key={p.id} className="util-chip">
-                    {p.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </>
+        return patterns.length === 0 ? (
+          <p className="isz-hint">还没有图案。</p>
+        ) : (
+          <div className="util-pattern-grid">
+            {patterns.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="util-pattern"
+                title={`图案填充：${p.name}`}
+                onClick={() =>
+                  onApply(
+                    addPatternFillLayer(doc, fg, "#000000", 16, `图案填充 · ${p.name}`, p.canvas),
+                    `图案填充：${p.name}`,
+                  )
+                }
+              >
+                <img src={p.canvas.toDataURL("image/png")} alt={p.name} />
+                <span>{p.name}</span>
+              </button>
+            ))}
+          </div>
         );
       case "adjustments":
         return (
           <>
-            <p className="isz-hint">新建调整图层（非破坏，随时改）。</p>
+
             <div className="util-list">
               {ADJUST_DEFS.map((d) => (
                 <button
@@ -436,7 +431,7 @@ export default function UtilityPanel({
       case "gradients":
         return (
           <>
-            <p className="isz-hint">点一下建一层渐变填充。</p>
+
             <div className="util-list">
               {GRADIENTS.map((g) => (
                 <button
@@ -460,20 +455,27 @@ export default function UtilityPanel({
         );
       case "shapes":
         return (
-          <>
-            <p className="isz-hint">形状工具是参数化的：选好工具再到画布上拖。</p>
-            <div className="util-list">
-              {[
+          <div className="util-list">
+            {(
+              [
                 ["shapeRect", "矩形"],
                 ["shapeEllipse", "椭圆"],
                 ["shapeLine", "直线"],
-              ].map(([id, label]) => (
-                <span key={id} className="util-chip">
-                  {label}（U 切换）
-                </span>
-              ))}
-            </div>
-          </>
+                ["roundedRect", "圆角矩形"],
+                ["polygon", "多边形"],
+                ["shapeStar", "星形"],
+              ] as [ToolId, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`util-chip util-chip-btn${tool === id ? " is-on" : ""}`}
+                onClick={() => onToolChange?.(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         );
       case "layerComps": {
         const comps = doc.layerComps ?? [];
@@ -693,7 +695,7 @@ export default function UtilityPanel({
                 />
               </label>
             </div>
-            <p className="isz-hint">{zh.onion.hint}</p>
+
           </>
         );
       }
@@ -720,9 +722,6 @@ export default function UtilityPanel({
       case "toolPresets":
         return (
           <>
-            <p className="isz-hint">
-              点一下就切到那个工具（<b>工具预设</b> 还能连笔刷参数一起换）。存好的预设跨会话保留。
-            </p>
             <div className="tp-save">
               <input
                 className="tp-input"
@@ -790,7 +789,7 @@ export default function UtilityPanel({
                 ))}
               </div>
             )}
-            <p className="isz-hint">内置常用工具：</p>
+
             <div className="util-list">
               {TOOL_PRESETS.map((p) => (
                 <span
@@ -811,7 +810,7 @@ export default function UtilityPanel({
                 </span>
               ))}
             </div>
-            <p className="isz-hint">字体族（文字工具）：{TEXT_FAMILIES.map((f) => f.label).join(" / ")}</p>
+
           </>
         );
       case "cloneSource": {
@@ -820,10 +819,6 @@ export default function UtilityPanel({
         const set = (x: number, y: number): void => onCloneAnchor?.({ x, y });
         return (
           <>
-            <p className="isz-hint">
-              仿制图章 / 污点修复的取样点。在画布上按住 <kbd>Alt</kbd> 单击也能直接定；
-              这里可以精确输入，或者按偏移量挪。
-            </p>
             <table className="util-table">
               <tbody>
                 <tr>
@@ -854,7 +849,7 @@ export default function UtilityPanel({
                 </span>
               </label>
             </div>
-            <p className="isz-hint">按偏移量移动取样点：</p>
+
             <div className="util-list">
               {(
                 [
@@ -951,7 +946,7 @@ export default function UtilityPanel({
         };
         return (
           <>
-            <p className="isz-hint">库里存的是本机素材（WebP 数据，最多 40 项），点缩略图直接置入当前文档。</p>
+
             <div className="isz-row">
               <button type="button" className="btn-ghost btn-sm" onClick={saveActive} disabled={!layer}>
                 将当前图层存入库
@@ -1004,9 +999,6 @@ export default function UtilityPanel({
         };
         return (
           <>
-            <p className="isz-hint">
-              轻量 3D：把当前像素层向后偏移叠出一圈厚度，生成独立图层，原层不动。复杂建模请用 Blender。
-            </p>
             <div className="isz-row">
               <button
                 type="button"

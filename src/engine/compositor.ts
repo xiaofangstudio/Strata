@@ -256,11 +256,6 @@ export interface InkOverlay {
   erase: boolean;
   /** 笔刷不透明度 0–100 */
   opacity: number;
-  /** 本帧新增笔迹的脏矩形（文档坐标，右/下开区间）；零面积表示「这一笔还没松手，只是没新笔尖」 */
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
 }
 
 /**

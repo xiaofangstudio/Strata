@@ -1764,18 +1764,21 @@ export default function EditorShell({
     src: HTMLCanvasElement;
     s: number;
     out: HTMLCanvasElement;
+    /** 有选区时被搬走的那块像素（缩略图）；空 = 整层搬 */
+    cut?: HTMLCanvasElement;
+    /** 选区的身份：换了选区块，挖空与抠块都得重做 */
+    sel?: HTMLCanvasElement | null;
+    maskEdit?: boolean;
     /** 蒙版不随图层移动（见 translateLayer），缩一份整段拖拽复用即可 */
     maskSrc?: HTMLCanvasElement;
     maskOut?: HTMLCanvasElement;
   } | null>(null);
   const moveScratchRef = useRef<HTMLCanvasElement | null>(null);
-  /** 落笔中的墨迹层（comp 分辨率），跨帧累加，抬笔后丢弃 */
+  /** 落笔中的墨迹层（comp 分辨率），每帧整幅重贴，抬笔后丢弃 */
   const inkLayerRef = useRef<HTMLCanvasElement | null>(null);
   const inkPrevRef = useRef(false);
-  /** 本帧要叠的墨迹增量；null = 这一帧没有墨迹可叠 */
+  /** 本帧要叠的墨迹；null = 这一帧没有墨迹可叠 */
   const inkInfoRef = useRef<InkOverlay | null>(null);
-  /** 下一次快路径要整幅重贴墨迹（合成画布重建后用），否则只贴新增那一条 */
-  const inkRedrawAllRef = useRef(false);
   /** 这一笔已经合成过底图了吗（同一次落笔只整档合成一次） */
   const inkStrokeRef = useRef<unknown>(null);
   /**
@@ -2202,14 +2205,13 @@ export default function EditorShell({
       compRef.current = slot;
       /*
        * 合成画布尺寸变了（缩放 / 档位变化）就等于内容作废。
-       * 若正好在落笔中，必须让快路径下一帧重新合成底图，并把整笔已落的
-       * 墨迹整幅补回去 —— 否则用户看到的是「已画的笔迹瞬间消失」。
+       * 若正好在落笔中，下一帧必须重新合成底图；整笔墨迹每帧都整幅重贴，
+       * 所以画笔不会缺一截。
        */
       if (inkStrokeRef.current) {
         inkStrokeRef.current = null;
         inkPrevRef.current = false;
         inkLayerRef.current = null;
-        inkRedrawAllRef.current = true;
       }
     }
     const comp = slot;
@@ -2259,33 +2261,17 @@ export default function EditorShell({
         if (!layer || layer.width !== iw || layer.height !== ih) {
           layer = createSurface(iw, ih);
           inkLayerRef.current = layer;
-          inkPrevRef.current = false;
         }
+        /* 整笔按合成比例整体重画一次，不按增量小矩形贴。
+           小矩形贴图要和落库像素完全对齐，差半个像素就会在松手后看出接缝、
+           粗细不一，甚至留下方块；整幅重贴只有一次缩放 drawImage，成本反而更低。 */
         const ic = mustCtx(layer);
-        if (!inkPrevRef.current) {
-          ic.setTransform(1, 0, 0, 1, 0, 0);
-          ic.globalAlpha = 1;
-          ic.globalCompositeOperation = "source-over";
-          ic.clearRect(0, 0, iw, ih);
-        }
-        inkPrevRef.current = true;
-        const sx = Math.max(0, ink.x0);
-        const sy = Math.max(0, ink.y0);
-        const sw = Math.max(0, Math.min(ink.surface.width, ink.x1) - sx);
-        const sh = Math.max(0, Math.min(ink.surface.height, ink.y1) - sy);
-        if (sw > 0 && sh > 0) {
-          /* 增量块里装的是「这一块当前的完整笔迹」，不是只新加的一层。
-             直接 source-over 会把重叠区再叠一遍，出现竖直接缝、整笔偏深；
-             先把这一块清掉再贴，才是替换语义。 */
-          if (!ink.erase) {
-            ic.clearRect(sx * dispScale, sy * dispScale, sw * dispScale, sh * dispScale);
-          }
-          ic.globalCompositeOperation = ink.erase ? "destination-out" : "source-over";
-          ic.globalAlpha = Math.max(0, Math.min(1, ink.opacity / 100));
-          ic.drawImage(ink.surface, sx, sy, sw, sh, sx * dispScale, sy * dispScale, sw * dispScale, sh * dispScale);
-          ic.globalAlpha = 1;
-          ic.globalCompositeOperation = "source-over";
-        }
+        ic.setTransform(1, 0, 0, 1, 0, 0);
+        ic.globalCompositeOperation = "source-over";
+        ic.clearRect(0, 0, iw, ih);
+        ic.globalAlpha = Math.max(0, Math.min(1, ink.opacity / 100));
+        ic.drawImage(ink.surface, 0, 0, ink.surface.width, ink.surface.height, 0, 0, iw, ih);
+        ic.globalAlpha = 1;
         cx.drawImage(layer, 0, 0, iw, ih, 0, 0, w, h);
       } else if (inkPrevRef.current) {
         inkPrevRef.current = false;
@@ -2544,30 +2530,54 @@ export default function EditorShell({
     }
 
     /**
-     * 拖动图层的实时预览：只在缩小时走这条"按显示分辨率搬层"的路径。
+     * 拖动图层的实时预览：按显示分辨率搬层。
      *
      * 原路径每帧都要在一张整幅文档大小的暂存画布上 clear + drawImage，再交给
      * 合成器缩一遍 —— 文字层这类整幅画布的大图层等于每帧读一遍 24MP 级像素，
      * 拖起来就是"卡"。这里改成：
      *   · 这一层按显示比例缩一份，源画布不变就复用缓存（一次拖拽只缩一次）；
      *   · 每帧只在显示尺寸的暂存画布上搬缩略图，偏移量按同一比例折算。
-     * 蒙版单独缩一份、不随位移（translateLayer 落库时也只搬 surface，蒙版本来
-     * 就不动），所以带蒙版的层同样能吃这条快路径 —— 以前它们被整体踢回全
-     * 分辨率慢路径，正是「文字图层拖起来特别卡」的另一半原因。
+     * 预览必须与 translateLayer 的落库结果逐条对齐：有选区时只搬选中的那块、
+     * 原位挖空；蒙版编辑态搬的是蒙版、不是像素。以前预览一律整层平移，松手
+     * 才按选区/蒙版落库 —— 用户看到的就是「拖的是背景，松手又变回去」。
      */
-    if (offset && !stroke && act.kind !== "adjust" && dispScale < 0.999) {
+    if (offset && !stroke && act.kind !== "adjust") {
+      const sel = !maskEdit && doc.selection && !isSelectionEmpty(doc.selection) ? doc.selection : null;
+      const targetSrc = maskEdit && act.mask ? act.mask : act.surface;
       const maskSrc = act.mask ?? undefined;
       let small = moveSmallRef.current;
       if (
         !small ||
-        small.src !== act.surface ||
+        small.src !== targetSrc ||
         small.s !== dispScale ||
-        small.maskSrc !== maskSrc
+        small.maskSrc !== maskSrc ||
+        small.sel !== sel ||
+        small.maskEdit !== maskEdit
       ) {
+        let out = shrinkSurfaceForDisplay(targetSrc, dispScale);
+        let cut: HTMLCanvasElement | undefined;
+        if (sel) {
+          // 文档分辨率下切两刀：挖空版当底，选区里的像素单独抠出来跟着指针走
+          const hole = createSurface(docW, docH);
+          const hctx = mustCtx(hole);
+          hctx.drawImage(targetSrc, 0, 0);
+          hctx.globalCompositeOperation = "destination-out";
+          hctx.drawImage(sel, 0, 0);
+          const block = createSurface(docW, docH);
+          const bctx = mustCtx(block);
+          bctx.drawImage(targetSrc, 0, 0);
+          bctx.globalCompositeOperation = "destination-in";
+          bctx.drawImage(sel, 0, 0);
+          out = shrinkSurfaceForDisplay(hole, dispScale);
+          cut = shrinkSurfaceForDisplay(block, dispScale);
+        }
         small = {
-          src: act.surface,
+          src: targetSrc,
           s: dispScale,
-          out: shrinkSurfaceForDisplay(act.surface, dispScale),
+          out,
+          cut,
+          sel,
+          maskEdit,
           maskSrc,
           // 蒙版单独缩一份、且不跟着位移：translateLayer 落库时也只搬 surface，
           // 预览必须和结果完全一致。这样带蒙版的层（文字层常见）也能走快路径。
@@ -2586,20 +2596,26 @@ export default function EditorShell({
       mctx.globalCompositeOperation = "source-over";
       mctx.filter = "none";
       mctx.clearRect(0, 0, mv.width, mv.height);
-      mctx.drawImage(
-        small.out,
-        Math.round(moving.dx * dispScale),
-        Math.round(moving.dy * dispScale),
-      );
+      const ox = Math.round(moving.dx * dispScale);
+      const oy = Math.round(moving.dy * dispScale);
+      mctx.drawImage(small.out, 0, 0);
+      if (small.cut) mctx.drawImage(small.cut, ox, oy);
       composeForDisplay(docNow, comp, dispScale, {
         index: at,
-        layer: {
-          ...act,
-          surface: mv,
-          ...(small.maskOut ? { mask: small.maskOut } : {}),
-        },
+        layer:
+          small.maskEdit && maskSrc
+            ? {
+                ...act,
+                surface: shrinkSurfaceForDisplay(act.surface, dispScale),
+                mask: mv,
+              }
+            : {
+                ...act,
+                surface: mv,
+                ...(small.maskOut ? { mask: small.maskOut } : {}),
+              },
         prescaled: true,
-        prescaledMask: Boolean(small.maskOut),
+        prescaledMask: true,
       });
       present();
       return;
@@ -2615,15 +2631,12 @@ export default function EditorShell({
         inkPrevRef.current = false;
         composeForDisplay(docNow, comp, dispScale);
       }
-      const r = inkRedrawAllRef.current
-        ? { x0: 0, y0: 0, x1: stroke.buffer.width, y1: stroke.buffer.height }
-        : stroke.consumeInkRect();
-      inkRedrawAllRef.current = false;
+      // 纹理画笔要先把新笔尖裁进显示副本；不带纹理时这一步是空转
+      stroke.consumeInkRect();
       inkInfoRef.current = {
         surface: stroke.displaySurface(),
         erase: false,
         opacity: brush.opacity,
-        ...(r ?? { x0: 0, y0: 0, x1: 0, y1: 0 }),
       };
       present();
       return;
@@ -2708,6 +2721,24 @@ export default function EditorShell({
   }, []);
   gpuSettleRef.current = scheduleRender;
   scheduleRenderRef.current = scheduleRender;
+
+  /* 落笔期间每帧把低通光标追平。指针停住时低通光标会冻住，只靠抬笔 flush()
+     补，画面上就是一截「松手才长出来」的尾巴；每帧追一点，松开时已经贴到笔尖。 */
+  const strokePumpRef = useRef(0);
+  const pumpStroke = useCallback(() => {
+    if (strokePumpRef.current) return;
+    const step = () => {
+      const s = strokeRef.current;
+      if (!s) {
+        strokePumpRef.current = 0;
+        return;
+      }
+      s.tick();
+      scheduleRenderRef.current?.();
+      strokePumpRef.current = requestAnimationFrame(step);
+    };
+    strokePumpRef.current = requestAnimationFrame(step);
+  }, []);
 
   /* 笔的原生通道：pointerrawupdate 比 pointermove 少一层「与 rAF 对齐」的合成延迟。
      Chromium / WebView2 有，WKWebView 没有 —— 没有就照旧走 pointermove。
@@ -5259,6 +5290,7 @@ export default function EditorShell({
           s.begin(p.x, p.y, press, e.timeStamp);
         }
         strokeRef.current = s;
+        pumpStroke();
         // 整笔固定用按下那一刻的档位：快路径只合成一次底图，档位一变底图就作废
         strokeCapRef.current = CAP_STEPS[capIdxRef.current];
         if (e.pointerType === "mouse") resetVelocityPressure();

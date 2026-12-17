@@ -336,3 +336,11 @@
 .lib-card:hover{border-color:var(--accent,#6fc0ff)}
 .lib-card img{width:100%;height:72px;object-fit:contain;background:repeating-conic-gradient(#2a2a30 0 25%,#222228 0 50%) 0 0/12px 12px}
 .lib-card span{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.util-pattern-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.util-pattern{display:flex;flex-direction:column;gap:5px;padding:5px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-2);font-size:var(--fs-xs);cursor:pointer;align-items:stretch}
+.util-pattern:hover{border-color:var(--accent);color:var(--text-1)}
+.util-pattern img{width:100%;height:64px;object-fit:cover;image-rendering:pixelated;border-radius:var(--r-xs);background:repeating-conic-gradient(#2a2a30 0 25%,#222228 0 50%) 0 0/12px 12px}
+.util-pattern span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.util-chip-btn{cursor:pointer;font-family:inherit}
+.util-chip-btn:hover{border-color:var(--accent);color:var(--text-1)}

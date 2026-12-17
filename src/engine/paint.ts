@@ -1575,6 +1575,22 @@ export class Stroke {
   }
 
   /**
+   * 指针停住时也把滞后追平（每帧调一次）。
+   *
+   * 低通光标只在有输入事件时才前进，指针一停就冻在原地，抬笔时才由 flush()
+   * 一次性补上 —— 画面上就是一截「松手才长出来」的尾巴。每帧追一点，抬起时
+   * 已经贴到笔尖位置，补出来的笔尖约等于 0。
+   */
+  tick(time = now()): void {
+    if (!this.started || !this.catchUp) return;
+    if (this.x === this.lastX && this.y === this.lastY) return;
+    const dtime = (time - this.lastTime) / 1000;
+    const usable = Number.isFinite(dtime) && dtime > MIN_DTIME && dtime <= MAX_DTIME;
+    if (usable) this.lastTime = time;
+    this.strokeTo(this.lastX, this.lastY, this.lastPressure, usable ? dtime : NOMINAL_DTIME);
+  }
+
+  /**
    * 抬笔收尾：把虚拟光标吸附到最后一个输入点并补齐末尾的笔尖。
    *
    * 虚拟光标是时间低通的，稳态下会落后真实指针 `速度 × slow_tracking`；
