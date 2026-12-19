@@ -14,7 +14,7 @@ import {
   type FilterGroup,
 } from "../../engine/filters/defs";
 import { applyFilterToLayer, applyFilterToLayerAsync } from "../../core/filterOps";
-import { getPerfMode } from "../../engine/input/perfMode";
+import { currentPrefs } from "../../stores/prefs";
 import { registerTextureMap, textureMapName } from "../../engine/filters/glass";
 import type { StrataDoc } from "../../core/document";
 import { zh } from "../../i18n";
@@ -103,9 +103,9 @@ const previewCanvases = new WeakMap<
  * 预览只是"形状对得上"，这正是调参数时需要的。
  */
 export function previewFilter(base: StrataDoc, def: FilterDef, params: Record<string, number>): StrataDoc {
-  // 低配机把预览边长再降一档：形状够看就行，确认时才跑全分辨率。
-  const maxSide =
-    getPerfMode() === "fast" ? 760 : getPerfMode() === "quality" ? 1300 : 1100;
+  // 预览边长取偏好设置里的档位：低 640 / 中 1024 / 高 1600（确认时才跑全分辨率）
+  const q = currentPrefs().previewQuality;
+  const maxSide = q === 0 ? 640 : q === 2 ? 1600 : 1024;
   const s = Math.min(1, maxSide / Math.max(base.width, base.height));
   const act = base.layers.find((l) => l.id === base.activeLayerId);
   if (s >= 0.999 || !act || act.kind !== "pixel" || !act.surface) {

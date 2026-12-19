@@ -1,0 +1,2552 @@
+{
+  "steps": [
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('矩形选框'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('套索'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('多边形套索'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('魔棒'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('快速选择'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('对象选择'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('磁性套索'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('矩形（U'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('椭圆（U'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('直线（U'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('星形（U'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('自定形状'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('柳叶笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('钢笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('自由钢笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('弯度钢笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('路径选择'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('直接选择'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('文字（T'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('文字蒙版'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('画笔（B'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('混合器画笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('铅笔（B'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('涂抹'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('橡皮（E'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('魔术橡皮擦'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('背景橡皮擦'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('颜色替换'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('油漆桶'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('渐变'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('仿制图章'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('图案图章'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('修复画笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('污点修复画笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('修补'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('红眼'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('历史记录画笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('模糊'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('锐化'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('减淡'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('加深'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('海绵'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('调整画笔'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('吸管'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('颜色取样器'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('注释'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('标尺'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('计数'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('裁剪'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('切片'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('切片选择'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('抓手'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "const b=[...document.querySelectorAll('.toolrail .tool-btn')].find(x=>(x.getAttribute('title')||'').startsWith('缩放'));if(b){b.click();return 1}return 0"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "y": 430,
+      "x": 520,
+      "type": "down"
+    },
+    {
+      "ms": 30,
+      "y": 450,
+      "x": 560,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 480,
+      "x": 620,
+      "type": "move"
+    },
+    {
+      "ms": 30,
+      "y": 520,
+      "x": 680,
+      "type": "move"
+    },
+    {
+      "type": "up"
+    },
+    {
+      "type": "wait",
+      "ms": 120
+    },
+    {
+      "vk": 27,
+      "key": "Escape",
+      "code": "Escape",
+      "type": "key"
+    },
+    {
+      "type": "wait",
+      "ms": 60
+    },
+    {
+      "type": "eval",
+      "expr": "return JSON.stringify(window.__errs||[])"
+    }
+  ]
+}

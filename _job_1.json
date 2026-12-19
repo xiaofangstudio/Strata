@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "type": "eval",
+      "expr": "window.__errs=[];window.addEventListener(\"error\",e=>window.__errs.push(String(e.message)));window.addEventListener(\"unhandledrejection\",e=>window.__errs.push(\"rej:\"+String(e.reason)));const b=[...document.querySelectorAll(\"button\")].find(x=>x.textContent && x.textContent.trim()===\"创建画布\");b?b.click():0;return !!b"
+    },
+    {
+      "type": "wait",
+      "ms": 1200
+    },
+    {
+      "type": "eval",
+      "expr": "return [...document.querySelectorAll(\".toolrail .tool-btn\")].map(b=>b.getAttribute(\"title\")).join(\"|\")"
+    }
+  ]
+}

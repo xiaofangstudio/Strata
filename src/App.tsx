@@ -41,6 +41,7 @@ import {
 } from "./core/updateCheck";
 import { APP_VERSION } from "./core/appVersion";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 /** 把 #rrggbb 解析成 0–255 的 RGB（磨砂色传给 Tauri Acrylic 用）。 */
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -137,6 +138,7 @@ export default function App() {
     root.dataset.windowFrost = prefs.windowFrost ? "on" : "off";
     root.dataset.motion = prefs.motion;
     root.dataset.glow = prefs.hoverGlow ? "on" : "off";
+    root.dataset.density = prefs.density;
     // 平台标记：Mac 顶栏融合系统标题栏、Linux 玻璃降级、触控板手势系数都读它。
     const ua = navigator.userAgent;
     root.dataset.os = /Macintosh|Mac OS X/.test(ua)
@@ -178,6 +180,7 @@ export default function App() {
     prefs.glassSat,
     prefs.glassSheen,
     prefs.motion,
+    prefs.density,
   ]);
 
   // 背景图需要 Tauri 的 convertFileSrc；浏览器里拿不到就退化成无背景图。
@@ -576,26 +579,41 @@ export default function App() {
 
   /** 关闭某份文档；关掉的是当前页时，焦点落到剩下的最后一份。 */
   const closeDoc = useCallback((id: string) => {
-    stacks.current.delete(id);
-    const next = docsRef.current.filter((d) => d.id !== id);
-    // 最后一份也关掉：补一张空白草稿并浮出欢迎窗，工程页始终不塌。
-    if (next.length === 0) {
-      const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
-      const stack = new History(currentPrefs().historyLimit);
-      stack.reset(captureDoc(blank, zh.editor.open));
-      stacks.current.set(blank.id, stack);
-      scratchRef.current = blank.id;
-      setDocs([blank]);
-      setActiveId(blank.id);
+    const closing = docsRef.current.find((d) => d.id === id);
+    const perform = () => {
+      stacks.current.delete(id);
+      const next = docsRef.current.filter((d) => d.id !== id);
+      // 最后一份也关掉：补一张空白草稿并浮出欢迎窗，工程页始终不塌。
+      if (next.length === 0) {
+        const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
+        const stack = new History(currentPrefs().historyLimit);
+        stack.reset(captureDoc(blank, zh.editor.open));
+        stacks.current.set(blank.id, stack);
+        scratchRef.current = blank.id;
+        setDocs([blank]);
+        setActiveId(blank.id);
+        setRevision((n) => n + 1);
+        setWelcomeOpen(true);
+        return;
+      }
+      setDocs(next);
+      if (activeRef.current === id) {
+        setActiveId(next[next.length - 1].id);
+      }
       setRevision((n) => n + 1);
-      setWelcomeOpen(true);
+    };
+    if (closing?.dirty && currentPrefs().confirmClose) {
+      void ask(`「${closing.name}」有未保存的改动，确定关闭吗？`, {
+        title: "Strata",
+        kind: "warning",
+      })
+        .then((ok) => {
+          if (ok) perform();
+        })
+        .catch(() => perform());
       return;
     }
-    setDocs(next);
-    if (activeRef.current === id) {
-      setActiveId(next[next.length - 1].id);
-    }
-    setRevision((n) => n + 1);
+    perform();
   }, []);
 
   const selectDoc = useCallback((id: string) => setActiveId(id), []);
@@ -607,16 +625,31 @@ export default function App() {
    * 把欢迎窗浮上来 —— 不再退回「开始页独占一整屏」的老形态。
    */
   const closeAll = useCallback(() => {
-    stacks.current.clear();
-    const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
-    const stack = new History(currentPrefs().historyLimit);
-    stack.reset(captureDoc(blank, zh.editor.open));
-    stacks.current.set(blank.id, stack);
-    scratchRef.current = blank.id;
-    setDocs([blank]);
-    setActiveId(blank.id);
-    setRevision((n) => n + 1);
-    setWelcomeOpen(true);
+    const perform = () => {
+      stacks.current.clear();
+      const blank = docFromBlank(1920, 1080, "未命名-1", "white", 72);
+      const stack = new History(currentPrefs().historyLimit);
+      stack.reset(captureDoc(blank, zh.editor.open));
+      stacks.current.set(blank.id, stack);
+      scratchRef.current = blank.id;
+      setDocs([blank]);
+      setActiveId(blank.id);
+      setRevision((n) => n + 1);
+      setWelcomeOpen(true);
+    };
+    const dirtyCount = docsRef.current.filter((d) => d.dirty).length;
+    if (dirtyCount > 0 && currentPrefs().confirmClose) {
+      void ask(`有 ${dirtyCount} 份文档还没保存，确定全部关闭吗？`, {
+        title: "Strata",
+        kind: "warning",
+      })
+        .then((ok) => {
+          if (ok) perform();
+        })
+        .catch(() => perform());
+      return;
+    }
+    perform();
   }, []);
 
   /** 关闭最后一份文档时同样补一张空白草稿，工程页不塌回全屏欢迎页。 */

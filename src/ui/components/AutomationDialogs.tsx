@@ -323,10 +323,6 @@ export function ScriptEventsDialog({ onClose, onDone }: ScriptEventsProps) {
           </div>
         </section>
       ))}
-      <p className="isz-hint">
-        说明：导出事件暂不支持（导出入口分散在多条链路上，挂错会静默吞图，宁缺毋滥）。
-        配方按扁平合成执行，处理后可直接撤销一步还原。
-      </p>
     </DraggableModal>
   );
 }

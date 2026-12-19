@@ -17,6 +17,8 @@ import { baseName, docFromBitmap, type StrataDoc } from "../core/document";
 import { sourceBitDepth } from "../core/bitDepth";
 import { extOf } from "./image";
 import { defaultRawUiParams, uiToRawDevelop } from "../core/rawDevelopParams";
+import { autoTone } from "./auto";
+import { currentPrefs } from "../stores/prefs";
 
 export interface OpenedFile {
   doc: StrataDoc;
@@ -84,6 +86,15 @@ export async function openFileToDoc(path: string): Promise<OpenedFile> {
       ui: defaultRawUiParams(),
     };
     doc.bitsPerChannel = 16;
+    if (currentPrefs().rawAutoTone) {
+      const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
+      const ctx = layer?.kind === "pixel" ? layer.surface.getContext("2d") : null;
+      if (layer && ctx) {
+        const img = ctx.getImageData(0, 0, layer.surface.width, layer.surface.height);
+        autoTone(img);
+        ctx.putImageData(img, 0, 0);
+      }
+    }
   }
   // 位深探测：16bit TIFF / PNG 的源要如实标到文档上（bitsPerChannel = 16），
   // 显示像素是舍入后的 8bit，但来源位深不再静默丢失 —— 导出对话框据此默认

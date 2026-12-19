@@ -19,6 +19,8 @@ interface Props {
   height: number;
   /** 默认选中的格式：16bit 源文档默认走 TIFF 16bit，位深不在导出环节悄悄掉回 8 */
   defaultFormat?: ExportFormat;
+  /** 默认导出质量（10–100，JPG / WebP 有效） */
+  defaultQuality?: number;
   /** 文档标记的源位深（bitsPerChannel），用于提示 */
   docDepth?: 8 | 16 | 32;
   onCancel: () => void;
@@ -30,12 +32,13 @@ export default function ExportDialog({
   width,
   height,
   defaultFormat,
+  defaultQuality,
   docDepth,
   onCancel,
   onExport,
 }: Props) {
   const [format, setFormat] = useState<ExportFormat>(defaultFormat ?? "png");
-  const [quality, setQuality] = useState(92);
+  const [quality, setQuality] = useState(() => Math.min(100, Math.max(10, Math.round(defaultQuality ?? 92))));
   const spec = formatSpec(format);
   /** 16bit 源但没选 16bit 导出：明确提醒，不做静默降级 */
   const depthLost = docDepth === 16 && format !== "tiff16";

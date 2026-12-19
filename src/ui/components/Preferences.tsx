@@ -88,7 +88,6 @@ const GROUPS: { id: string; label: string; pages: { id: PrefPage; label: string 
       { id: "general", label: "常规" },
       { id: "interface", label: "界面" },
       { id: "cursors", label: "光标" },
-      { id: "enhancedControls", label: "增强控件" },
       { id: "workspace", label: "工作区" },
       { id: "unitsAndRulers", label: "单位与标尺" },
       { id: "guidesGridAndSlices", label: "参考线、网格" },
@@ -270,21 +269,6 @@ export default function Preferences({
                     </button>
                   ))}
                 </div>
-                <p className="pref-note">紧凑会收紧工具轨与面板的行高，小屏幕上能多放一点内容。</p>
-              </section>
-              <section className="pref-sec">
-                <h3 className="pref-h">拖动判定阈值</h3>
-                <div className="pref-row">
-                  <RangeInput
-                    min={1}
-                    max={20}
-                    value={prefs.dragThreshold}
-                    aria-label="拖动判定阈值"
-                    onChange={(v) => setPrefs({ dragThreshold: v })}
-                  />
-                  <span className="pref-val">px</span>
-                </div>
-                <p className="pref-note">指针移动超过这个距离才算「拖动」，越小越灵敏。</p>
               </section>
             </>
           )}
@@ -502,14 +486,6 @@ export default function Preferences({
                 />
                 关闭有未保存改动的文档前先确认
               </label>
-              <label className="pref-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.restoreView}
-                  onChange={(e) => setPrefs({ restoreView: e.target.checked })}
-                />
-                打开文档时恢复上次的缩放与平移
-              </label>
               <div className="pref-row">
                 <button type="button" className="btn-ghost btn-sm" onClick={() => onClearRecent?.()}>
                   清空最近文件
@@ -521,7 +497,7 @@ export default function Preferences({
 
           {tab === "export" && (
             <section className="pref-sec">
-              <h3 className="pref-h">快速导出</h3>
+              <h3 className="pref-h">导出默认设置</h3>
               <div className="pref-seg">
                 {(["png", "jpg", "webp"] as const).map((f) => (
                   <button
@@ -544,8 +520,7 @@ export default function Preferences({
                 />
                 <span className="pref-val"></span>
               </div>
-              <p className="pref-note">质量只对 JPG / WebP 有效，PNG 始终无损。</p>
-
+              
               <h3 className="pref-h">默认保存位置</h3>
               <div className="pref-row">
                 <input
@@ -674,8 +649,6 @@ export default function Preferences({
                 />
                 <span className="pref-val">px</span>
               </div>
-              <p className="pref-note">棋盘格越小越容易看出细小透明像素，越大画面越安静。</p>
-              <p className="pref-note">色域：Strata 全流程使用 sRGB，导出不做额外的色彩空间转换。</p>
             </section>
           )}
 
@@ -732,26 +705,6 @@ export default function Preferences({
                 />
                 <span className="pref-val">px</span>
               </div>
-              <p className="pref-note">文字工具新建文本框时用这个字号。</p>
-            </section>
-          )}
-
-          {tab === "enhancedControls" && (
-            <section className="pref-sec">
-              <h3 className="pref-h">拖动判定阈值</h3>
-              <div className="pref-row">
-                <RangeInput
-                  min={1}
-                  max={20}
-                  value={prefs.dragThreshold}
-                  aria-label="拖动判定阈值"
-                  onChange={(v) => setPrefs({ dragThreshold: v })}
-                />
-                <span className="pref-val">px</span>
-              </div>
-              <p className="pref-note">
-                与「常规」页是同一项：指针移动超过这个距离才算拖动，而不是点了一下。
-              </p>
             </section>
           )}
 
@@ -828,7 +781,6 @@ export default function Preferences({
                 Strata 不内置云端 AI；需要 AI 能力时通过 MCP 服务器把文档读写暴露给外部模型
                 （仓库里的 mcp/ 就是这套服务）。
               </p>
-              <p className="pref-note">连接管理在左侧「连接器」里做，这里不重复一套开关。</p>
             </section>
           )}
 

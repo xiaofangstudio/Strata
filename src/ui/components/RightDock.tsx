@@ -11,6 +11,8 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { createPortal } from "react-dom";
 import { reorderDockPanel } from "../../core/dockLayout";
 import { zh } from "../../i18n";
+import { currentPrefs } from "../../stores/prefs";
+const rememberDockOn = () => { try { return currentPrefs().rememberDock; } catch { return true; } };
 import "./RightDock.css";
 
 type GroupId =
@@ -112,6 +114,7 @@ const MIN_H: Record<GroupId, number> = {
 };
 
 function readHeights(): Record<string, number> {
+  if (!rememberDockOn()) return {};
   try {
     const raw = localStorage.getItem(HEIGHT_KEY);
     if (!raw) return {};
@@ -148,6 +151,7 @@ function isGroupId(v: unknown): v is GroupId {
 
 /** 读顺序：老数据缺项补在末尾，脏数据直接丢 —— 绝不让未知 id 把面板列搞空。 */
 function readOrder(): GroupId[] {
+  if (!rememberDockOn()) return [...ALL_GROUPS];
   try {
     const raw = localStorage.getItem(ORDER_KEY);
     if (!raw) return [...ALL_GROUPS];
@@ -196,6 +200,7 @@ export function clampDockRect(r: DockFloatRect): DockFloatRect {
 }
 
 function readDetached(): Partial<Record<GroupId, DockFloatRect>> {
+  if (!rememberDockOn()) return {};
   try {
     const raw = localStorage.getItem(DETACHED_KEY);
     if (!raw) return {};
@@ -582,6 +587,7 @@ export default function RightDock({
 
   // 无论如何都写一份本地：命名工作区恢复的顺序同样成为下次启动的默认布局。
   useEffect(() => {
+    if (!rememberDockOn()) return;
     try {
       localStorage.setItem(ORDER_KEY, JSON.stringify(order));
       localStorage.setItem(DETACHED_KEY, JSON.stringify(detached));
@@ -687,6 +693,7 @@ export default function RightDock({
   const dragRef = useRef<{ id: GroupId; startY: number; startH: number } | null>(null);
 
   useEffect(() => {
+    if (!rememberDockOn()) return;
     try {
       localStorage.setItem(HEIGHT_KEY, JSON.stringify(heights));
     } catch {
@@ -731,6 +738,7 @@ export default function RightDock({
    * 拖完记住，双击把手的回默认。
    */
   const [dockW, setDockW] = useState<number>(() => {
+    if (!rememberDockOn()) return DEFAULT_W;
     try {
       const v = Number(localStorage.getItem(W_KEY));
       return Number.isFinite(v) && v >= MIN_W && v <= MAX_W ? v : DEFAULT_W;
@@ -741,6 +749,7 @@ export default function RightDock({
   const wDrag = useRef<{ x: number; w: number } | null>(null);
 
   useEffect(() => {
+    if (!rememberDockOn()) return;
     try {
       localStorage.setItem(W_KEY, String(dockW));
     } catch {

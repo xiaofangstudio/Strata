@@ -916,6 +916,14 @@ function mixHex(a: string, b: string, t: number): string {
   return `#${hex(ca[0] + (cb[0] - ca[0]) * k)}${hex(ca[1] + (cb[1] - ca[1]) * k)}${hex(ca[2] + (cb[2] - ca[2]) * k)}`;
 }
 
+/** 标尺主/次刻度在文档坐标里的间隔（按 96 dpi 折算）。 */
+function rulerTicks(unit: string): [number, number] {
+  if (unit === "cm") return [96 / 2.54, 96 / 25.4];
+  if (unit === "mm") return [(96 / 25.4) * 5, 96 / 25.4];
+  if (unit === "in") return [96, 12];
+  return [100, 10];
+}
+
 export default function EditorShell({
   docs,
   doc,
@@ -1125,6 +1133,20 @@ export default function EditorShell({
   const measureStartRef = useRef<{ x: number; y: number } | null>(null);
   /** 标尺的轴限制：free = 任意角度，x / y = 只量水平 / 垂直（PS 标尺工具选项条） */
   const [measureAxis, setMeasureAxis] = useState<"free" | "x" | "y">("free");
+  /** 离开标尺工具就收掉测量线，避免黄线留在画面上挡视线 */
+  useEffect(() => {
+    if (tool !== "ruler") {
+      setMeasureLine(null);
+      measureStartRef.current = null;
+    }
+  }, [tool]);
+  /** 切文档时清掉上一份文档的量测线与计数点 */
+  useEffect(() => {
+    setMeasureLine(null);
+    measureStartRef.current = null;
+    setCounters([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.id]);
   /** 计数工具的标记颜色与直径（都只影响浮层，不进像素） */
   const [countColor, setCountColor] = useState("#ffd166");
   const [countSize, setCountSize] = useState(9);
@@ -1479,19 +1501,42 @@ export default function EditorShell({
   const rotToolRef = useRef(false);
   const rotToolDragRef = useRef<{ a0: number; rot0: number } | null>(null);
   /** 右侧面板坞的开关：由「窗口 > 颜色 / 属性 / 图层 / 历史」直接控制。 */
-  const [dockOpen, setDockOpen] = useState<Record<DockGroupId, boolean>>({
-    grade: false,
-    props: true,
-    color: true,
-    layers: true,
-    history: false,
-    navigator: false,
-    histogram: false,
-    scopes: false,
-    info: false,
-    guides: false,
-    brushes: false,
+  const [dockOpen, setDockOpen] = useState<Record<DockGroupId, boolean>>(() => {
+    const def: Record<DockGroupId, boolean> = {
+      grade: false,
+      props: true,
+      color: true,
+      layers: true,
+      history: false,
+      navigator: false,
+      histogram: false,
+      scopes: false,
+      info: false,
+      guides: false,
+      brushes: false,
+    };
+    try {
+      if (!currentPrefs().rememberDock) return def;
+      const raw = localStorage.getItem("strata.dock.open");
+      if (!raw) return def;
+      const saved = JSON.parse(raw) as Record<string, unknown>;
+      const out = { ...def };
+      for (const k of Object.keys(def) as DockGroupId[]) {
+        if (typeof saved[k] === "boolean") out[k] = saved[k] as boolean;
+      }
+      return out;
+    } catch {
+      return def;
+    }
   });
+  useEffect(() => {
+    if (!prefs.rememberDock) return;
+    try {
+      localStorage.setItem("strata.dock.open", JSON.stringify(dockOpen));
+    } catch {
+      /* 存不了就只在本次会话生效 */
+    }
+  }, [dockOpen, prefs.rememberDock]);
   /** 面板顺序 / 拆离状态：工作区保存恢复时也带上，Dock 自己负责持久化。 */
   const [dockOrder, setDockOrder] = useState<DockGroupId[]>(() => loadDockLayout().order);
   const [dockDetached, setDockDetached] = useState<Partial<Record<DockGroupId, DockFloatRect>>>(
@@ -15149,7 +15194,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                 <>
                   <div
                     className="editor-ruler editor-ruler-h"
-                    style={{ backgroundSize: `${100 * scale}px 100%, ${10 * scale}px 100%` }}
+                    title={`标尺单位：${prefs.rulerUnit}`}
+                    style={{ backgroundSize: `${rulerTicks(prefs.rulerUnit)[0] * scale}px 100%, ${rulerTicks(prefs.rulerUnit)[1] * scale}px 100%` }}
                     onPointerDown={onRulerDown("y")}
                     onPointerMove={onRulerMove}
                     onPointerUp={onRulerUp}
@@ -15157,7 +15203,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                   />
                   <div
                     className="editor-ruler editor-ruler-v"
-                    style={{ backgroundSize: `100% ${100 * scale}px, 100% ${10 * scale}px` }}
+                    title={`标尺单位：${prefs.rulerUnit}`}
+                    style={{ backgroundSize: `100% ${rulerTicks(prefs.rulerUnit)[0] * scale}px, 100% ${rulerTicks(prefs.rulerUnit)[1] * scale}px` }}
                     onPointerDown={onRulerDown("x")}
                     onPointerMove={onRulerMove}
                     onPointerUp={onRulerUp}
@@ -15223,7 +15270,6 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
                     >
                       {zh.dialog.cancel}
                     </button>
-                    <span className="editor-textbox-hint">{zh.options.textCommitHint}</span>
                   </div>
                 </div>
               )}
@@ -18640,7 +18686,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           docName={doc.name}
           width={doc.width}
           height={doc.height}
-          defaultFormat={doc.bitsPerChannel === 16 ? "tiff16" : "png"}
+          defaultFormat={doc.bitsPerChannel === 16 ? "tiff16" : prefs.exportFormat === "jpg" ? "jpeg" : prefs.exportFormat}
+          defaultQuality={prefs.exportQuality}
           docDepth={doc.bitsPerChannel}
           onCancel={() => setExportOpen(false)}
           onExport={(format, quality) => void doExport(format, quality)}
@@ -18651,7 +18698,8 @@ document.getElementById('fit').onclick=fit;addEventListener('resize',fit);fit();
           docName={doc.layers.find((l) => l.id === layerExportId)?.name ?? doc.name}
           width={doc.width}
           height={doc.height}
-          defaultFormat={doc.bitsPerChannel === 16 ? "tiff16" : "png"}
+          defaultFormat={doc.bitsPerChannel === 16 ? "tiff16" : prefs.exportFormat === "jpg" ? "jpeg" : prefs.exportFormat}
+          defaultQuality={prefs.exportQuality}
           docDepth={doc.bitsPerChannel}
           onCancel={() => setLayerExportId(null)}
           onExport={(format, quality) => {
